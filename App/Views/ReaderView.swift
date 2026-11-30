@@ -1,0 +1,526 @@
+import SwiftUI
+import PDFKit
+import UniformTypeIdentifiers
+
+/// Shows one paper or news piece as a PDF. When the PDF needs a login (paywalled papers, and
+/// news PDFs, which need a Nature account or institutional access), a sign-in page is shown and
+/// the PDF opens as soon as it arrives. Sites that don't work in the built-in browser (Cell, or any
+/// page that fails to load) open in the user's regular browser instead, and the PDF is picked up from
+/// the Downloads folder, dropped on the window, or chosen with "Use downloaded PDF…".
+struct ReaderView: View {
+    @Environment(Library.self) private var library
+    @Environment(\.openWindow) private var openWindow
+    let paperID: String
+
+    private enum Mode: Equatable {
+        case loading
+        case pdf(URL)
+        case signIn         // web view with the sign-in; the PDF is captured when it arrives
+        case external(String)   // opened in the regular browser; waiting for the downloaded PDF
+        case error(String)
+    }
+
+    @State private var mode: Mode = .loading
+    @State private var web = WebViewStore()
+    @State private var busy = false
+    @State private var actionError: String?
+    @State private var openedExternallyAt: Date?
+    @State private var suggestedFile: URL?
+    @State private var dropTargeted = false
+    @State private var watchTimedOut = false
+    @State private var showNewLabel = false
+    @State private var markup = PDFMarkup()
+    @State private var showNotes = false
+    /// Word-style comments pane beside the PDF (remembered).
+    @AppStorage("showCommentsPane") private var showComments = true
+    /// Markdown notes on the right half (Notes/<paper>.md), remembered.
+    @AppStorage("showPaperNotes") private var showPaperNotes = false
+    @AppStorage(PDFViewMode.key) private var viewMode = PDFViewMode.page
+
+    private var paper: Paper? { library.paper(id: paperID) }
+    @State private var docking = NotesDocking.shared
+    /// Extra panes showing the same PDF (up to three panes in all, notes included).
+    @State private var pdfCopies: [UUID] = []
+    /// Moves each pane to the next place in the layout.
+    @State private var paneRotation = 0
+    private var notesInPanes: Bool { showPaperNotes && paper != nil && !notesDetached }
+    private var paneCount: Int { 1 + pdfCopies.count + (notesInPanes ? 1 : 0) }
+    private var notesDetached: Bool { docking.detached.contains(paperID) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if mode == .signIn {
+                banner(icon: "lock", color: .orange,
+                       text: "This PDF needs a sign-in. Sign in below with your institution (or a \(paper?.journal.name ?? "journal") account) — the PDF opens here once you have access. On some sites you may need to click the PDF button after signing in.")
+            }
+            if let actionError {
+                banner(icon: "exclamationmark.triangle", color: .red, text: actionError)
+            }
+            if let hint = markup.hint {
+                banner(icon: "text.cursor", color: .blue, text: hint)
+            }
+            if let error = markup.saveError {
+                banner(icon: "exclamationmark.triangle", color: .red, text: error)
+            }
+            content
+        }
+        .newLabelAlert(isPresented: $showNewLabel, paper: paper)
+        .inspector(isPresented: $showNotes) {
+            NotesPanel(markup: markup).inspectorColumnWidth(min: 240, ideal: 300, max: 420)
+        }
+        .alert(commentTitle, isPresented: Binding(get: { markup.commentTarget != nil }, set: { if !$0 { markup.commentTarget = nil } })) {
+            TextField("Comment", text: $markup.commentDraft, axis: .vertical)
+            Button("Save") { markup.finishComment() }
+            Button("Cancel", role: .cancel) { markup.commentTarget = nil }
+        } message: {
+            Text("Saved in the PDF as a note on the highlighted text. Hover over the highlight to read it.")
+        }
+        .navigationTitle(paper?.title ?? "Paper")
+        .navigationSubtitle(paper.map { "\($0.displayJournal) · \(library.typeLabel($0))" } ?? "")
+        .toolbar {
+            ToolbarItemGroup(placement: .secondaryAction) {
+                if canExport { markupControls }
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                if canExport { viewModeControls; zoomControls }
+                if canExport {
+                    Button { pdfCopies.append(UUID()) } label: { Label("Add PDF Pane", systemImage: "plus.rectangle.on.rectangle") }
+                        .disabled(paneCount >= 3)
+                        .help(paneCount >= 3 ? "Three panes are open (the most). Close one to add another." : "Open another pane with this PDF, to look at two places at once")
+                    if paneCount >= 2 {
+                        PaneLayoutMenu(paneCount: paneCount) { paneRotation += 1 }
+                    }
+                }
+                if canExport, paper != nil {
+                    Toggle(isOn: Binding(get: { showPaperNotes || notesDetached }, set: { on in
+                        if !on { docking.requestDock(paperID) }   // closes a detached notes window too
+                        // Three panes at most: opening the notes closes the last PDF copy if needed.
+                        if on, !notesDetached, 1 + pdfCopies.count >= 3 { pdfCopies.removeLast() }
+                        showPaperNotes = on
+                    })) {
+                        Label("Notes", systemImage: "square.and.pencil")
+                    }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                    .help("Notes (⇧⌘N): write Markdown notes beside or below the PDF (switch in the Notes header). Saved as a .md file in the Notes folder, ready for Obsidian.")
+                }
+                if let p = paper, !library.isSaved(p) {
+                    let on = library.isCollected(p)
+                    Button { if on { library.removeFromCollection(p) } else { library.addToCollection(p) } } label: {
+                        Label(on ? "In Collections" : "Add to Collections", systemImage: on ? "bookmark.fill" : "bookmark")
+                            .foregroundStyle(on ? Color.orange : Color.primary)
+                    }
+                    .help(on ? "In Collections. Click to remove." : "Add to Collections")
+                }
+                downloadControl
+                Button { saveElsewhere() } label: { Label("Save elsewhere…", systemImage: "square.and.arrow.down.on.square") }
+                    .help("Save a copy of this PDF to another folder")
+                    .disabled(!canExport || busy)
+                Button { NSWorkspace.shared.open(paper?.articleURL ?? fallbackURL) } label: { Label("Open in browser", systemImage: "safari") }
+                    .help("Open on the publisher's site")
+                if let p = paper, !library.isSaved(p), !canExport {
+                    Button { choosePDF() } label: { Label("Use downloaded PDF…", systemImage: "doc.badge.plus") }
+                        .help("Add a PDF of this paper you downloaded in your browser")
+                }
+            }
+        }
+        .task(id: paperID) { await load() }
+        .overlay { if docking.hoverTarget == paperID { NotesDropHint() } }
+        .background(WindowAccessor { docking.registerReader($0, paperID: paperID) })
+        .onAppear { docking.markups[paperID] = markup }
+    }
+
+    private var commentTitle: String {
+        if case .existing(let m) = markup.commentTarget, !m.comment.isEmpty { return "Edit comment" }
+        return "Add comment"
+    }
+
+    /// Colour, Highlight, Underline, Comment and the Notes panel (only while a PDF is shown).
+    @ViewBuilder private var markupControls: some View {
+        Menu {
+            Picker("Colour", selection: $markup.color) {
+                ForEach(MarkColor.allCases) { c in
+                    Label { Text(c.title) } icon: { Image(nsImage: c.swatch) }.tag(c)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label { Text("Colour") } icon: { Image(nsImage: markup.color.swatch) }
+        }
+        .help("Colour for new highlights and underlines")
+        // Either order works: select text then click, or click (stays on) then select text.
+        Toggle(isOn: Binding(get: { markup.activeTool == .highlight }, set: { _ in markup.toolTapped(.highlight) })) {
+            Label("Highlight", systemImage: "highlighter")
+        }
+        .keyboardShortcut("h", modifiers: [.command, .control])
+        .help("Highlight (⌃⌘H): marks the selected text, or with nothing selected stays on so every selection is highlighted. Esc to stop.")
+        Toggle(isOn: Binding(get: { markup.activeTool == .underline }, set: { _ in markup.toolTapped(.underline) })) {
+            Label("Underline", systemImage: "underline")
+        }
+        .keyboardShortcut("u", modifiers: [.command, .control])
+        .help("Underline (⌃⌘U): marks the selected text, or with nothing selected stays on so every selection is underlined. Esc to stop.")
+        Toggle(isOn: Binding(get: { markup.activeTool == .erase }, set: { _ in markup.toolTapped(.erase) })) {
+            Label("Erase", systemImage: "eraser")
+        }
+        .keyboardShortcut("e", modifiers: [.command, .control])
+        .help("Erase (⌃⌘E): removes highlights and underlines under the selected text, or with nothing selected stays on so you can click marks (or select over them) to remove them. Esc to stop.")
+        Button { markup.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+            .help("Undo the last highlight, underline, comment or erase (⌘Z). Redo with ⇧⌘Z.")
+        Button { markup.beginComment() } label: { Label("Comment", systemImage: "text.bubble") }
+            .keyboardShortcut("m", modifiers: [.command, .control])
+            .help("Highlight the selected text and add a comment (⌃⌘M)")
+        Toggle(isOn: $showComments) {
+            Label("Comments (\(markup.comments.count))", systemImage: "sidebar.right")
+        }
+        .help("Show or hide the comments pane (drag its edge to resize)")
+        Toggle(isOn: $showNotes) {
+            Label("All marks (\(markup.marks.count))", systemImage: "list.bullet.rectangle")
+        }
+        .help("Show all highlights and comments in this PDF")
+    }
+
+    /// − / zoom % (click to fit) / +. Pinch and ⌘-scroll zoom too.
+    /// Page / Column. Clicking Column again refits the column.
+    private var viewModeControls: some View {
+        ControlGroup {
+            Button { setViewMode(.page) } label: {
+                Label("Single page continuous", systemImage: viewMode == .page ? "doc.text.fill" : "doc.text")
+            }
+            .help("Page view: whole pages, one after another")
+            Button { setViewMode(.column) } label: {
+                Label("Single column continuous", systemImage: viewMode == .column ? "text.justify.leading" : "text.alignleft")
+            }
+            .help("Column view: one text column fills the pane, starting with the left one. Click again to refit the column after zooming.")
+        }
+    }
+
+    private func setViewMode(_ m: PDFViewMode) {
+        viewMode = m
+        guard let v = markup.pdfView else { return }
+        if m == .column {
+            if v.columnMode { v.fitColumn() } else { v.columnMode = true }
+        } else {
+            v.columnMode = false
+        }
+    }
+
+    private var zoomControls: some View {
+        ControlGroup {
+            Button { markup.pdfView?.zoom(by: 1 / 1.2) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
+                .keyboardShortcut("-", modifiers: .command)
+                .help("Zoom out (⌘−)")
+            Button { markup.pdfView?.fitWidth() } label: {
+                Text(markup.fitting ? "Fit" : markup.columnFitted ? "Column" : "\(Int((markup.zoom * 100).rounded()))%")
+                    .monospacedDigit()
+                    .frame(minWidth: 38)
+            }
+            .keyboardShortcut("0", modifiers: .command)
+            .help(viewMode == .column ? "Fit the column to the pane (⌘0). Pinch or ⌘-scroll to zoom." : "Fit the page to the window (⌘0). Pinch or ⌘-scroll to zoom.")
+            Button { markup.pdfView?.zoom(by: 1.2) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
+                .keyboardShortcut("=", modifiers: .command)
+                .help("Zoom in (⌘+)")
+        }
+    }
+
+    private var fallbackURL: URL { URL(string: "https://www.nature.com/articles/\(paperID)")! }
+
+    @ViewBuilder private var content: some View {
+        switch mode {
+        case .loading:
+            ProgressView("Loading…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .pdf(let url):
+            // The PDF stays the same view when notes open or close (keeps its scroll position).
+            PaneArea(panes: panes(url))
+        case .signIn:
+            WebViewContainer(store: web)
+        case .external(let reason):
+            externalPanel(reason)
+        case .error(let message):
+            ContentUnavailableView {
+                Label("Couldn't open this paper", systemImage: "doc.questionmark")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Open on the publisher's site") { NSWorkspace.shared.open(paper?.articleURL ?? fallbackURL) }
+            }
+        }
+    }
+
+    /// The PDF, any copies and the notes, rotated by "Rotate Panes".
+    private func panes(_ url: URL) -> [PaneItem] {
+        var items = [PaneItem(id: "pdf", view: AnyView(pdfWithComments(url)))]
+        for (i, id) in pdfCopies.enumerated() {
+            items.append(PaneItem(id: id.uuidString, view: AnyView(
+                PDFCopyPane(markup: markup, number: i + 1) { pdfCopies.removeAll { $0 == id } })))
+        }
+        if notesInPanes, let paper {
+            items.append(PaneItem(id: "notes", view: AnyView(NotesPane(paper: paper, markup: markup))))
+        }
+        let shift = paneRotation % items.count
+        return Array(items[shift...] + items[..<shift])
+    }
+
+    private func pdfWithComments(_ url: URL) -> some View {
+        HSplitView {
+            PDFKitView(url: url, paperID: paperID, markup: markup)
+                .frame(minWidth: 320)
+            if showComments {
+                CommentsPane(markup: markup)
+                    .frame(minWidth: 180, idealWidth: 260, maxWidth: 460)
+            }
+        }
+    }
+
+    // MARK: Regular-browser flow
+
+    private func externalPanel(_ reason: String) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: dropTargeted ? "arrow.down.doc.fill" : "safari")
+                .font(.system(size: 44))
+                .foregroundStyle(dropTargeted ? Color.accentColor : .secondary)
+            Text(openedExternallyAt == nil ? "Open this PDF in your browser" : "Opened in your browser")
+                .font(.title2.weight(.semibold))
+            Text(reason)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: 460)
+            Text("Download the PDF there (sign in if asked). Weekly Papers watches your Downloads folder and opens it here — or drop the PDF on this window.")
+                .font(.callout)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 460)
+            if watchTimedOut {
+                Text("Stopped watching Downloads after 5 minutes. Click Open again to restart, or add the PDF yourself.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if let since = openedExternallyAt {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Waiting for the PDF in Downloads (until \(since.addingTimeInterval(Library.fullIssueWatchDuration).formatted(date: .omitted, time: .shortened)))…")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let suggestedFile {
+                Button("Use “\(suggestedFile.lastPathComponent)”") { importFile(suggestedFile) }
+                    .buttonStyle(.borderedProminent)
+            }
+            HStack {
+                Button(openedExternallyAt == nil ? "Open in browser" : "Open again") { openExternally() }
+                Button("Use downloaded PDF…") { choosePDF() }
+            }
+            if paper?.journal == .cell {
+                VStack(spacing: 6) {
+                    Divider().frame(maxWidth: 300)
+                    Text("Reading several Cell papers? Download the whole issue once (Cell's “Download full issue”) and every paper in it opens here directly for the next 30 days.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
+                    Button("Get the full issue in your browser") { library.getFullIssue() }
+                }
+                .padding(.top, 8)
+            }
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(dropTargeted ? Color.accentColor.opacity(0.08) : .clear)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let pdf = urls.first(where: { $0.pathExtension.lowercased() == "pdf" }) else { return false }
+            importFile(pdf)
+            return true
+        } isTargeted: { dropTargeted = $0 }
+        .task(id: openedExternallyAt) { await watchDownloads() }
+    }
+
+    private func openExternally() {
+        guard let p = paper else { return }
+        NSWorkspace.shared.open(library.pdfRequestURL(for: p))
+        watchTimedOut = false
+        openedExternallyAt = .now
+    }
+
+    /// For 5 minutes after "Open in browser", looks for the PDF in Downloads every couple of seconds.
+    /// A new file named with the paper's id (Cell PDFs carry the PII, e.g. "PIIS0092867426011992.pdf")
+    /// is copied in straight away and the watch stops; any other new PDF is offered as a suggestion.
+    /// Files in Downloads are never moved by this.
+    private func watchDownloads() async {
+        guard let since = openedExternallyAt, let p = paper else { return }
+        // Inside the sandbox, Downloads is a symlink; list the real folder.
+        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0].resolvingSymlinksInPath()
+        let key = Self.compact(p.downloadKey)
+        let until = since.addingTimeInterval(Library.fullIssueWatchDuration)
+        while !Task.isCancelled, case .external = mode {
+            guard Date.now < until else {
+                watchTimedOut = true
+                suggestedFile = nil
+                return
+            }
+            // A full issue fetched with "Get full issue" covers this paper too.
+            if let fromIssue = library.fullIssueFile(for: p) {
+                mode = .pdf(fromIssue)
+                return
+            }
+            let files = (try? FileManager.default.contentsOfDirectory(at: downloads, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            let fresh = files
+                .filter { $0.pathExtension.lowercased() == "pdf" }
+                .compactMap { url -> (URL, Date)? in
+                    guard let d = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                          d > since.addingTimeInterval(-10) else { return nil }
+                    return (url, d)
+                }
+                .sorted { $0.1 > $1.1 }
+            if let match = fresh.first(where: { Self.compact($0.0.lastPathComponent).contains(key) }) {
+                importFile(match.0)
+                return
+            }
+            suggestedFile = fresh.first?.0
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    private static func compact(_ s: String) -> String {
+        s.uppercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    private func choosePDF() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        panel.message = "Choose the PDF of this paper"
+        if panel.runModal() == .OK, let url = panel.url { importFile(url) }
+    }
+
+    private func importFile(_ url: URL) {
+        guard let p = paper else { return }
+        guard PDFDocument(url: url) != nil else {
+            actionError = "“\(url.lastPathComponent)” isn't a readable PDF."
+            return
+        }
+        do {
+            mode = .pdf(try library.importPDF(url, for: p))
+            actionError = nil
+            suggestedFile = nil
+        } catch {
+            actionError = "Couldn't add the PDF: \(error.localizedDescription)"
+        }
+    }
+
+    private func banner(icon: String, color: Color, text: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).foregroundStyle(color)
+            Text(text).font(.callout)
+            Spacer()
+        }
+        .padding(10)
+        .background(color.opacity(0.1))
+    }
+
+    // MARK: Save file / Saved
+
+    @ViewBuilder private var downloadControl: some View {
+        if let p = paper {
+            if library.isSaved(p) {
+                Menu {
+                    Section("Labels") {
+                        LabelMenuItems(paper: p) { showNewLabel = true }
+                    }
+                    Divider()
+                    if let file = library.savedFile(for: p) {
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                    }
+                    Button("Remove from Saved (keep in Collections)") { library.unsave(p) }
+                } label: {
+                    Label("Saved", systemImage: "checkmark.circle.fill")
+                }
+                .labelStyle(.titleAndIcon)
+                .help("In your saved folder as \(p.suggestedFileName). Click for labels or to remove it.")
+            } else if busy || library.status[p.id] == .downloading {
+                ProgressView().controlSize(.small)
+            } else {
+                Button { Task { await save(p) } } label: { Label("Save file", systemImage: "square.and.arrow.down") }
+                    .labelStyle(.titleAndIcon)
+                    .help("Copy to your saved folder as \(p.suggestedFileName)")
+                    .disabled(!canExport)
+            }
+        }
+    }
+
+    private var canExport: Bool {
+        switch mode {
+        case .pdf: true
+        default: false
+        }
+    }
+
+    // MARK: Actions
+
+    private func load() async {
+        actionError = nil
+        guard let p = paper else {
+            mode = .error("This paper isn't in the current issue anymore.")
+            return
+        }
+        // Saved in saved/, fetched into tmp/, or inside a saved Cell full issue.
+        if let existing = library.readableFile(for: p) { mode = .pdf(existing); return }
+        if p.journal.opensInDefaultBrowser {
+            let notInSavedIssue = p.journal == .cell && !library.fullIssueBundles.isEmpty
+            mode = .external(notInSavedIssue
+                ? "This paper wasn't in your saved Cell full issue. Cell only puts papers your browser can access into that download — usually the open-access ones unless you're signed in through your institution. It's opened in your browser instead; or sign in on cell.com and get the full issue again."
+                : p.journal.browserReason)
+            openExternally()
+            return
+        }
+        do {
+            mode = .pdf(try await library.fetchForReading(p))
+        } catch SourceError.notPDF {
+            startSignIn(for: p)
+        } catch {
+            mode = .error(error.localizedDescription)
+        }
+    }
+
+    private func startSignIn(for p: Paper) {
+        web.pdfDestination = library.tmpFile(for: p)
+        web.onPDFDownloaded = { url in
+            mode = .pdf(url)
+            library.clearSignInFlags()
+        }
+        web.onLoadFailed = { message in
+            guard mode == .signIn else { return }
+            mode = .external("This page couldn't load inside Weekly Papers (\(message)). Open it in your regular browser instead.")
+        }
+        web.load(library.pdfRequestURL(for: p))
+        mode = .signIn
+    }
+
+    private func save(_ p: Paper) async {
+        actionError = nil
+        busy = true
+        defer { busy = false }
+        await markup.flush()   // so highlights made so far go into the saved copy
+        if let saved = await library.saveFile(p) {
+            mode = .pdf(saved)   // keep annotating the saved copy from now on
+        } else if case .failed(let msg) = library.status[p.id] {
+            actionError = msg
+        }
+    }
+
+    private func saveElsewhere() {
+        guard let p = paper else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = p.suggestedFileName
+        panel.message = "Save a copy of this paper"
+        guard panel.runModal() == .OK, let target = panel.url else { return }
+
+        Task {
+            busy = true
+            defer { busy = false }
+            do {
+                guard case .pdf(let url) = mode else { return }
+                await markup.flush()
+                try Data(contentsOf: url).write(to: target, options: .atomic)
+            } catch {
+                actionError = "Couldn't save: \(error.localizedDescription)"
+            }
+        }
+    }
+}

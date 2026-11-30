@@ -1,0 +1,82 @@
+import Foundation
+import WidgetKit
+
+/// "My reading list": papers from Collections in the order you want to read them, each with a
+/// tick for "read". Stored in the App Group container (Shared/ReadingList.swift) so the widget
+/// can show the top 5 unread and tick them off too.
+extension Library {
+
+    /// Re-reads the list from disk (the widget may have ticked something).
+    func loadReadingList() {
+        let items = ReadingList.load()
+        if items != readingList { readingList = items }
+    }
+
+    private func storeReadingList() {
+        ReadingList.save(readingList)
+        WidgetCenter.shared.reloadTimelines(ofKind: ReadingList.widgetKind)
+    }
+
+    var unreadReading: [ReadingItem] { readingList.filter { !$0.read } }
+    var finishedReading: [ReadingItem] { readingList.filter(\.read) }
+
+    func isOnReadingList(_ p: Paper) -> Bool {
+        let id = collectedVersion(of: p)?.id ?? p.id
+        return readingList.contains { $0.id == id }
+    }
+
+    /// Adds a paper (from Collections) to the end of the unread part of the list.
+    func addToReadingList(_ p: Paper) {
+        let p = collectedVersion(of: p) ?? p
+        guard !readingList.contains(where: { $0.id == p.id }) else { return }
+        let item = ReadingItem(id: p.id, title: p.title, journal: p.displayJournal, date: p.date)
+        let firstRead = readingList.firstIndex(where: \.read) ?? readingList.endIndex
+        readingList.insert(item, at: firstRead)
+        storeReadingList()
+    }
+
+    func removeFromReadingList(_ id: String) {
+        readingList.removeAll { $0.id == id }
+        storeReadingList()
+    }
+
+    func toggleReadingListed(_ p: Paper) {
+        let id = collectedVersion(of: p)?.id ?? p.id
+        if readingList.contains(where: { $0.id == id }) { removeFromReadingList(id) } else { addToReadingList(p) }
+    }
+
+    /// Ticks a paper as read (it moves down to "Read") or back to unread (to the end of "To read").
+    func toggleRead(_ id: String) {
+        guard let i = readingList.firstIndex(where: { $0.id == id }) else { return }
+        var item = readingList.remove(at: i)
+        item.read.toggle()
+        if item.read {
+            readingList.append(item)
+        } else {
+            let firstRead = readingList.firstIndex(where: \.read) ?? readingList.endIndex
+            readingList.insert(item, at: firstRead)
+        }
+        storeReadingList()
+    }
+
+    /// Drag to reorder within "To read" (offsets are positions among the unread papers).
+    func moveUnread(from source: IndexSet, to destination: Int) {
+        var unread = unreadReading
+        unread.move(fromOffsets: source, toOffset: destination)
+        readingList = unread + finishedReading
+        storeReadingList()
+    }
+
+    func moveToTop(_ id: String) {
+        guard let i = readingList.firstIndex(where: { $0.id == id }) else { return }
+        var item = readingList.remove(at: i)
+        item.read = false
+        readingList.insert(item, at: 0)
+        storeReadingList()
+    }
+
+    func clearFinishedReading() {
+        readingList.removeAll(where: \.read)
+        storeReadingList()
+    }
+}
