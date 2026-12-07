@@ -83,6 +83,17 @@ enum DeepLink {
 
     static func isReadingList(_ url: URL) -> Bool { url.scheme == scheme && url.host == "reading-list" }
 
+    /// weeklypapers://add?doi=…&pmid=…&arxiv=…&title=…&url=… — sent by the browser button (bookmarklet)
+    /// to add the paper on the page to Collections.
+    static func addRequest(from url: URL) -> [String: String]? {
+        guard url.scheme == scheme, url.host == "add" else { return nil }
+        var fields: [String: String] = [:]
+        for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] {
+            if let v = item.value?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty { fields[item.name] = v }
+        }
+        return fields
+    }
+
     static func paperID(from url: URL) -> String? {
         guard url.scheme == scheme, url.host == "open" else { return nil }
         return URLComponents(url: url, resolvingAgainstBaseURL: false)?

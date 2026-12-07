@@ -83,6 +83,9 @@ final class AppSettings {
     var peopleChosenJournalsOnly: Bool { didSet { d.set(peopleChosenJournalsOnly, forKey: "peopleChosenJournalsOnly") } }
     /// How far back People goes (Weekly only ever shows their last 30 days).
     var peopleRange: PeopleRange { didSet { d.set(peopleRange.rawValue, forKey: "peopleRange") } }
+    /// People with an ORCID iD: also take the papers on their OpenAlex author profile (finds papers
+    /// where the iD isn't on the paper, e.g. as a middle author; slower). Default: Europe PMC only.
+    var peopleOpenAlex: Bool { didSet { d.set(peopleOpenAlex, forKey: "peopleOpenAlex") } }
 
     /// PubMed papers in topic views.
     var pubmedEnabled: Bool { didSet { d.set(pubmedEnabled, forKey: "pubmedEnabled") } }
@@ -128,6 +131,7 @@ final class AppSettings {
         people = Self.loadJSON("people") ?? []
         peopleChosenJournalsOnly = d.bool(forKey: "peopleChosenJournalsOnly")
         peopleRange = PeopleRange(rawValue: d.string(forKey: "peopleRange") ?? "") ?? .everything
+        peopleOpenAlex = d.bool(forKey: "peopleOpenAlex")
         pubmedJournalsOff = Self.loadJSON("pubmedJournalsOff") ?? []
         customPubmedJournals = Self.loadJSON("customPubmedJournals") ?? []
         downloadSelection = Self.loadJSON("downloadSelection") ?? .thisWeek
@@ -135,6 +139,33 @@ final class AppSettings {
         widgetSelection = Self.loadJSON("widgetSelection") ?? .thisWeek
         let minutes = AppGroup.defaults.integer(forKey: AppGroup.Key.rotationMinutes)
         rotationMinutes = minutes > 0 ? minutes : 30
+    }
+
+    /// Re-reads the settings another Mac may have changed (sync wrote them to UserDefaults). Only
+    /// values that differ are assigned, so nothing else is disturbed. Same defaults as init.
+    func reloadSyncedValues() {
+        func update<T: Equatable>(_ kp: ReferenceWritableKeyPath<AppSettings, T>, _ value: T) {
+            if self[keyPath: kp] != value { self[keyPath: kp] = value }
+        }
+        update(\.downloadLevel, DownloadLevel(rawValue: d.string(forKey: "downloadLevel") ?? "") ?? .openAccess)
+        update(\.proxyPrefix, d.string(forKey: "proxyPrefix") ?? "")
+        update(\.downloadNews, d.object(forKey: "downloadNews") as? Bool ?? false)
+        update(\.excludedFields, Self.loadJSON("excludedFields") ?? [])
+        if let t: [TopicGroup] = Self.loadJSON("topics") { update(\.topics, t) }
+        update(\.filteredDisplay, FilteredDisplay(rawValue: d.string(forKey: "filteredDisplay") ?? "") ?? .dim)
+        update(\.listTypes, Self.loadJSON("listTypes") ?? Set(ContentType.main))
+        update(\.enabledJournals, Self.loadJSON("enabledJournals") ?? Set(JournalID.issueJournals))
+        update(\.pubmedEnabled, d.object(forKey: "pubmedEnabled") as? Bool ?? true)
+        update(\.biorxivEnabled, d.object(forKey: "biorxivEnabled") as? Bool ?? true)
+        update(\.people, Self.loadJSON("people") ?? [])
+        update(\.peopleChosenJournalsOnly, d.bool(forKey: "peopleChosenJournalsOnly"))
+        update(\.peopleRange, PeopleRange(rawValue: d.string(forKey: "peopleRange") ?? "") ?? .everything)
+        update(\.peopleOpenAlex, d.bool(forKey: "peopleOpenAlex"))
+        update(\.pubmedJournalsOff, Self.loadJSON("pubmedJournalsOff") ?? [])
+        update(\.customPubmedJournals, Self.loadJSON("customPubmedJournals") ?? [])
+        update(\.downloadSelection, Self.loadJSON("downloadSelection") ?? .thisWeek)
+        update(\.summarySource, SummarySource(rawValue: d.string(forKey: "summarySource") ?? "") ?? .nature)
+        update(\.widgetSelection, Self.loadJSON("widgetSelection") ?? .thisWeek)
     }
 
     func topic(_ id: UUID) -> TopicGroup? { topics.first { $0.id == id } }

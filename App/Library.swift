@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import WebKit
@@ -19,6 +20,7 @@ private struct Cache: Codable {
     var pubmed: [UUID: [Paper]] = [:]           // topic id → this week's PubMed papers
     var peoplePapers: [Paper] = []              // followed people's PubMed papers (People range in Settings)
     var biorxiv: [UUID: [Paper]]? = nil         // topic id → this week's bioRxiv preprints (optional: older caches lack it)
+    var peopleLinks: [UUID: Set<String>]? = nil  // person id → paper keys their ORCID search returned
 }
 
 /// The app's central state: each journal's current issue, filters, downloads and widget snapshot.
@@ -48,7 +50,16 @@ final class Library {
     /// Hash of (topic keywords, paper text) → match. Any change to either gives a new key.
     @ObservationIgnored private var topicMatches: [Int: Bool] = [:]
     private(set) var peopleError: String?
-    private(set) var status: [String: DownloadStatus] = [:]
+    /// People with an ORCID iD: the papers their Europe PMC (and OpenAlex) search returned, as
+    /// "pmid:…" / "doi:…" keys. Those papers are theirs even when the iD isn't on the author entry.
+    private(set) var peopleLinks: [UUID: Set<String>] = [:] { didSet { personMatches = [:] } }
+    /// OpenAlex didn't answer during the last People search (Europe PMC papers are still shown).
+    private(set) var peopleOpenAlexNote: String?
+    /// A People search is running (shown next to People's title).
+    private(set) var isLoadingPeople = false
+    /// Bumped by each People search; an older search that finishes later doesn't overwrite a newer one.
+    @ObservationIgnored private var peopleLoadGeneration = 0
+    var status: [String: DownloadStatus] = [:]   // set by Library and its extensions
     /// Cell full issues: paper id → PDF in the temporary Full issues folder, and the saved bundles.
     var fullIssueFiles: [String: URL] = [:]
     var fullIssueBundles: [FullIssueBundle] = []
@@ -77,7 +88,12 @@ final class Library {
     var readingList: [ReadingItem] = []
     /// Imports page: PDFs you dropped and whether each was identified.
     var pdfImports: [PDFImportItem] = []
-    /// Manual labels on collected papers (mirrored as alias folders in files/ for saved ones).
+    /// A paper sent from the browser button (weeklypapers://add), while it's looked up and after it's added.
+    var browserAdd: BrowserAdd?
+    var droppedFiles: DroppedFiles?   // files dropped on a paper, waiting for the user to sort them
+    /// Supplementary files by folder name (Papers/<PDF name>_Supplementary/), refreshed by refreshSupplements().
+    var supplements: [String: [URL]] = [:]
+    /// Manual labels on collected papers (mirrored as alias folders in Collections/ for saved ones).
     var labels: [String] = []
     /// Label → paper ids.
     var labelMembers: [String: Set<String>] = [:]
@@ -89,6 +105,8 @@ final class Library {
     var restoredIDs: Set<String> = []
     /// Collections: papers you removed with ✕ → when. They wait, dimmed, at the bottom for a week, then go.
     var collectionRemovals: [String: Date] = [:]
+    /// When each paper joined Collections (Collections is listed newest-added first).
+    var collectionAdded: [String: Date] = [:]
 
     private(set) var isRefreshing = false
     private(set) var lastError: String?
@@ -98,6 +116,20 @@ final class Library {
     private(set) var isSummarizing = false
 
     private var accessedFolder: URL?
+    // Backup of the app's state in the folder (Backup.swift).
+    @ObservationIgnored var backupTask: Task<Void, Never>?
+    @ObservationIgnored var backupSuspended = false
+    @ObservationIgnored var lastBackupSignature: Data?
+
+    // Syncing with other Macs through the folder (FolderSync.swift). The switch is per Mac.
+    var syncEnabled = UserDefaults.standard.bool(forKey: "syncEnabled")
+    var syncPeers: [SyncPeer] = []
+    var lastSyncAt: Date?
+    var syncProblem: String?
+    @ObservationIgnored var syncPollTask: Task<Void, Never>?
+    @ObservationIgnored var syncDebounce: Task<Void, Never>?
+    @ObservationIgnored var syncLedgerCache: SyncLedger?
+    @ObservationIgnored var syncPeerCache: [String: (modified: Date, file: SyncDeviceFile)] = [:]
     private var autoDownloadTask: Task<Void, Never>?
 
     /// Keeps the school sign-in across launches (cookies in the Keychain, never a password).
@@ -113,11 +145,15 @@ final class Library {
         cleanUpFullIssues()
         cleanUpTmp()
         loadTriage()
+        migrateFolderLayout(in: downloadFolder)
         migrateSavedOutOfFiles()
         loadCollection()
         indexCollected()
         loadReadingList()
         refreshLabels()
+        refreshSupplements()
+        startBackups()
+        startSync()
     }
 
     // MARK: - Journals and papers
@@ -149,9 +185,21 @@ final class Library {
         if personMatchesFor != people { personMatches = [:]; personMatchesFor = people }
         if let known = personMatches[p.id] { return known }
         let authors = p.authorDetails ?? p.authors.map { AuthorName(fullName: $0) }
-        let found = people.filter { person in authors.contains { person.matches($0) } }
+        let keys = Self.paperKeys(p)
+        let found = people.filter { person in
+            authors.contains { person.matches($0) }
+                || (person.orcid != nil && !(peopleLinks[person.id]?.isDisjoint(with: keys) ?? true))
+        }
         personMatches[p.id] = found
         return found
+    }
+
+    /// Keys a paper is known by in `peopleLinks`.
+    static func paperKeys(_ p: Paper) -> Set<String> {
+        var keys: Set<String> = []
+        if let pmid = p.knownPMID { keys.insert("pmid:" + pmid) }
+        if !p.doi.isEmpty { keys.insert("doi:" + p.doi.lowercased()) }
+        return keys
     }
 
     /// People's PubMed papers that still match someone (removing a person hides theirs right away).
@@ -180,35 +228,98 @@ final class Library {
     /// one of the authors really matches (name rules / ORCID).
     /// `full`: the whole People range (when people or People settings change). Otherwise (the weekly
     /// Sunday check) only papers added since the last check are fetched and added to the list.
+    /// What People's list was last fully fetched for: the people, the range and the journal option
+    /// (plus a version for changes to how people are searched). Any difference means a full fetch.
+    var peopleQueryKey: String {
+        let who = settings.people.map { [$0.id.uuidString, $0.lastName, $0.firstName, $0.initials, $0.affiliation, $0.orcid ?? ""].joined(separator: "|") }
+        return (["v3", settings.peopleRange.rawValue, String(settings.peopleChosenJournalsOnly), String(settings.peopleOpenAlex)] + who).joined(separator: ";")
+    }
+    private static let peopleFetchedForKey = "peopleFetchedFor"
+    /// People's list was fetched for different settings than the current ones.
+    var peopleNeedFullFetch: Bool {
+        UserDefaults.standard.string(forKey: Self.peopleFetchedForKey) != peopleQueryKey
+    }
+
     func loadPeople(full: Bool = true) async {
         let people = settings.people
         guard !people.isEmpty else { peoplePapers = []; peopleError = nil; return }
+        let full = full || peopleNeedFullFetch
+        let key = peopleQueryKey
+        peopleLoadGeneration += 1
+        let generation = peopleLoadGeneration
+        isLoadingPeople = true
+        defer { if generation == peopleLoadGeneration { isLoadingPeople = false } }
         let window = full || peoplePapers.isEmpty ? nil : UpdateSchedule.sinceLastPeopleFetch()
         do {
             let client = PubMedClient()
             let journals = settings.peopleChosenJournalsOnly ? settings.activePubmedJournals : nil
-            let ids = window == nil
-                ? try await client.searchPeople(people, journals: journals, days: settings.peopleRange.days)
-                : try await client.searchPeople(people, journals: journals, days: nil, window: window)
-            // Only fetch details for papers not already in the list.
-            let known = window == nil ? Set<String>() : Set(peoplePapers.compactMap(\.pmid))
-            let found = try await client.details(pmids: ids.filter { !known.contains($0) })
+            let oldest = settings.peopleRange.days.map { Self.isoDay(Calendar.current.date(byAdding: .day, value: -$0, to: .now)!) }
+            // Papers already in the list (the weekly check only fetches details for new ones).
+            var have = window == nil ? Set<String>() : Set(peoplePapers.flatMap { Self.paperKeys($0) })
+            var found: [Paper] = []
+            var links = window == nil ? [UUID: Set<String>]() : peopleLinks
+            var openAlexFailed = false
+
+            // People without an ORCID iD: PubMed search by name, checked against the author lists.
+            let named = people.filter { $0.orcid == nil }
+            if !named.isEmpty {
+                let ids = window == nil
+                    ? try await client.searchPeople(named, journals: journals, days: settings.peopleRange.days)
+                    : try await client.searchPeople(named, journals: journals, days: nil, window: window)
+                let new = try await client.details(pmids: ids.filter { !have.contains("pmid:" + $0) })
+                found += new
+                new.forEach { have.formUnion(Self.paperKeys($0)) }
+            }
+
+            // People with an ORCID iD: Europe PMC (iD on the paper or claimed on ORCID), plus their
+            // OpenAlex author profile if chosen in Settings.
+            for person in people {
+                guard let orcid = person.orcid else { continue }
+                var mine = try await client.papers(orcid: orcid, publishedSince: window == nil ? oldest : nil, indexed: window)
+                if settings.peopleOpenAlex {
+                    // The weekly check looks a few months back (OpenAlex can't filter by date added).
+                    let since = window.map { Self.isoDay(Calendar.current.date(byAdding: .day, value: -120, to: $0.from)!) } ?? oldest
+                    do {
+                        if let works = try await OpenAlexClient().authorWorks(orcid: orcid, since: since) {
+                            let got = Set(mine.flatMap { Self.paperKeys($0) }).union(have)
+                            let pmids = Array(Set(works.pmids.filter { !got.contains("pmid:" + $0) }))
+                            let dois = Array(Set(works.dois.filter { !got.contains("doi:" + $0) }))
+                            mine += try await client.details(pmids: pmids)
+                            mine += try await client.papers(dois: dois)
+                            // Already in the list: still theirs.
+                            links[person.id, default: []].formUnion(works.pmids.map { "pmid:" + $0 } + works.dois.map { "doi:" + $0 })
+                        }
+                    } catch {
+                        openAlexFailed = true
+                    }
+                }
+                if let journals {
+                    let wanted = Set(journals.map { $0.lowercased() })
+                    mine = mine.filter { ($0.journalName?.lowercased()).map(wanted.contains) ?? false }
+                }
+                for p in mine { links[person.id, default: []].formUnion(Self.paperKeys(p)) }
+                found += mine.filter { have.isDisjoint(with: Self.paperKeys($0)) }
+                mine.forEach { have.formUnion(Self.paperKeys($0)) }
+            }
+            // A newer search (settings changed meanwhile) owns the list now.
+            guard generation == peopleLoadGeneration else { return }
+            peopleLinks = links
+            peopleOpenAlexNote = openAlexFailed ? "OpenAlex didn't answer, so People shows Europe PMC papers only this time." : nil
             let matched = found.filter { !matchedPeople($0).isEmpty }
             var merged = window == nil ? matched : peoplePapers + matched
             var seen = Set<String>()
             merged = merged.filter { seen.insert($0.id).inserted }
-            if let days = settings.peopleRange.days {
-                let oldest = Self.isoDay(Calendar.current.date(byAdding: .day, value: -days, to: .now)!)
-                merged = merged.filter { $0.date >= oldest }
-            }
+            if let oldest { merged = merged.filter { $0.date >= oldest } }
             peoplePapers = merged.sorted { $0.date > $1.date }
             peopleError = nil
             UpdateSchedule.markFetched(UpdateSchedule.people)
+            if window == nil { UserDefaults.standard.set(key, forKey: Self.peopleFetchedForKey) }
         } catch {
+            guard generation == peopleLoadGeneration else { return }
             UpdateSchedule.markAttempted(UpdateSchedule.people)
             peopleError = peoplePapers.isEmpty
                 ? "Couldn't update People: \(error.localizedDescription) Try Refresh in a minute."
-                : "PubMed is busy right now, so People shows the last results. Try Refresh in a minute."
+                : "PubMed or Europe PMC is busy right now, so People shows the last results. Try Refresh in a minute."
         }
         saveCache()
     }
@@ -321,7 +432,7 @@ final class Library {
         let journals = enabledJournals.filter { issues[$0] == nil || due($0.rawValue) }
         let doPubMed = settings.pubmedEnabled && (pubmed.isEmpty || UpdateSchedule.isDue(JournalID.pubmed.rawValue))
         let doBioRxiv = settings.biorxivEnabled && (biorxiv.isEmpty || UpdateSchedule.isDue(JournalID.biorxiv.rawValue))
-        let doPeople = !settings.people.isEmpty && (peoplePapers.isEmpty || UpdateSchedule.isDue(UpdateSchedule.people))
+        let doPeople = !settings.people.isEmpty && (peoplePapers.isEmpty || peopleNeedFullFetch || UpdateSchedule.isDue(UpdateSchedule.people))
         guard !journals.isEmpty || doPubMed || doBioRxiv || doPeople else {
             publishWidget()
             startAutoDownloads()
@@ -548,32 +659,106 @@ final class Library {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    // MARK: - Save to folder: saved/, files/ and tmp/
+    // MARK: - Save to folder: Papers/, Collections/ and tmp/
 
     /// The folder chosen in Settings ("Save to"). It holds:
-    /// - saved/ — papers the user saved with "Save file" (kept), named "LastName_year_journal_title.pdf"
-    /// - files/ — label subfolders only, each holding Finder aliases to PDFs in saved/
+    /// - Papers/ — papers the user saved with "Save file" (kept), named "LastName_year_journal_title.pdf"
+    ///             (called saved/ before; moved at launch, see migrateFolderLayout)
+    /// - Collections/ — label subfolders only (called files/, then Papers/ before), each holding Finder aliases to PDFs in Papers/
     /// - tmp/   — PDFs fetched for reading (Nature auto-downloads, Science/Cell PDFs picked up from
     ///            the browser) and Cell full issues; anything older than 30 days is deleted.
+    ///
+    /// Until the user chooses one, the app works in a private folder inside its own container (nothing
+    /// appears in Downloads or anywhere else they'd see); choosing a folder moves that content into it.
+    /// Users of older versions who never chose a folder keep ~/Downloads/Weekly Papers if they saved,
+    /// labelled or noted anything there.
     var downloadFolder: URL {
         if let accessedFolder { return accessedFolder }
-        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first!
-        return downloads.appendingPathComponent("Weekly Papers", isDirectory: true)
+        if let legacy = Self.legacyFolderInUse { return legacy }
+        return Self.internalFolder
     }
 
-    var savedFolder: URL { downloadFolder.appendingPathComponent("saved", isDirectory: true) }
-    var filesFolder: URL { downloadFolder.appendingPathComponent("files", isDirectory: true) }
-    var tmpFolder: URL { downloadFolder.appendingPathComponent("tmp", isDirectory: true) }
+    /// True once the user has a real folder (chosen, or the old default they've been using).
+    var hasFolder: Bool { accessedFolder != nil || Self.legacyFolderInUse != nil }
+
+    /// The app's private working folder, used only until a folder is chosen.
+    static let internalFolder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        .appendingPathComponent("Working folder", isDirectory: true)
+
+    /// The old default, ~/Downloads/Weekly Papers, when it holds something the user made (not just tmp/).
+    static let legacyFolderInUse: URL? = {
+        let fm = FileManager.default
+        let dir = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first!.appendingPathComponent("Weekly Papers", isDirectory: true)
+        let kept = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0 != "tmp" && !$0.hasPrefix(".") }
+        let hasContent = kept.contains { name in
+            var isDir: ObjCBool = false
+            let path = dir.appendingPathComponent(name).path
+            guard fm.fileExists(atPath: path, isDirectory: &isDir) else { return false }
+            return !isDir.boolValue || !((try? fm.contentsOfDirectory(atPath: path)) ?? []).filter { !$0.hasPrefix(".") }.isEmpty
+        }
+        return hasContent ? dir : nil
+    }()
+
+    /// Papers/ holds the saved PDFs; Collections/ holds the label folders (aliases into Papers/).
+    var papersFolder: URL { downloadFolder.appendingPathComponent("Papers", isDirectory: true) }
+    var collectionsFolder: URL { downloadFolder.appendingPathComponent("Collections", isDirectory: true) }
+
+    /// tmp/ in the folder, or the app's own caches while syncing (downloads for reading stay on this Mac).
+    var tmpFolder: URL { syncEnabled ? Self.localTmpFolder : downloadFolder.appendingPathComponent("tmp", isDirectory: true) }
     static let tmpRetention: TimeInterval = 30 * 86400
 
     func setDownloadFolder(_ url: URL) {
+        let previous = accessedFolder == nil && Self.legacyFolderInUse == nil ? Self.internalFolder : nil
         settings.folderBookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
         accessedFolder?.stopAccessingSecurityScopedResource()
         accessedFolder = nil
         startFolderAccess()
+        if let previous, accessedFolder != nil {
+            migrateFolderLayout(in: previous)
+            moveContents(of: previous, into: downloadFolder)
+        }
         refreshFullIssueIndex()
+        migrateFolderLayout(in: downloadFolder)
         migrateSavedOutOfFiles()
         refreshLabels()
+        refreshSupplements()
+        scheduleBackup()
+    }
+
+    /// Moves everything from the private working folder into the newly chosen one (never overwriting).
+    private func moveContents(of source: URL, into dest: URL) {
+        let fm = FileManager.default
+        guard source.standardizedFileURL != dest.standardizedFileURL,
+              let items = try? fm.contentsOfDirectory(at: source, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
+        for item in items where !item.lastPathComponent.hasPrefix(".") {
+            let target = dest.appendingPathComponent(item.lastPathComponent)
+            let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            if !fm.fileExists(atPath: target.path) {
+                try? fm.moveItem(at: item, to: target)
+            } else if isDir {
+                moveContents(of: item, into: target)
+            }
+        }
+        try? fm.removeItem(at: source)
+    }
+
+    /// Asks for the folder (first launch, or before the first "Save file"). Returns false if cancelled.
+    @discardableResult
+    func chooseFolder() -> Bool {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Use Folder"
+        panel.message = "Choose a folder for Weekly Papers. Your saved papers, label folders, notes and citations will be stored here."
+        if let current = accessedFolder ?? Self.legacyFolderInUse { panel.directoryURL = current }
+        else { panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first }
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        if offerRestore(from: url) { return false }   // restoring; the app restarts
+        setDownloadFolder(url)
+        startAutoDownloads()
+        offerToJoinSync()   // another Mac already syncs through this folder
+        return true
     }
 
     private func startFolderAccess() {
@@ -587,9 +772,9 @@ final class Library {
 
     // MARK: - Saved files and tmp copies
 
-    /// The paper's PDF in saved/, if the user saved it.
+    /// The paper's PDF in Papers/, if the user saved it.
     func savedFile(for p: Paper) -> URL? {
-        let url = savedFolder.appendingPathComponent(p.suggestedFileName)
+        let url = papersFolder.appendingPathComponent(p.suggestedFileName)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
@@ -613,7 +798,11 @@ final class Library {
 
     /// The URL to request a paper's PDF from: direct for open access, through the library proxy otherwise.
     func pdfRequestURL(for p: Paper) -> URL {
-        isOpenAccess(p) || p.journal == .arxiv ? p.pdfURL : settings.proxied(p.pdfURL)   // arXiv is free: no proxy
+        // arXiv is free: no proxy. PubMed papers open the journal's page, through the proxy even when
+        // open access (the journal's own PDF may still need a library login).
+        if p.journal == .arxiv { return p.pdfURL }
+        if p.journal == .pubmed { return settings.proxied(p.pdfURL) }
+        return isOpenAccess(p) ? p.pdfURL : settings.proxied(p.pdfURL)
     }
 
     func cookies() async -> [HTTPCookie] {
@@ -649,16 +838,18 @@ final class Library {
         }
     }
 
-    /// "Save file": copies the paper's PDF into saved/ as "LastName_year_journal_title.pdf".
+    /// "Save file": copies the paper's PDF into Papers/ as "LastName_year_journal_title.pdf".
     /// Uses the copy the app already has; Nature papers are fetched first if needed.
     @discardableResult
     func saveFile(_ p: Paper) async -> URL? {
         if let saved = savedFile(for: p) { return saved }
+        // Saved papers belong in the user's own folder, so ask for it first.
+        if !hasFolder && !chooseFolder() { return nil }
         if readableFile(for: p) == nil, p.journal.allowsBackgroundDownload { await fetchToTmp(p) }
         guard let source = readableFile(for: p) else { return nil }
         do {
-            let dest = savedFolder.appendingPathComponent(p.suggestedFileName)
-            try FileManager.default.createDirectory(at: savedFolder, withIntermediateDirectories: true)
+            let dest = papersFolder.appendingPathComponent(p.suggestedFileName)
+            try FileManager.default.createDirectory(at: papersFolder, withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: source, to: dest)
             status[p.id] = nil
             didSave(p)
@@ -669,7 +860,7 @@ final class Library {
         }
     }
 
-    /// Brings a PDF the user downloaded in their browser into tmp/ (it can then be saved to saved/).
+    /// Brings a PDF the user downloaded in their browser into tmp/ (it can then be saved to Papers/).
     func importPDF(_ source: URL, for p: Paper) throws -> URL {
         let dest = tmpFile(for: p)
         try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -729,11 +920,11 @@ final class Library {
         guard let data = try? Data(contentsOf: cacheURL), let c = try? JSONDecoder().decode(Cache.self, from: data) else { return }
         issues = c.issues; details = c.details; fieldMembers = c.fieldMembers
         aiSummaries = c.aiSummaries; openAlex = c.openAlex; pubmed = c.pubmed; peoplePapers = c.peoplePapers
-        biorxiv = c.biorxiv ?? [:]
+        biorxiv = c.biorxiv ?? [:]; peopleLinks = c.peopleLinks ?? [:]
     }
 
     func saveCache() {
-        let c = Cache(issues: issues, details: details, fieldMembers: fieldMembers, aiSummaries: aiSummaries, openAlex: openAlex, pubmed: pubmed, peoplePapers: peoplePapers, biorxiv: biorxiv)
+        let c = Cache(issues: issues, details: details, fieldMembers: fieldMembers, aiSummaries: aiSummaries, openAlex: openAlex, pubmed: pubmed, peoplePapers: peoplePapers, biorxiv: biorxiv, peopleLinks: peopleLinks)
         try? JSONEncoder().encode(c).write(to: cacheURL, options: .atomic)
     }
 

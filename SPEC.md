@@ -57,7 +57,8 @@ Intended to be shared for free, non-commercially.
 - Colour means "which journal": soft signature colours in sentence case (Nature amber #E0A458, Science
   blue #7FB2E5, Cell green #8FCB9B, PubMed teal #7FCFC9, bioRxiv rose #D99A8C). Topic, people, open
   access and type tags are neutral; your labels stay green; warnings stay red.
-- Row actions grouped on the right (bookmark/?/✕ or reading list/✕, status, email), 40% opacity until
+- Row actions grouped on the right (bookmark/?/✕ or DOI/reading list/✕, status, email; DOI opens
+  https://doi.org/<DOI>, or the publisher page without one), 40% opacity until
   the row is hovered; an active action keeps full strength and colour (amber bookmark, blue ?, red list).
 
 ## Content types
@@ -82,8 +83,11 @@ Intended to be shared for free, non-commercially.
 - PubMed and bioRxiv cover exactly last week, Sunday to Saturday (PubMed mindate/maxdate on edat;
   Europe PMC FIRST_PDATE range), and replace the previous week's list.
 - People is never replaced: each Sunday only papers added since the last People check (minus 2 days of
-  overlap) are fetched and merged in. The full People range is fetched only when the list is empty or
-  people / People settings change.
+  overlap) are fetched and merged in. The full People range is fetched when the list is empty or
+  people / People settings change. The settings a full fetch was made for are remembered
+  ("peopleFetchedFor"); if they differ at launch or on any refresh (e.g. a fetch was interrupted),
+  the full range is fetched again. A newer People search wins over an older one still running.
+  People's subtitle shows "updating…" while a search runs.
 
 ## Widget
 - Shows news items only (research articles, reviews and other types are left out).
@@ -112,6 +116,12 @@ Intended to be shared for free, non-commercially.
 - Stored as reading-list.json in the App Group container (Shared/ReadingList.swift: id, title, journal,
   date, read, added) so the widget can read and tick it; the app re-reads it when it becomes active.
   Removing a paper from Collections also removes it from the list.
+- Rows show the paper's labels (green tags) and a "+ Label" chip (same picker as Collections). Toolbar
+  Label menu: All papers or one label, listing only labels that at least one paper on the list carries (remembered; resets to All papers when its last paper leaves); dragging to reorder only works on All papers.
+- Labels are copied into each reading-list item and the label list into labels.json in the App Group
+  (whenever Collections or the list changes, and at launch), for the widget.
+- Widget configuration (Edit Widget → Label): empty = the whole list, or one label: the top 5 unread
+  papers with that label, the header shows the label name (tag icon) and the count is for that label.
 - Widget "My Reading List" (second widget in the bundle; small/medium/large), Reminders-style: red
   header with the unread count, top 5 unread (3 on small) with a tick circle (AppIntent marks it read,
   it drops off) and the title as a link that opens the paper in the app; "+N more". Clicking anywhere
@@ -143,7 +153,7 @@ Intended to be shared for free, non-commercially.
 ## Email a paper
 - Envelope icon after the title (Weekly, People, Collections) and "Email…" in the right-click menu.
   Opens a draft in the default mail app via NSSharingService(.composeEmail): subject = title; body =
-  title, journal · date, https://doi.org/DOI; the PDF attached only for open-access papers (CC licence) when the app has one (saved/,
+  title, journal · date, https://doi.org/DOI; the PDF attached only for open-access papers (CC licence) when the app has one (Papers/,
   else tmp/); paywalled papers and news get the link only, per publisher terms ("email a link").
   Nothing is sent automatically. Hidden when no mail service is available; a mail app that can't take
   attachments gets the text only.
@@ -171,7 +181,7 @@ Intended to be shared for free, non-commercially.
 - Stored as standard PDF annotations inside the PDF file itself (one per line, grouped by the name
   "wp-<id>-<n>"). Written ~1.5 s after each change, before Save file / Save elsewhere, and when the
   reader closes. The PDF is loaded from memory so the file can be safely replaced.
-- Markups go into whichever copy is open (saved/, tmp/ or a Cell full issue). Save file copies the
+- Markups go into whichever copy is open (Papers/, tmp/ or a Cell full issue). Save file copies the
   tmp copy with its markups, and the reader then switches to the saved copy. tmp copies (and their
   markups) are still deleted after 30 days, so save papers you annotate.
 
@@ -179,6 +189,38 @@ Intended to be shared for free, non-commercially.
 - MarkupPDFView handles zoom itself (with autoScales on, the SwiftUI layout kept refitting the page):
   trackpad pinch, ⌘-scroll, two-finger double-tap (zoom / back to fit), and toolbar − / % / + with
   ⌘−, ⌘+ (⌘=) and ⌘0 (Fit). Zoom range 25–600%; any zoom turns auto-fit off, Fit turns it back on.
+
+## Notes (sidebar)
+- Sidebar "Notes" (badge = number of .md files in Notes/) opens App/Views/NotesListView.swift: a list
+  (left, about a third of the width by default; drag the divider, 20–60%, remembered as notesListFraction) of every .md directly in Notes/, newest modification first, and the chosen note's
+  editor (right). Rows: paper title (else the YAML `title:`, else the file name), journal, date, last
+  edited, and "My summary" or the first lines of the body. A note matches its paper by file name
+  (the PDF's suggested name) among Collections, Come back later, issues, PubMed, bioRxiv and People.
+- Each row with a paper has a small "PDF" button at the right of its title (opens the reader window).
+  Matched notes open in NotesPane (as in the reader, without PDF quote);
+  unmatched ones ("No paper") in a plain editor with the same modes and themes. The selection is
+  remembered; the toolbar search filters by title and note text. Context menu: Open Paper, Show in
+  Finder, Open in Obsidian, Move to Trash (confirmed).
+- Filter at the top of the list (remembered, notesFilter): All / Linked / Standalone. Linked = a paper
+  in the app matches, or the note has a pdf/doi property ("Paper not in app" when no paper matches);
+  standalone = everything else (tag "Standalone"; no "My summary" handling, the snippet is the body).
+  Standalone filter only: a "New standalone note" row (title sheet → Notes/<clean title>.md, numbered
+  if taken, with title/created/tags properties and "# title") and a Collections panel in the bottom half
+  of the list column (notesShowCollections; search; label chips, any of the chosen; clicking a paper opens the reader with this note set as the paper's standalone
+  note and the notes pane on, + = a NoteInsertRequest handed to the open editor, which splices the paper reference into its text at the cursor).
+  Rename… (context menu, standalone only): sets the title property and the first "# " heading if it was
+  the old title, renames the file (numbered if taken), and repoints NotesTargets / lastStandaloneNote.
+  Standalone editor (App/Views/StandaloneNotes.swift): Source/Live/Reading, theme, paper button
+  ("- **Surname et al. year, Journal**: Title ([doi](…))" at the cursor; in the reader "Add this paper"
+  first), + Picture/Table, Export as PDF, Finder, Obsidian; in the reader also quote ("> text" /
+  "> — Surname et al. year, Journal, p. N") and detach/dock. NoteSync like paper notes.
+- Reader notes pane (ReaderNotesPane, also in the detached window): "This paper / Standalone" switch.
+  Standalone opens the last used standalone note, else a chooser (list + New Standalone Note…); a menu
+  next to the switch changes it. Per paper, for this launch (NotesTargets).
+- Same note open in several editors (reader pane, detached window, Notes page): each save posts
+  NoteSync.didSave (file, text, editor id); the other editors take the text unless they have unsaved
+  typing of their own (which saves ~0.7 s later and is sent back), keeping cursor and scroll. Edits made
+  outside the app are picked up when the app becomes active, if the editor has no unsaved typing.
 
 ## Paper notes (reader)
 - View (toolbar, remembered): Page = single page continuous (fit the page); Column = single column
@@ -188,6 +230,8 @@ Intended to be shared for free, non-commercially.
   fixed button group; clicking Column again, ⌘0 or the zoom label ("Column") refits the column; resizing the pane refits it unless you zoomed
   by hand. Extra PDF panes stay in page view.
 - Toolbar "Notes" (⇧⌘N, remembered) adds the Markdown note as a pane beside the PDF.
+- Note editor headers (paper and standalone): hovering a button shows what it does at once, in the
+  header in place of the title and modes (HoverHints / .hoverHint), plus the usual tooltip.
 - Panes (App/Views/PaneLayout.swift): the reader shows one to three panes: the PDF (with its
   comments pane), extra PDF panes ("Add PDF Pane" in the toolbar: the same document, so highlights
   show in all of them, each with its own page and zoom, opening at the main pane's page; ✕ in its
@@ -210,14 +254,14 @@ Intended to be shared for free, non-commercially.
   start outside the reader count), with the pip.enter button, by closing the window, or by turning
   Notes off in the reader. The detached editor saves before the reader's editor takes over. The quote
   button keeps working while the reader is open.
-- One note per paper: <Save to folder>/Notes/<same name as the PDF>.md, next to saved/ and files/.
+- One note per paper: <Save to folder>/Notes/<same name as the PDF>.md, next to Papers/ and Collections/.
 - New notes start with "## My summary" (a few lines of your own about the paper) and "## Notes" under
   the title. Whatever is under a Summary / My summary heading (any level, up to the next heading) is
   shown in Collections and My reading list above the abstract: no label,
   13.5 pt text a little darker than the abstract, behind a thin rose bar (C8456C / F0849F) on a faint rose tint; 4 lines (3 in the reading
   list), click for all. Cached per note; refreshed on save and when the app becomes active (Obsidian).
   A new note starts with YAML properties (title, authors, journal, date, doi, pmid, url,
-  pdf: "[[saved/<file>.pdf]]", tags: paper) and a "# Title" heading. The file is only created on the
+  pdf: "[[Papers/<file>.pdf]]", tags: paper) and a "# Title" heading. The file is only created on the
   first real edit, so opening papers doesn't leave empty notes.
 - Modes (Notes header, remembered): Source (plain monospaced Markdown), Live (default; Obsidian-style
   live preview in an NSTextView, App/Views/NotesEditor.swift: headings sized (H1/H2 in Charter), bold,
@@ -260,9 +304,26 @@ Intended to be shared for free, non-commercially.
   the "Weekly Papers" folder as a vault so the pdf link resolves too).
 
 ## Guide and quick start (App/Guide.swift, App/Views/GuideViews.swift)
-- Quick start sheet on first launch (quickStartShown) and from Help → Weekly Papers Quick Start: six
-  steps (folder, Springer Nature API key, topics, library access, people, widgets), the everyday loop
-  in one line, and links: "Full guide: Settings → Guide", Open Settings, Start Using Weekly Papers.
+- Onboarding (App/Views/Onboarding.swift) on first launch (quickStartShown) and from Help → Weekly
+  Papers Quick Start: four pages with page dots, Back / Continue (animated slide). Welcome (app icon,
+  three feature tiles), Folder (Choose Folder…, required before Continue; sync hint), Follow (Nature /
+  Science / Cell cards bound to enabledJournals; topic chips with ✕ and an "Add a topic" field that adds
+  TopicGroup(name: text, keywords: text)), Ready (three how-to tiles: bookmark, read, ? tours; optional
+  extras opening Settings → Data / Downloads / People / Widget). Skip on page 1 only once a folder exists;
+  the sheet can't be dismissed without a folder.
+- Page tours (App/Views/Tour.swift): a ? toolbar button (TourButton) starts the page's Tour (steps of
+  anchor id, title, text, symbol; skipIfMissing drops steps with nothing to point at). Views mark targets
+  with `.tourAnchor(id)` (an NSView probe registered in TourAnchors, never hit-testable); the target's
+  screen rect is converted into a transparent borderless child window over the app window, which dims
+  everything with an even-odd cut-out around the target, outlines it, and shows a card (step n of m, End
+  Tour/Esc, Back, Next/Return, Done) beside narrow targets, else below, else above, else centred. The
+  overlay follows the window's move/resize and ends when it closes. Tours (`Tours`): weekly (also each
+  journal, PubMed and bioRxiv page), people, collections (`Tours.forList` picks for PaperListView),
+  readingList, notes, imports. Each starts at its sidebar item ("sidebar.<page>") and ends at its own ?.
+  Shared list anchors: "list.types", "list.topics", "list.people", "list.labels", "list.row" and
+  "list.actions" (first shown row, via the `tourRowID` environment), "toolbar.refresh"; page anchors
+  "collections.citations", "reading.row"/"reading.filter", "notes.filter"/"notes.list"/"notes.editor",
+  "imports.form"/"imports.pdfs"/"imports.manual"/"imports.results".
 - Settings → Guide tab (also Help → Weekly Papers Guide, ⌘?): topic list (Getting started, Weekly,
   People, Collections, Labels, Saving & downloads, Reading & notes, My reading list, Imports,
   Citations, Widgets), each with an intro and short bullet sections. The chosen tab and topic are
@@ -272,8 +333,15 @@ Intended to be shared for free, non-commercially.
 - **Data:** Springer Nature API key (save + test), link to get one.
 - **Downloads:** automatic download of open-access papers, or nothing automatic. Paywalled papers
   are only ever downloaded when the user clicks Download (no bulk option).
-  Which papers: everything this week, or any combination of topics. Folder (default ~/Downloads/Weekly Papers).
-  Optional library proxy prefix; sign-in window (Nature's institution finder or the proxy). Passwords never stored.
+  Which papers: everything this week, or any combination of topics. Folder: asked for on first launch (quick start step 1, required to continue; a "Choose a folder" sheet at launch while none is chosen). Until then the app works in a private folder in its container (Application Support/Working folder), never in Downloads; choosing a folder moves that content into it without overwriting. "Save file" asks for the folder first if none is chosen. Users of older versions with content in ~/Downloads/Weekly Papers (anything besides tmp/) keep using it.
+  Backup (App/Backup.swift): `<folder>/.weeklypapers/backup.plist` holds allowlisted settings, collection.json,
+  triage.json, reading-list.json and labels.json (not the folder bookmark, lastRefresh, Keychain items or the
+  cache). Written 3 s after any change (settings via UserDefaults.didChangeNotification, Collections, triage,
+  reading list), on launch and on becoming active; skipped when unchanged. This install's last write time is
+  in Application Support/backup-written. Choosing a folder whose backup is newer than that (by > 60 s, or
+  when this install never wrote one) asks "Resume from this folder?": Resume applies it and relaunches the
+  app; Start Fresh keeps the old one as previous-backup.plist.
+  Optional library proxy prefix, with a University picker that fills in known prefixes of US and Canadian research universities (grouped by country) (App/KnownProxies.swift, each from the library's own documentation; Other = type it); sign-in window (Nature's institution finder or the proxy). Passwords never stored.
   The built-in browser's cookies (school session) are saved to the Keychain when they change and
   restored at launch, so the sign-in survives restarts; discarded after 30 days. Settings shows when
   the session was saved and has a "Forget school session" button.
@@ -287,9 +355,65 @@ Intended to be shared for free, non-commercially.
 - Not yet tested with a real Springer Nature key or a real institutional sign-in.
 
 ## Save to folder layout (files / tmp)
-- `<Save to>/saved/` — papers saved with **Save file** (reader toolbar or list menu). Kept.
-  (Earlier versions put them in files/; they are moved to saved/ at launch and label aliases re-pointed.)
-- `<Save to>/files/<Label>/` — label folders with Finder aliases to PDFs in saved/. Nothing else.
+- `<Save to>/Papers/` — papers saved with **Save file** (reader toolbar or list menu). Kept.
+- `<Save to>/Collections/<Label>/` — label folders with Finder aliases to PDFs in Papers/. Nothing else.
+- `<Save to>/Papers/<PDF name without .pdf>_Supplementary/` — supplementary files for that paper, any
+  types (App/Supplementary.swift). Added by dropping files on a paper row, the row menu's "Add
+  Supplementary Files…" (NSOpenPanel, files and folders, several), or by hand in Finder. Files are copied,
+  never overwriting (" 2", " 3"…); adding makes the paper collected. `Library.supplements` caches each
+  folder's top-level items (by name), refreshed at launch, on folder change and when the app becomes
+  active. Under the authors a "Supplementary" link (paperclip, accent colour): exactly one item and it's a
+  PDF → that's the primary supplementary file, opened in the "supplement" window, which is the full
+  ReaderView (`ReaderView(paperID:, supplementPath:)`, WindowGroup value `SupplementTarget{paperID, path}`):
+  same markup tools, comments, marks list, page/column view, zoom, extra PDF panes and notes; lastPage keyed
+  "supp:<path>". Its notes pane is the paper's own note (or a standalone one), so writing there adds to the
+  same file as the paper's reader (kept in step by NoteSync). Quotes from it say "Suppl. p. N" (or
+  "Suppl. <file> p. N" when the paper has several supplementary PDFs; `PDFMarkup.supplementLabel`). It
+  doesn't register with NotesDocking and can't detach its notes (`notesCanDetach` = false); the toolbar
+  drops Save/Collect and adds "Main paper"; one other item → its default app; several → a popover
+  listing them (icon, name, kind · size), PDFs to the app viewer, folders to Finder, others to their
+  default app, plus Add Files… / Show in Finder. Removing from Collections trashes the folder. Export
+  everything copies the folders into the ZIP's Papers/.
+  The reader's toolbar has a paperclip "Supplementary" button (after Save): opens the primary PDF, a
+  chooser for several files, or with none yet an Add panel; right-click for Add / Show in Finder.
+- Dropping files on a paper row (App/PaperDrop.swift, `Library.handleDrop`): files already in Papers/
+  for that paper are ignored; the rest are first copied to a private temp folder (they may not stay
+  readable after the drop). One PDF, no main PDF yet, and `looksLikeMain` (DOI or ≥80% of title words on
+  its first 2 pages; nil = no text, treated as yes) → saved as the main PDF (`saveMainPDF`: Papers/<name>,
+  `didSave`, collected). One file with the main PDF saved → supplementary. Anything else (several files, a
+  lone non-PDF, or a lone PDF that doesn't match the paper) → `DroppedFilesSheet`: each file with a
+  keep checkbox and, while there's no main PDF, "Make Main Text" on PDFs (pre-selected when a PDF matches
+  and several were dropped; never automatic otherwise). With no main chosen and no main saved, it warns
+  that the files are kept as supplementary only and the button reads "Save as Supplementary Only". Such
+  papers show "No main PDF saved" next to the Supplementary link; dropping the PDF later makes it the main
+  text (the folder name already matches the main PDF's name).
+- Sync between Macs (App/SyncMerge.swift, App/FolderSync.swift, Settings → Sync, guide topic "sync",
+  user doc SYNC.md). Per-Mac switch `syncEnabled` (UserDefaults, not backed up or synced). State is
+  flattened to keys (`syncSnapshot`): "c|id" collected paper + added date, "x|id" ✕ removal date, "l|label",
+  "m|label|id", "tl|id" later paper, "td|id" dismissed, "tr|id" restored, "r|id" reading item (labels
+  dropped) + position, "s|key" each AppBackup.defaultsKeys setting ("j:" JSON data, "s:", "b:", "n:").
+  Each key has {v (nil = deleted), t (unix time), d (device id)}; newest wins, ties by device id. The
+  ledger (App Support/sync-ledger.json, tied to the folder path) is stamped from the snapshot on each
+  sync: changed keys get now, vanished keys become deletions. Values present before a Mac first syncs get
+  t = 0 (first Mac) or -1 (joining Mac, so the existing Macs win). Each Mac writes its whole ledger to
+  <folder>/.weeklypapers/sync/<syncDeviceID>.json (coordinated write, background queue) and reads the
+  others (coordinated read, cached by modification date). Incoming changes are applied group by group
+  (collection / triage / reading list / settings → `AppSettings.reloadSyncedValues`) and saved with the
+  normal store functions; the applied values are then re-read so the app's own spelling isn't seen as a
+  new change. JSON settings compare with sorted keys and sorted lists of plain values (Swift Sets encode
+  in a random order). Triggers: launch, `scheduleBackup` (every store and settings change, app
+  activation) debounced 3 s, and a 15 s poll of the peers' modification dates. While on, tmp/ moves to
+  the app's Caches/tmp (contents moved both ways when toggled). Choosing a folder that has other Macs'
+  sync files skips the backup restore prompt and offers "Turn On Sync" instead. Settings → Sync shows the
+  folder's service (iCloud Drive / ~/Library/CloudStorage provider / Dropbox, else a warning), this Mac,
+  the other Macs with their last change, Forget (trashes a peer's file) and write errors.
+- Folder names over time: v1 files/ (PDFs + label folders); v2 saved/ (PDFs) + Papers/ (labels, was
+  files/); v3 (current) Papers/ (PDFs) + Collections/ (labels). At launch and when a folder is chosen
+  (also on the private working folder before its contents move), `migrateFolderLayout` moves an old
+  label folder (Papers/ without PDFs, or files/) into Collections/, then saved/ into Papers/, merging
+  without overwriting. It drops the label aliases (refreshLabels remakes them into Papers/) and
+  rewrites note links `[[saved/…]]` → `[[Papers/…]]`. `.weeklypapers/layout` = "3" marks it done, so
+  a current Papers/ with no PDFs yet is never taken for an old label folder.
 - Saved file names: Named
   `LastName_year_journal_First-title-words.pdf` (first author's surname, online year, journal name,
   title words joined with "-" up to 60 characters; ASCII only; "Anon" when there's no author).
@@ -310,23 +434,41 @@ Intended to be shared for free, non-commercially.
 - PubMed papers: journal = .pubmed with the NLM journal name shown; types from PubMed publication types
   (Review → review, News → news, editorial/comment/letter → other, errata/retractions dropped).
   Deduped against this week's Nature/Science/Cell papers by DOI. Shown only under topics (and Saved);
-  in the widget only when the widget shows specific topics. PDFs open in the browser: PubMed Central
-  (Europe PMC render link) for open access, otherwise the DOI page through the proxy.
+  in the widget only when the widget shows specific topics. Clicking a PubMed paper opens its DOI (https://doi.org/…,
+  through the library proxy if set; the PubMed page if there's no DOI) in the regular browser, i.e.
+  the journal's own page with the published version; the user downloads the PDF there. The Downloads watch (5 minutes) picks the PDF up by
+  PMCID, DOI suffix or PMID in its file name, or offers the newest PDF. (Europe PMC's render link
+  was dropped: it served author manuscripts rather than the journal version, and sometimes failed.)
 - This week's volume with all journals: mitochondria ~35, copper ~15.
 
 ## People
 - Settings → People: add a researcher (surname + first name or initials, optional affiliation word).
   "Find ORCID" searches the public ORCID registry (expanded-search, no key); one match is selected
   automatically, otherwise the user picks by institution or chooses "match by name only".
-- PubMed query per person, last 30 days, any journal (option: chosen journals only):
-  `Last, First*[fau]` (wildcard covers middle initials) or `"Last INITIALS"[au]`, AND `"aff"[ad]` if
-  given, OR `ORCID[auid]`. Details from Europe PMC with structured authors (first/last/initials/ORCID).
-- Every result is verified locally: same ORCID iD (different iDs = different people), else surname
-  equal (accents/case ignored) and first name equal (or initial prefix when the paper only has an
-  initial), or initials prefix. This week's Nature/Science/Cell papers are checked the same way
-  (Crossref given/family/ORCID).
+- People without an ORCID iD: PubMed query per person over the People range, any journal (option: chosen
+  journals only): `Last, First*[fau]` (wildcard covers middle initials) or `"Last INITIALS"[au]`, AND
+  `"aff"[ad]` if given. Details from Europe PMC with structured authors (first/last/initials/ORCID).
+  Every result is verified locally: surname equal (accents/case ignored) and first name equal (or
+  initial prefix when the paper only has an initial), or initials prefix.
+- People with an ORCID iD: Settings → People → "Find their papers with":
+  - **Europe PMC** (default): `AUTHORID:"iD" AND (SRC:MED OR SRC:PPR)` with `FIRST_PDATE` ≥ range start
+    (weekly check: `FIRST_IDATE` in the window since the last check). Covers the iD printed on the paper
+    and papers claimed on the person's ORCID record. PubMed records and preprints, paged by cursorMark.
+  - **Europe PMC + OpenAlex**: also the person's OpenAlex author profile (`/authors/orcid:iD`, accepted
+    only if the returned profile carries the same iD), works of type article/review/letter/preprint
+    published since the range start (weekly check: 120 days before the window). PMIDs → Europe PMC
+    details, DOI-only works → Europe PMC by DOI; works Europe PMC doesn't have are skipped. Finds
+    middle-author papers without the iD; slower. If OpenAlex fails, Europe PMC results are kept and
+    People shows a note.
+  - The keys ("pmid:…", "doi:…") each person's search returned are stored (`peopleLinks`, in the cache);
+    a paper is theirs if an author carries their iD or its key is in their set. This also matches this
+    week's Nature/Science/Cell papers by DOI. No name search is done for them.
+  - "Chosen journals only" filters these by the journal's NLM abbreviation (drops preprints).
 - One combined "People" entry in the sidebar (no per-person breakdown); rows get a purple tag with the
   matched person's name. Widget/download selections can include "People you follow".
+- People page filter bar: one purple chip per followed person with their paper count. Tick one or more
+  to show only papers by those people (any of them); "Show all" clears it. The choice is kept while
+  moving between pages; removed people drop out of it. "Edit people" opens Settings.
 
 ## Sidebar: Weekly, Collections, Saved
 - **Weekly** (expandable): every enabled journal's latest issue (a week; two for Cell) plus recent
@@ -346,7 +488,7 @@ Intended to be shared for free, non-commercially.
 - **Collections** (expandable): papers marked with the bookmark, any week. Saving a paper adds it
   automatically. Rows show the user's labels (green).
 - There is no separate Saved row. Collections' filter bar starts with a green "Saved" toggle (only
-  papers with a PDF in saved/; the row's tick shows this too), then the label toggles, then Export ZIP.
+  papers with a PDF in Papers/; the row's tick shows this too), then the label toggles, then Export ZIP.
   Each Collections row has a "+ Label" chip (same size as the label tags) to tick labels or make one.
 - **People** (own section below Collections, shown when someone is followed): their papers over the
   range in Settings → People (Everything / Last 3 months / Last year / Last 5 years / Last 10 years;
@@ -368,7 +510,7 @@ Intended to be shared for free, non-commercially.
   title's words are on the first pages. Without a DOI, the PDF's own title field (if real) is searched
   on PubMed and must be a near-exact match. Otherwise rejected with the reason (scanned/no text, DOI not
   in PubMed or bioRxiv, title mismatch, nothing found). A DOI not in PubMed is tried as a bioRxiv preprint. Matched PDFs go into tmp/
-  under the paper. "From your PDFs" section: Add to Collections (also saves the PDF to saved/),
+  under the paper. "From your PDFs" section: Add to Collections (also saves the PDF to Papers/),
   Attach PDF (already collected without a PDF), In Collections (already saved), Add all (n), Clear.
 - PMIDs and duplicates: Paper.pmid (PubMed papers also have it in their id). Collected papers without
   one get it looked up by DOI via Europe PMC (after each refresh and when added; too-new papers are
@@ -381,12 +523,15 @@ Intended to be shared for free, non-commercially.
 ## Collections, Saved and labels
 - Application Support/collection.json holds collected papers (with details), the label list and
   label → paper ids. First launch of this version migrates saved-papers.json and the label folders.
+- Collections is listed most recently added first. collection.json keeps when each paper joined
+  (`added`); papers from before this was kept are dated by when their PDF was saved (file creation
+  date), otherwise their publication date. Ties fall back to publication date.
 - **Remove from Saved**: PDF to the Trash, aliases deleted; the paper stays in Collections with labels.
 - **Remove from Collections**: if the paper is saved, asks first, then also trashes the PDF.
-- Saved PDFs live in `<Save to>/saved/`. `<Save to>/files/` holds only label folders.
+- Saved PDFs live in `<Save to>/Papers/`. `<Save to>/Collections/` holds only label folders.
 - Labels are manual, several per paper, on any collected paper (labelling adds to Collections). For
-  saved papers each label is mirrored as `files/<Label>/` with Finder aliases (named like the PDF)
-  to saved/. Aliases, not symlinks (Google Drive rejects symlinks). The app is the source of truth:
+  saved papers each label is mirrored as `Collections/<Label>/` with Finder aliases (named like the PDF)
+  to Papers/. Aliases, not symlinks (Google Drive rejects symlinks). The app is the source of truth:
   folders are rewritten from collection.json on refresh and when the app becomes active.
 - Right-click a label chip: Rename…, Show in Finder, Export as ZIP…, Delete Label (removes the label
   from every paper; papers and PDFs stay).
@@ -401,8 +546,8 @@ Intended to be shared for free, non-commercially.
 - **Export ZIP** (right end of the Saved label bar; also "Export as ZIP…" on a label's right-click menu):
   - One label → `<Label>.zip` containing `<Label>/` with real copies of its PDFs.
   - Everything → asks "Real PDFs in each label" or "Symlinks in each label". The ZIP holds
-    `saved/` (every PDF) and `files/<Label>/` with either copies or relative symlinks
-    (`../../saved/Name.pdf`), which survive zipping and work on Mac/Linux after unzipping.
+    `Papers/` (every PDF) and `Collections/<Label>/` with either copies or relative symlinks
+    (`../../Papers/Name.pdf`), which survive zipping and work on Mac/Linux after unzipping.
   - Built in a temporary folder, zipped with `ditto -c -k --keepParent` (keeps symlinks), copied to
     the place chosen in a save panel, then shown in Finder.
 
@@ -433,7 +578,7 @@ Intended to be shared for free, non-commercially.
   creation year) and a DOI on its first pages.
 - Creates a JournalID.manual paper: id "manual-<8 hex>", journalName = Source (or the type), feedType =
   type (shown as the type tag; "Review" files under reviews, everything else under research), slate
-  accent, link stored in Paper.link. With a PDF it is saved into saved/ (Saved straight away); without,
+  accent, link stored in Paper.link. With a PDF it is saved into Papers/ (Saved straight away); without,
   it is just collected and the reader opens its link (or a Google Scholar search) in the browser.
 - A DOI that matches something already collected attaches the PDF there instead ("Already in
   Collections" alert). Hand-added papers without a DOI are never treated as duplicates of each other
@@ -473,3 +618,24 @@ Intended to be shared for free, non-commercially.
   moves on. Click again to remove it. A paper is either dismissed or later, not both.
 - Stored in Application Support/triage.json. Dismissals of papers no longer in any list are forgotten
   at refresh; "later" papers stay until you clear them.
+
+## Browser button (bookmarklet)
+- App/BrowserAdd.swift. A bookmarklet ("Add to Weekly Papers") reads the page's meta tags (citation_doi,
+  prism.doi, bepress_citation_doi, dc.identifier[.doi]; citation_pmid or a pubmed.ncbi.nlm.nih.gov/<id>
+  address; citation_arxiv_id or an arxiv.org address; citation_title or document.title) and opens
+  `weeklypapers://add?doi=&pmid=&arxiv=&title=&url=` (DeepLink.addRequest; the main window handles "add").
+- The app shows BrowserAddSheet at once ("Looking up…"), then resolves: PMID → PubMed; DOI → PubMed, then
+  bioRxiv; arXiv id → arXiv (only from the arXiv tag, an arXiv DOI or an arxiv.org address, never a loose
+  number). With no identifiers it tries the address (a DOI in it; nature.com/articles/<id> → 10.1038/<id>)
+  and then fetches the page once for its citation_doi tag. Still not found but a DOI: the doi.org CSL
+  record becomes a hand-entered-style paper (addManualPaper). Already collected → "Already in Collections".
+  The sheet shows the paper with LabelPicker and Open Paper; on failure, the reason and "Add the Page as a
+  Link". Metadata only; nothing is downloaded.
+- Speed: single-paper lookups (browser button, PDF import) avoid Europe PMC's search, which can take
+  5–20 s. DOI → PMID uses PubMed esearch `"<doi>"[doi]` (Europe PMC only if PubMed fails or gives several
+  hits; the found paper's DOI must equal the asked one); the record comes from PubMed efetch XML
+  (App/PubMedXML.swift, ~0.2 s), Europe PMC only as a fallback. The OA flag and PMC id are then filled in
+  the background from Europe PMC (`refreshFromEuropePMC`, only those two fields). The preprint search runs
+  only for 10.1101/ DOIs.
+- Settings → Downloads → Browser button: "Set Up…" writes tmp/Add-to-Weekly-Papers.html (drag button +
+  steps + the address to paste) and opens it in the default browser; "Copy Bookmark Address".

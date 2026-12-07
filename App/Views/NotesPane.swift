@@ -8,6 +8,7 @@ import PDFKit
 struct NotesPane: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.notesCanDetach) private var canDetach
     let paper: Paper
     let markup: PDFMarkup?
     /// In its own window (see DetachedNotes.swift) rather than inside the reader.
@@ -25,7 +26,10 @@ struct NotesPane: View {
     @State private var lastWritten: Date?
     @State private var error: String?
     @State private var status: String?
+    @State private var hints = HoverHints()
     @State private var bridge = NotesEditorBridge()
+    /// Tells this editor's saves apart from another window's (see NoteSync).
+    @State private var editorID = UUID()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -67,30 +71,59 @@ struct NotesPane: View {
             docking.completeDock(paper.id)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in reloadIfChangedOutside() }
+        .onReceive(NotificationCenter.default.publisher(for: NoteSync.didSave)) { adoptSync($0) }
+    }
+
+    /// The same note was saved in another window (reader, Notes page, detached notes): take its text,
+    /// unless this editor has unsaved typing of its own, which it saves (and sends back) shortly.
+    private func adoptSync(_ n: Notification) {
+        guard let s = NoteSync.Saved(n), s.sender != editorID,
+              s.url.standardizedFileURL == library.noteFile(for: paper).standardizedFileURL,
+              !dirty, s.text != text else { return }
+        savedText = s.text
+        exists = true
+        lastWritten = modificationDate()
+        bridge.keepPositionOnce = true
+        text = s.text
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            Label("Notes", systemImage: "square.and.pencil").font(.headline)
-            Picker("", selection: $mode) {
-                ForEach(NotesMode.allCases) { m in Text(m.title).help(m.help).tag(m) }
+            // The hovered button's description shows here (in place of the title and modes).
+            ZStack(alignment: .leading) {
+                HStack(spacing: 10) {
+                Label("Notes", systemImage: "square.and.pencil").font(.headline)
+                Picker("", selection: $mode) {
+                    ForEach(NotesMode.allCases) { m in Text(m.title).help(m.help).tag(m) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .help("Source: plain Markdown · Live: formatted as you type · Reading: the finished note")
+                    Spacer(minLength: 0)
+                }
+                .opacity(hints.text == nil ? 1 : 0)
+                if let hint = hints.text {
+                    Text(hint)
+                        .font(.callout)
+                        .foregroundStyle(theme.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .help("Source: plain Markdown · Live: formatted as you type · Reading: the finished note")
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity)
             Button { themeChoice = theme.toggled.rawValue } label: {
                 Image(systemName: theme == .night ? "moon.fill" : "sun.max.fill")
                     .foregroundStyle(theme == .night ? Color(nsColor: theme.nsAccent) : .orange)
             }
-            .help(theme == .night ? "Night theme. Click for day." : "Day theme. Click for night.")
+            .hoverHint(theme == .night ? "Night theme. Click for day." : "Day theme. Click for night.")
             if detached {
                 Button { docking.requestDock(paper.id) } label: { Image(systemName: "pip.enter") }
-                    .help("Put the notes back into the paper's window (or drag this window onto it)")
-            } else {
+                    .hoverHint("Put the notes back into the paper's window (or drag this window onto it)")
+            } else if canDetach {
                 Button { detach() } label: { Image(systemName: "pip.exit") }
-                    .help("Detach the notes into their own window, e.g. for another display. Drag it back onto the paper's window to put it back.")
+                    .hoverHint("Detach the notes into their own window (drag it back onto the paper to put it back)")
             }
             Menu {
                 Button("Picture…") { insertPicture() }
@@ -100,7 +133,7 @@ struct NotesPane: View {
             } label: { Image(systemName: "plus") }
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("Insert a picture or a table")
+                .hoverHint("Insert a picture or a table")
             Menu {
                 Button("Export as PDF…") { exportPDF() }
                 Divider()
@@ -111,22 +144,24 @@ struct NotesPane: View {
             } label: { Image(systemName: "doc.richtext") }
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("Export the note as a PDF, or add it as pages at the end of the paper's PDF (added again later, the old notes pages are replaced). The .md note stays as it is.")
+                .hoverHint("Export the note as a PDF, or add it as pages at the end of the paper's PDF")
             Button { insertQuote() } label: { Image(systemName: "text.quote") }
-                .help("Add the text selected in the PDF to the note as a quote, with its page number")
+                .hoverHint("Add the text selected in the PDF to the note as a quote, with its page number")
                 .disabled(mode == .reading || markup == nil)
             Button { revealInFinder() } label: { Image(systemName: "folder") }
-                .help("Show the note in Finder (Notes folder)")
+                .hoverHint("Show the note in Finder (Notes folder)")
             if let obsidian = Library.obsidianApp {
                 Button { saveNow(force: true); library.openNoteInObsidian(paper) } label: {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: obsidian.path))
                         .resizable().interpolation(.high).frame(width: 17, height: 17)
                 }
-                    .help("Open this note in Obsidian. Works when the Notes folder (or the Weekly Papers folder) is an Obsidian vault.")
+                    .hoverHint("Open this note in Obsidian (when your folder is an Obsidian vault)")
             }
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 12).padding(.vertical, 8)
+        .environment(hints)
+        .onHover { inside in if !inside { hints.text = nil } }   // e.g. after a menu opened
     }
 
     // MARK: Loading and saving
@@ -161,6 +196,7 @@ struct NotesPane: View {
         guard dirty || (force && !exists) else { return }
         do {
             try library.writeNote(text, for: paper)
+            NoteSync.post(url: library.noteFile(for: paper), text: text, sender: editorID)
             savedText = text
             exists = true
             dirty = false
@@ -268,12 +304,46 @@ struct NotesPane: View {
         let quote = raw.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         var page = ""
         if let p = sel.pages.first, let doc = p.document {
-            page = " (p. \(doc.index(for: p) + 1))"
+            page = " (\(markup?.pageLabel(doc.index(for: p)) ?? "p. \(doc.index(for: p) + 1)"))"
         }
         if !text.hasSuffix("\n") { text += "\n" }
         if !text.hasSuffix("\n\n") { text += "\n" }
         text += "> \(quote)\(page)\n\n"
     }
+}
+
+// MARK: - Hover hints
+
+extension EnvironmentValues {
+    /// False in a supplementary PDF's window: the notes there can't be detached (that belongs to the
+    /// paper's own reader window).
+    @Entry var notesCanDetach = true
+}
+
+/// The description of the note-header button under the pointer (shown in the header, in place of
+/// the title and modes, straight away; the usual tooltip also appears after a moment).
+@Observable @MainActor
+final class HoverHints {
+    var text: String?
+}
+
+private struct HoverHint: ViewModifier {
+    @Environment(HoverHints.self) private var hints: HoverHints?
+    let text: String
+
+    func body(content: Content) -> some View {
+        content
+            .help(text)
+            .onHover { inside in
+                guard let hints else { return }
+                if inside { hints.text = text } else if hints.text == text { hints.text = nil }
+            }
+    }
+}
+
+extension View {
+    /// Tooltip plus the instant description in the notes header.
+    func hoverHint(_ text: String) -> some View { modifier(HoverHint(text: text)) }
 }
 
 // MARK: - Markdown preview

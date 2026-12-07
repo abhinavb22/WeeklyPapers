@@ -58,6 +58,16 @@ func send(_ request: URLRequest, source: String, limiter: RateLimiter? = nil, re
     }
 }
 
+/// Like `getData`, but a 404 gives nil when `allowMissing` (e.g. no OpenAlex profile for an ORCID iD).
+private func getData(_ url: URL, source: String, allowMissing: Bool) async throws -> Data? {
+    var req = URLRequest(url: url)
+    req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+    let (data, http) = try await send(req, source: source)
+    if allowMissing && http.statusCode == 404 { return nil }
+    if http.statusCode != 200 { throw SourceError.badResponse(source, http.statusCode) }
+    return data
+}
+
 private func getData(_ url: URL, source: String, session: URLSession = .shared) async throws -> Data {
     var req = URLRequest(url: url)
     req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
@@ -83,7 +93,10 @@ struct CrossrefClient {
     func fetchCurrentIssue(today: Date = .now) async throws -> Issue {
         let day = DateFormatter(); day.locale = Locale(identifier: "en_US_POSIX"); day.dateFormat = "yyyy-MM-dd"
         let from = day.string(from: today.addingTimeInterval(-35 * 86400))
-        let until = day.string(from: today)
+        // Issues carry the date they go on sale (Nature: Thursday), but the scheduled checks run the day
+        // before (Wednesday), when the issue is already in Crossref. Look 2 days ahead so those checks
+        // find it; next week's issue is 7 days later, so it never shows up early.
+        let until = day.string(from: today.addingTimeInterval(2 * 86400))
 
         var c = URLComponents(string: "https://api.crossref.org/journals/\(journal.issn)/works")!
         c.queryItems = [
@@ -495,6 +508,95 @@ struct PubMedClient {
     }
 }
 
+// MARK: - Papers by ORCID iD (People)
+
+extension PubMedClient {
+    /// Europe PMC papers linked to an ORCID iD, either printed on the paper or claimed on ORCID:
+    /// PubMed records and preprints. `publishedSince`: first published on or after that day.
+    /// `indexed`: only papers Europe PMC added in that window (the weekly check).
+    func papers(orcid: String, publishedSince: String?, indexed: DateWindow? = nil) async throws -> [Paper] {
+        var query = "AUTHORID:\"\(orcid)\" AND (SRC:MED OR SRC:PPR)"
+        if let publishedSince { query += " AND FIRST_PDATE:[\(publishedSince) TO 3000-12-31]" }
+        if let indexed {
+            let w = indexed.strings("yyyy-MM-dd")
+            query += " AND FIRST_IDATE:[\(w.from) TO \(w.to)]"
+        }
+        return try await europePMCSearch(query)
+    }
+
+    /// Europe PMC records for DOIs (PubMed records and preprints), 25 per request.
+    func papers(dois: [String]) async throws -> [Paper] {
+        var papers: [Paper] = []
+        for start in stride(from: 0, to: dois.count, by: 25) {
+            let chunk = dois[start..<min(start + 25, dois.count)]
+            let query = "(" + chunk.map { "DOI:\"\($0.replacingOccurrences(of: "\"", with: ""))\"" }.joined(separator: " OR ") + ") AND (SRC:MED OR SRC:PPR)"
+            papers += try await europePMCSearch(query)
+        }
+        return papers
+    }
+
+    /// Every result of a Europe PMC search (full records), page by page.
+    private func europePMCSearch(_ query: String) async throws -> [Paper] {
+        var papers: [Paper] = []
+        var cursor = "*"
+        for _ in 0..<20 {   // at most 4,000 records
+            var c = URLComponents(string: "https://www.ebi.ac.uk/europepmc/webservices/rest/search")!
+            c.queryItems = [
+                URLQueryItem(name: "query", value: query),
+                URLQueryItem(name: "format", value: "json"),
+                URLQueryItem(name: "resultType", value: "core"),
+                URLQueryItem(name: "pageSize", value: "200"),
+                URLQueryItem(name: "cursorMark", value: cursor),
+            ]
+            let data = try await getData(c.url!, source: "Europe PMC")
+            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let results = (obj["resultList"] as? [String: Any])?["result"] as? [[String: Any]] else { break }
+            papers += results.compactMap(Self.paper(from:))
+            guard results.count == 200, let next = obj["nextCursorMark"] as? String, next != cursor else { break }
+            cursor = next
+        }
+        return papers
+    }
+}
+
+extension OpenAlexClient {
+    /// Works on the OpenAlex author profile for an ORCID iD (OpenAlex groups papers by author even
+    /// when the iD isn't on the paper): PMIDs where known, otherwise DOIs. Research papers only
+    /// (articles, reviews, letters, preprints), published on or after `since` ("yyyy-MM-dd").
+    /// Nil if OpenAlex has no profile for the iD.
+    func authorWorks(orcid: String, since: String?) async throws -> (pmids: [String], dois: [String])? {
+        let author = try await getData(URL(string: "https://api.openalex.org/authors/orcid:\(orcid)?select=id,orcid")!, source: "OpenAlex", allowMissing: true)
+        // OpenAlex can answer with some other profile for an iD it doesn't know, so check the iD.
+        guard let author, let obj = try? JSONSerialization.jsonObject(with: author) as? [String: Any],
+              let theirs = obj["orcid"] as? String, Person.normOrcid(theirs) == Person.normOrcid(orcid),
+              let id = (obj["id"] as? String)?.split(separator: "/").last else { return nil }
+        var filter = "author.id:\(id),type:article|review|letter|preprint"
+        if let since { filter += ",from_publication_date:\(since)" }
+        var pmids: [String] = [], dois: [String] = []
+        var cursor = "*"
+        for _ in 0..<20 {   // at most 4,000 works
+            var c = URLComponents(string: "https://api.openalex.org/works")!
+            c.queryItems = [
+                URLQueryItem(name: "filter", value: filter),
+                URLQueryItem(name: "select", value: "doi,ids"),
+                URLQueryItem(name: "per_page", value: "200"),
+                URLQueryItem(name: "cursor", value: cursor),
+            ]
+            guard let data = try await getData(c.url!, source: "OpenAlex", allowMissing: false),
+                  let page = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let works = page["results"] as? [[String: Any]] else { break }
+            for w in works {
+                let ids = w["ids"] as? [String: Any] ?? [:]
+                if let pmid = (ids["pmid"] as? String)?.split(separator: "/").last { pmids.append(String(pmid)) }
+                else if let doi = w["doi"] as? String { dois.append(doi.replacingOccurrences(of: "https://doi.org/", with: "").lowercased()) }
+            }
+            guard works.count == 200, let next = (page["meta"] as? [String: Any])?["next_cursor"] as? String else { break }
+            cursor = next
+        }
+        return (pmids, dois)
+    }
+}
+
 // MARK: - ORCID registry (finding a person's ORCID iD; public API, no key)
 
 struct ORCIDCandidate: Identifiable, Hashable {
@@ -710,10 +812,27 @@ extension PubMedClient {
     }
 
     /// The PubMed paper with this DOI, or nil if it isn't in PubMed.
+    /// The DOI → PMID step asks PubMed itself (well under a second); Europe PMC's DOI search can take
+    /// 10–20 s, so it's used only when PubMed can't be reached or gives more than one match.
     func paper(forDOI doi: String) async throws -> Paper? {
-        guard let pmid = try await pmids(forDOIs: [doi]).values.first else { return nil }
-        return try await details(pmids: [pmid]).first
+        var pmid: String?
+        if let ids = try? await search(term: "\"\(doi)\"[doi]", days: nil, max: 2), ids.count <= 1 {
+            pmid = ids.first   // none: not in PubMed
+        } else {
+            pmid = try await pmids(forDOIs: [doi]).values.first
+        }
+        guard let pmid else { return nil }
+        // PubMed's own record first (fast); Europe PMC if PubMed can't be reached.
+        var found = try? await record(pmid: pmid)
+        if found == nil { found = try await details(pmids: [pmid]).first }
+        guard let paper = found else { return nil }
+        // PubMed matches DOIs loosely (as a publisher id); make sure it's really this paper.
+        if let found = paper.storedDOI, found.lowercased() != doi.lowercased() { return nil }
+        return paper
     }
+
+    /// bioRxiv/medRxiv DOIs all start 10.1101/; only those are worth a (slow) preprint search.
+    static func isPreprintDOI(_ doi: String) -> Bool { doi.hasPrefix("10.1101/") }
 
     /// DOI (lowercased) → PMID, from Europe PMC (which mirrors PubMed). Papers not in PubMed yet are left out.
     func pmids(forDOIs dois: [String]) async throws -> [String: String] {

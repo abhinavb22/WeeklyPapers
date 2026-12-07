@@ -47,7 +47,7 @@ struct DetachedNotesView: View {
     var body: some View {
         Group {
             if let paper = library.paper(id: paperID) {
-                NotesPane(paper: paper, markup: docking.markups[paperID], detached: true)
+                ReaderNotesPane(paper: paper, markup: docking.markups[paperID], detached: true)
             } else {
                 ContentUnavailableView("Paper not found", systemImage: "doc.questionmark")
             }

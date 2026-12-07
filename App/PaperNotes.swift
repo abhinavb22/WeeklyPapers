@@ -1,7 +1,7 @@
 import Foundation
 import AppKit
 
-/// Notes on papers: one Markdown file per paper in Notes/ (next to saved/ and files/), named like the
+/// Notes on papers: one Markdown file per paper in Notes/ (next to Papers/ and Collections/), named like the
 /// paper's PDF ("LastName_year_journal_title.md"). Plain .md with YAML properties at the top, so the
 /// folder works as (part of) an Obsidian vault.
 extension Library {
@@ -41,7 +41,7 @@ extension Library {
         if !p.doi.isEmpty { lines.append("doi: \(q(p.doi))") }
         if let pmid = p.pmid ?? collectedVersion(of: p)?.pmid { lines.append("pmid: \(q(pmid))") }
         lines.append("url: \(q(p.articleURL.absoluteString))")
-        lines.append("pdf: \(q("[[saved/\(p.suggestedFileName)]]"))")
+        lines.append("pdf: \(q("[[Papers/\(p.suggestedFileName)]]"))")
         lines.append("tags:")
         lines.append("  - paper")
         lines.append("---")
@@ -70,6 +70,26 @@ extension Library {
     }
 }
 
+
+/// Keeps editors of the same note in step: each one announces its saves, and the others take the
+/// new text (when they have no unsaved typing). Edits made outside the app (Obsidian) are picked
+/// up when the app comes back to the front.
+enum NoteSync {
+    static let didSave = Notification.Name("WeeklyPapersNoteDidSave")
+
+    struct Saved {
+        let url: URL, text: String, sender: UUID
+        init?(_ n: Notification) {
+            guard let url = n.userInfo?["url"] as? URL, let text = n.userInfo?["text"] as? String,
+                  let sender = n.userInfo?["sender"] as? UUID else { return nil }
+            self.url = url; self.text = text; self.sender = sender
+        }
+    }
+
+    static func post(url: URL, text: String, sender: UUID) {
+        NotificationCenter.default.post(name: didSave, object: nil, userInfo: ["url": url, "text": text, "sender": sender])
+    }
+}
 
 /// The "## My summary" section of each note, read once and kept until the note changes (saved here, or
 /// edited in Obsidian: cleared when the app becomes active). Shown in Collections and My reading list.

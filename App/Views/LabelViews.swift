@@ -187,7 +187,7 @@ struct LabelFilterBar: View {
                     Label("Saved  \(library.allSavedPapers.count)", systemImage: "checkmark.circle.fill")
                 }
                 .toggleStyle(ChipToggleStyle(color: .green))
-                .help("Show only papers with a PDF in your saved folder")
+                .help("Show only papers with a PDF in your Papers folder")
                 Divider().frame(height: 16)
                 if noLabel {
                     chip("No label  \(unlabeledCount)", symbol: "tag.slash", color: .orange) { noLabel = false }
@@ -447,7 +447,7 @@ struct ExportMenu: View {
             Button("Symlinks in each label") { exporter.exportEverything(.symlinks) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The ZIP has a saved folder with every PDF and a files folder with one folder per label.\n\nReal PDFs: each label folder holds its own copies. Bigger, but opens anywhere, including Windows.\n\nSymlinks: each label folder holds relative links into saved. Small; works on a Mac or Linux once unzipped, not on Windows or in cloud drives.")
+            Text("The ZIP has a Papers folder with every PDF and a Collections folder with one folder per label.\n\nReal PDFs: each label folder holds its own copies. Bigger, but opens anywhere, including Windows.\n\nSymlinks: each label folder holds relative links into Papers. Small; works on a Mac or Linux once unzipped, not on Windows or in cloud drives.")
         }
         .alert("Export finished", isPresented: Binding(get: { exporter.note != nil }, set: { if !$0 { exporter.note = nil } })) {
             Button("OK") {}

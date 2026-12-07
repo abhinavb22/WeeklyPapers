@@ -117,10 +117,20 @@ struct MarkdownEditor: NSViewRepresentable {
         (tv as? TaskTextView)?.notesFolder = notesFolder
         bridge?.textView = tv
         if tv.string != text {
-            // A newly loaded note or an added quote: put the cursor at the end, ready to type.
-            tv.string = text
-            tv.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
-            tv.scrollRangeToVisible(tv.selectedRange())
+            if bridge?.keepPositionOnce == true {
+                // Synced from another window: same place, clamped to the new length.
+                bridge?.keepPositionOnce = false
+                let sel = tv.selectedRange(), visible = tv.enclosingScrollView?.contentView.bounds.origin
+                tv.string = text
+                let len = (text as NSString).length
+                tv.setSelectedRange(NSRange(location: min(sel.location, len), length: 0))
+                if let visible { tv.enclosingScrollView?.contentView.scroll(to: visible) }
+            } else {
+                // A newly loaded note or an added quote: put the cursor at the end, ready to type.
+                tv.string = text
+                tv.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+                tv.scrollRangeToVisible(tv.selectedRange())
+            }
             c.apply(theme: theme, live: live, force: true)
         } else {
             c.apply(theme: theme, live: live, force: false)
@@ -525,6 +535,9 @@ final class NotesLayoutManager: NSLayoutManager {
 /// Lets the Notes header put text at the editor's cursor.
 @MainActor final class NotesEditorBridge {
     weak var textView: NSTextView?
+    /// The next text change came from the same note open in another window: keep the cursor and
+    /// scroll position instead of jumping to the end.
+    var keepPositionOnce = false
 
     /// Inserts `block` on lines of its own at the cursor. Returns false when there's no editor (Reading mode).
     @discardableResult

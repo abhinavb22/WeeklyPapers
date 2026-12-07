@@ -60,7 +60,7 @@ extension Library {
         return (try? fm.copyItem(at: url, to: copy)) != nil ? copy : nil
     }
 
-    /// Adds a hand-entered paper to Collections. With a PDF it's saved into saved/ too.
+    /// Adds a hand-entered paper to Collections. With a PDF it's saved into Papers/ too.
     /// Returns the paper in Collections, and whether it was already there (same DOI).
     @discardableResult
     func addManualPaper(_ d: ManualPaperDraft) async throws -> (paper: Paper, existed: Bool) {

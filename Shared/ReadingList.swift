@@ -9,6 +9,8 @@ struct ReadingItem: Codable, Identifiable, Hashable {
     var date: String        // "2026-11-25"
     var read: Bool = false
     var added: Date = .now
+    /// Your labels on the paper (copied in for the widget's label choice). Missing in older files.
+    var labels: [String]? = nil
 }
 
 /// The reading list, in your order, stored in the App Group container so the app and the widget
@@ -25,6 +27,15 @@ enum ReadingList {
 
     static func save(_ items: [ReadingItem]) {
         try? JSONEncoder().encode(items).write(to: url, options: .atomic)
+    }
+
+    /// Every label in Collections, for the widget's "Show" choice.
+    static var labelsURL: URL { AppGroup.containerURL.appendingPathComponent("labels.json") }
+    static func loadLabels() -> [String] {
+        (try? Data(contentsOf: labelsURL)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+    }
+    static func saveLabels(_ labels: [String]) {
+        try? JSONEncoder().encode(labels).write(to: labelsURL, options: .atomic)
     }
 
     /// Ticks or unticks a paper (used by the widget).

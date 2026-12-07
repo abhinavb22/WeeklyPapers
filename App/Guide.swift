@@ -19,13 +19,13 @@ enum Guide {
     /// The first-launch quick start: the few things to set up before using the app.
     static let quickStart: [(symbol: String, title: String, text: String)] = [
         ("folder", "Choose your folder",
-         "**Settings → Downloads → Choose…** Saved papers, label folders, notes and citations all go here. A synced folder (iCloud Drive, Google Drive) works well."),
+         "The app asks for it when you first open it (change it later in **Settings → Downloads → Choose…**). Your saved papers, label folders, notes and citations are stored there. A synced folder (iCloud Drive, Google Drive) works well. Nothing is written to Downloads."),
         ("key", "Add a free Springer Nature API key",
          "Get one at **dev.springernature.com** (free for non-commercial use), paste it in **Settings → Data** and click **Test**. It brings Nature's abstracts, article types and subjects. Everything else needs no key."),
         ("line.3.horizontal.decrease.circle", "Add your topics",
          "**Settings → Filters → Topics**: a name and keywords, e.g. *mitochondri\\*, mtDNA*. Topics filter the weekly issues and pull in matching PubMed papers and bioRxiv preprints."),
         ("building.columns", "Set up library access (optional)",
-         "For paywalled PDFs: paste your library's proxy prefix in **Settings → Downloads**, or sign in through your institution there."),
+         "For paywalled PDFs: in **Settings → Downloads**, choose your university (its proxy prefix fills in), paste your library's prefix if it isn't listed, or sign in through your institution there."),
         ("person.2", "Follow people (optional)",
          "**Settings → People**: add researchers by name; **Find ORCID** makes matching exact."),
         ("rectangle.on.rectangle", "Add the widgets",
@@ -40,8 +40,9 @@ enum Guide {
                     GuideSection(heading: "The everyday loop", points: [
                         "**Weekly** shows this week's papers. Click a title to read it.",
                         "Click the **bookmark** to keep a paper in **Collections**; **?** keeps it for later; **✕** dismisses it.",
-                        "In the reader, **Save file** keeps the PDF in your folder's **saved/**.",
+                        "In the reader, **Save file** keeps the PDF in your folder's **Papers/**.",
                         "Add **labels**, put papers on **My reading list**, write **notes**, copy **citations** with **“**.",
+                        "Click **?** at the top of a page for a quick tour of it.",
                     ]),
                     GuideSection(heading: "Updates", points: [
                         "Nature and Cell update on Wednesdays (noon and evening), Science on Thursdays, PubMed, bioRxiv and People on Sunday mornings. Opening the app between those times doesn't go online.",
@@ -66,6 +67,7 @@ enum Guide {
                         "**Settings → Filters**: topics use comma-separated keywords; end a word with * to match any ending.",
                         "Untick fields you never want (e.g. Physics). A paper is skipped only when every field it's filed under is unticked.",
                         "**Settings → PubMed** chooses the journals PubMed papers come from and turns bioRxiv on or off.",
+                        "Clicking a **PubMed paper** opens the journal's own page (via its DOI, through your library proxy if set) in your browser. Download the PDF there; it's picked up from Downloads.",
                     ]),
                    ]),
 
@@ -74,11 +76,13 @@ enum Guide {
                    sections: [
                     GuideSection(heading: "Following someone", points: [
                         "**Settings → People → Add a person**: surname and first name (or initials), plus an optional word from their affiliation.",
-                        "**Find ORCID** looks the name up in the ORCID registry. With an ORCID iD, only that person's papers count; without one, papers match by name.",
+                        "**Find ORCID** looks the name up in the ORCID registry. With an ORCID iD, their papers come from **Europe PMC** (the iD on the paper or claimed on their ORCID record), so namesakes never show; without one, papers match by name.",
+                        "**Find their papers with → Europe PMC + OpenAlex** also adds papers OpenAlex has grouped under their profile without the iD (often as a middle author). It finds more, but updating People takes longer.",
                         "Choose how far back to show papers (**Show their papers from**), and whether to search only your chosen PubMed journals.",
                     ]),
                     GuideSection(heading: "In the app", points: [
                         "**People** in the sidebar lists all their papers together; each row has a purple tag with the person's name.",
+                        "To see only some people's papers, click their **name chips** at the top of the People page (each shows a count); **Show all** brings everyone back.",
                         "New papers are added every Sunday; the list is never replaced.",
                         "The **People** chip in Weekly shows only their papers from this week.",
                     ]),
@@ -93,7 +97,7 @@ enum Guide {
                         "**Imports** finds older papers (see Imports).",
                     ]),
                     GuideSection(heading: "Filtering", points: [
-                        "**Saved** shows only papers with a PDF in saved/.",
+                        "**Saved** shows only papers with a PDF in Papers/.",
                         "**+ Filter** adds a label filter; with two or more, choose **Any** or **All**. **No label** shows papers waiting for one.",
                         "Search (top right) looks through titles and summaries.",
                     ]),
@@ -117,7 +121,7 @@ enum Guide {
                     ]),
                     GuideSection(heading: "Managing labels", points: [
                         "Right-click a label chip: **Rename…**, **Show in Finder**, **Export as ZIP…**, **Delete Label** (papers and PDFs stay).",
-                        "For saved papers, each label is a folder in **files/** with aliases to the PDFs in saved/, so you can browse them in Finder.",
+                        "For saved papers, each label is a folder in **Collections/** with aliases to the PDFs in Papers/, so you can browse them in Finder.",
                     ]),
                    ]),
 
@@ -125,20 +129,33 @@ enum Guide {
                    intro: "What gets downloaded, where it goes and how long it stays.",
                    sections: [
                     GuideSection(heading: "Your folder", points: [
-                        "**saved/**: PDFs you keep with **Save file**, named like *Wang_2026_Cell_Mitochondrial-ATP….pdf*.",
-                        "**files/**: one folder per label, with aliases to saved/.",
+                        "**Papers/**: PDFs you keep with **Save file**, named like *Wang_2026_Cell_Mitochondrial-ATP….pdf*.",
+                        "**Papers/<paper>_Supplementary/**: the paper's supplementary files, any type.",
+                        "**Collections/**: one folder per label, with aliases to Papers/.",
+                        "**.weeklypapers/** (hidden): a backup of your Collections, labels, reading list, triage and settings, updated as you work. After a reinstall or on a new Mac, choose the same folder and click **Resume** to pick up where you left off. Your Springer key and library sign-in aren't in it.",
                         "**tmp/**: PDFs fetched for reading. Deleted after 30 days unless you save them.",
                         "**Notes/** and **Citations/**: your notes and citation details.",
                         "Change the folder in **Settings → Downloads**.",
                     ]),
+                    GuideSection(heading: "Supplementary files", points: [
+                        "Drop files on a paper in the list, or right-click it and choose **Add Supplementary Files…**. One PDF or many files of any type (spreadsheets, videos, zips, folders).",
+                        "If the paper has no PDF saved yet, dropping its PDF makes it the **main PDF**. Drop several files and a window lists them: choose which PDF is the main text (if any) and untick files to leave out; the rest become supplementary files.",
+                        "A single PDF that doesn't look like the paper (its title and DOI aren't on the first pages) isn't made the main PDF without asking.",
+                        "You can keep supplementary files without the paper's PDF; the app asks first and marks the paper **No main PDF saved** until you add it.",
+                        "They're copied into **Papers/<paper>_Supplementary/**. You can also put files there in Finder.",
+                        "A **Supplementary** link appears under the authors. When the folder holds a single PDF, it opens in a reader window with all the same tools as the paper: highlights, underlines, comments, column view, extra panes and notes. With several files, it asks which one; PDFs open in the app, other files in their usual app.",
+                        "Notes opened from a supplementary PDF are the paper's own notes, so you keep adding to the same note. Quotes from it are marked **Suppl. p. 3**.",
+                        "The reader's 📎 **Supplementary** button opens them too; in a supplementary window, **Main paper** takes you back to the paper.",
+                        "Removing a paper from Collections moves its supplementary folder to the Trash.",
+                    ]),
                     GuideSection(heading: "Getting PDFs", points: [
-                        "Opening a paper fetches its PDF into tmp/. **Save file** in the reader moves a copy to saved/.",
+                        "Opening a paper fetches its PDF into tmp/. **Save file** in the reader moves a copy to Papers/.",
                         "**Automatic downloads** (Settings → Downloads): fetch Nature's open-access papers ahead of time, for everything or only chosen topics/people, or nothing.",
                         "Science and Cell (and bioRxiv) only give PDFs to a real browser: the paper opens there, and for the next **5 minutes** the app looks in Downloads for that PDF, moves it in, then stops looking. Or drop the PDF on the reader, or use **Use downloaded PDF…**.",
                         "Cell full issues: **Get this Cell issue…**, then Cell's own **Download full issue**.",
                     ]),
                     GuideSection(heading: "Paywalled papers", points: [
-                        "**Settings → Downloads → Library access**: your library's proxy prefix, or sign in through your institution. Only session cookies are kept (in your Keychain), never your password.",
+                        "**Settings → Downloads → Library access**: choose your university from the list to fill in its proxy prefix, or paste your library's own prefix, or sign in through your institution. Only session cookies are kept (in your Keychain), never your password.",
                     ]),
                    ]),
 
@@ -148,6 +165,7 @@ enum Guide {
                     GuideSection(heading: "Reading", points: [
                         "**Page** shows whole pages; **Column** zooms so one text column fills the pane, starting on the left. Click Column again to refit after zooming.",
                         "Zoom with pinch, ⌘-scroll or ⌘+ / ⌘−; ⌘0 fits again.",
+                        "⌘` switches between paper windows and the main window; ⌘1 brings the main window back, even after you've closed it.",
                         "**Add PDF Pane** opens another view of the same paper (up to three panes with the notes). The layout button arranges them: side by side, stacked, or three-pane layouts; **Rotate Panes** swaps places. Drag a divider to resize.",
                     ]),
                     GuideSection(heading: "Marking up", points: [
@@ -175,6 +193,26 @@ enum Guide {
                     ]),
                    ]),
 
+        GuideTopic(id: "notes", title: "Notes", symbol: "note.text",
+                   intro: "Every note you've written, in one place.",
+                   sections: [
+                    GuideSection(heading: "Using it", points: [
+                        "**Notes** in the sidebar lists the notes in your folder's **Notes/**, most recently edited first, with each paper's title, journal and your summary (or the start of the note).",
+                        "Click a note to open it on the right in the same editor as the reader: **Source**, **Live** or **Reading**, day or night. It saves as you type.",
+                        "The **PDF** button at the right of a note in the list opens the paper in its own window. If you edit the note there too, both stay in step. Right-click a note to show it in Finder, open it in Obsidian, or move it to the Trash.",
+                        "The search field searches titles and the notes' text.",
+                    ]),
+                    GuideSection(heading: "Standalone notes", points: [
+                        "**All / Linked / Standalone** at the top of the list: linked notes belong to a paper; standalone notes are your own, e.g. one theme across several papers.",
+                        "Right-click a standalone note → **Rename…** to change its title and file name.",
+                        "Under **Standalone**, **New standalone note** asks for a title and creates Notes/<title>.md with just the title (and properties at the top).",
+                        "Your **Collections** fill the bottom half of the list (hide them with the panel button); search them, or tap label chips to show only papers with those labels. Click a paper to open it with your standalone note beside it, ready for quotes; **+** adds the paper to the note.",
+                        "In a standalone note, the **paper button** adds a line for a paper (authors, year, journal, title, DOI link) at the cursor. **+** inserts pictures and tables; the PDF button exports the note.",
+                        "While reading, the notes pane has **This paper / Standalone** at the top. Switch to Standalone to write in a standalone note (pick one or make a new one); the quote button then adds the selected text with the paper's name and page.",
+                        "Notes made in Obsidian count as standalone too, unless they name a paper (pdf or doi property).",
+                    ]),
+                   ]),
+
         GuideTopic(id: "imports", title: "Imports", symbol: "square.and.arrow.down",
                    intro: "Find papers outside this week's lists and add them to Collections.",
                    sections: [
@@ -185,6 +223,12 @@ enum Guide {
                     GuideSection(heading: "From your PDFs", points: [
                         "Drop PDFs on the Imports page (or **Import PDFs…**). Each is identified from its DOI or title; ones it can't identify for sure are rejected with the reason.",
                         "**Add manually…** for technical reports, theses and anything not in those databases: a PDF plus the details you type.",
+                    ]),
+                    GuideSection(heading: "From your browser", points: [
+                        "**Settings → Downloads → Browser button → Set Up…** opens a page with an **Add to Weekly Papers** button: drag it onto Safari's favourites bar (⇧⌘B shows it). Works in Chrome and Firefox too.",
+                        "On a paper's page, click it. The app reads the page's DOI (or PMID, arXiv id), finds the paper and adds it to Collections, then lets you pick labels.",
+                        "The first time on each site the browser asks whether it may open Weekly Papers: click **Allow**.",
+                        "Only the paper's details are looked up; nothing is downloaded. Papers outside PubMed, bioRxiv and arXiv are added from their DOI record.",
                     ]),
                    ]),
 
@@ -210,6 +254,34 @@ enum Guide {
                     GuideSection(heading: "Using them", points: [
                         "**News**: one news item at a time; ‹ › to step through; it changes by itself (**Settings → Widget** sets how often). Click to open the paper.",
                         "**My Reading List**: click a title to open it, the circle to mark it read, anywhere else to open the reading list.",
+                    ]),
+                   ]),
+
+        GuideTopic(id: "sync", title: "Using two Macs", symbol: "arrow.triangle.2.circlepath",
+                   intro: "Use Weekly Papers on more than one Mac (say an iMac and a MacBook Air) and keep them the same, through your own folder and a sync service you already have.",
+                   sections: [
+                    GuideSection(heading: "Setting it up", points: [
+                        "On the first Mac, move your Weekly Papers folder into **iCloud Drive** (or Dropbox, Google Drive, OneDrive, Syncthing). Then choose it again in **Settings → Downloads → Choose…**.",
+                        "Turn on **Settings → Sync → Sync this Mac through my folder**.",
+                        "On the other Mac, wait until the folder has finished syncing there, install the app, and choose the same folder. The app asks to sync with the first Mac: click **Turn On Sync**.",
+                        "Add your Springer key and library sign-in on the second Mac too; they're kept in each Mac's Keychain and never sync.",
+                    ]),
+                    GuideSection(heading: "What stays the same", points: [
+                        "Through the app: Collections with labels and dates added, ✕'d papers, your reading list with read ticks and order, Come back later / Dismissed, topics, people, journals, filters and other settings.",
+                        "As files in the folder: PDFs with your highlights and comments, supplementary files, notes and their pictures, citations, label folders.",
+                        "Each Mac fetches the weekly issues itself, and keeps its own last-read pages, window positions and downloads for reading (tmp/ moves into the app's own storage while syncing is on).",
+                    ]),
+                    GuideSection(heading: "How it works", points: [
+                        "Each Mac writes its own file in **.weeklypapers/sync/** and reads the others'. For every paper, label or setting the newest change wins, so the Macs end up the same. No two Macs write the same file, so the sync service never has to choose between them.",
+                        "The app looks for the other Macs' changes every 15 seconds; how soon they arrive depends on the sync service (usually under a minute).",
+                        "The first time a Mac joins, both Macs' Collections are combined. Where both have a different setting, the Mac that was syncing first keeps its own.",
+                    ]),
+                    GuideSection(heading: "Good to know", points: [
+                        "Don't edit the same note, or highlight the same PDF, on both Macs at once: the sync service may keep two copies of the file.",
+                        "In iCloud Drive, right-click the folder → **Keep Downloaded**, so PDFs are on the Mac when you're offline.",
+                        "Label folders hold Finder aliases. They open on both Macs when your user name is the same on both; the labels themselves always sync.",
+                        "A Mac you no longer use: **Settings → Sync → Forget**.",
+                        "Turning sync off keeps everything as it is on this Mac; it just stops sharing changes.",
                     ]),
                    ]),
     ]

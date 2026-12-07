@@ -10,7 +10,8 @@ struct WeeklyPapersApp: App {
                 .environment(library)
         }
         .defaultSize(width: 1000, height: 720)
-        .handlesExternalEvents(matching: ["open", "reading-list"])
+        .keyboardShortcut("1", modifiers: .command)   // Window → Weekly Papers (⌘1) reopens or brings it forward (⌘0 is the reader's Fit)
+        .handlesExternalEvents(matching: ["open", "reading-list", "add"])
         .commands {
             CommandGroup(after: .newItem) {
                 Button("Refresh Issue") { Task { await library.refresh() } }
@@ -36,6 +37,16 @@ struct WeeklyPapersApp: App {
             }
         }
         .defaultSize(width: 640, height: 820)
+        .handlesExternalEvents(matching: [])
+
+        // A supplementary PDF in the full reader (highlights, comments, panes, the paper's notes).
+        WindowGroup("Supplementary", id: "supplement", for: SupplementTarget.self) { $target in
+            if let target {
+                ReaderView(paperID: target.paperID, supplementPath: target.path)
+                    .environment(library)
+            }
+        }
+        .defaultSize(width: 1200, height: 1000)
         .handlesExternalEvents(matching: [])
 
         Window("Library Sign-in", id: "signin") {

@@ -1,12 +1,15 @@
 import Foundation
+import os
+
+private let layoutLog = Logger(subsystem: "com.weeklypapers.app", category: "Folder")
 
 /// Collections, Saved and labels.
 ///
 /// - Collections: papers you marked for your personal collection (any week). Stored in
 ///   Application Support/collection.json with their details and labels.
-/// - Saved: the collected papers whose PDF is in saved/. Saving a paper adds it to Collections.
+/// - Saved: the collected papers whose PDF is in Papers/. Saving a paper adds it to Collections.
 /// - Labels: any number per collected paper, kept in collection.json. For saved papers the app also
-///   mirrors them on disk: files/<Label>/ holds a Finder alias to the PDF in saved/. Aliases, not
+///   mirrors them on disk: Collections/<Label>/ holds a Finder alias to the PDF in Papers/. Aliases, not
 ///   symlinks, because cloud-sync apps such as Google Drive refuse symlinks. The app is the source of
 ///   truth; the folders are rewritten from it.
 extension Library {
@@ -16,6 +19,7 @@ extension Library {
         var labels: [String] = []
         var members: [String: [String]] = [:]   // label → paper ids
         var removing: [String: Date]? = nil     // ✕ in Collections → when (optional: older files lack it)
+        var added: [String: Date]? = nil        // paper id → when it joined Collections (older files lack it)
     }
 
     private var appSupport: URL {
@@ -32,6 +36,8 @@ extension Library {
             labels = file.labels
             labelMembers = file.members.mapValues(Set.init)
             collectionRemovals = file.removing ?? [:]
+            collectionAdded = file.added ?? [:]
+            if datePapersWithoutAddedDate() { storeCollection() }
             sortLabels()
             purgeExpiredRemovals()
             return
@@ -39,15 +45,21 @@ extension Library {
         migrateFromSavedList()
     }
 
-    private func storeCollection() {
+    func storeCollection() {
+        // Papers new to Collections get today's date; removed ones lose theirs.
+        for id in collected.keys where collectionAdded[id] == nil { collectionAdded[id] = .now }
+        for id in collectionAdded.keys where collected[id] == nil { collectionAdded[id] = nil }
         let file = CollectionFile(papers: Array(collected.values), labels: labels,
-                                  members: labelMembers.mapValues { Array($0).sorted() }, removing: collectionRemovals)
+                                  members: labelMembers.mapValues { Array($0).sorted() }, removing: collectionRemovals,
+                                  added: collectionAdded)
         try? JSONEncoder().encode(file).write(to: collectionURL, options: .atomic)
+        scheduleBackup()
         scheduleCitationSync()   // keep Citations/citations.json in step with Collections
+        syncReadingListLabels()  // labels show on the reading list and choose the widget's papers
     }
 
     /// First run of this version: every saved paper joins Collections, and the label folders in
-    /// files/ become labels.
+    /// the label folder become labels.
     private func migrateFromSavedList() {
         let old = appSupport.appendingPathComponent("saved-papers.json")
         if let data = try? Data(contentsOf: old), let list = try? JSONDecoder().decode([Paper].self, from: data) {
@@ -55,7 +67,7 @@ extension Library {
         }
         let byName = Dictionary(collected.values.map { ($0.suggestedFileName, $0.id) }, uniquingKeysWith: { a, _ in a })
         let fm = FileManager.default
-        let dirs = (try? fm.contentsOfDirectory(at: filesFolder, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
+        let dirs = (try? fm.contentsOfDirectory(at: collectionsFolder, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
         for dir in dirs where (try? dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
             let names = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
             labels.append(dir.lastPathComponent)
@@ -63,6 +75,19 @@ extension Library {
         }
         sortLabels()
         storeCollection()
+    }
+
+    /// Papers collected before dates were kept: use when the PDF was saved, otherwise the
+    /// publication date, so they keep a sensible place below newly added papers.
+    private func datePapersWithoutAddedDate() -> Bool {
+        var changed = false
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        for p in collected.values where collectionAdded[p.id] == nil {
+            let saved = savedFile(for: p).flatMap { try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate }
+            collectionAdded[p.id] = saved ?? f.date(from: String(p.date.prefix(10))) ?? .distantPast
+            changed = true
+        }
+        return changed
     }
 
     private func sortLabels() {
@@ -145,6 +170,7 @@ extension Library {
     func removeFromCollection(_ p: Paper) {
         let p = collectedVersion(of: p) ?? p
         if isSaved(p) { unsave(p) }
+        trashSupplements(of: p)
         collectionRemovals[p.id] = nil
         if readingList.contains(where: { $0.id == p.id }) { removeFromReadingList(p.id) }
         collected[p.id] = nil
@@ -173,10 +199,15 @@ extension Library {
         if changed { storeCollection() }
     }
 
-    /// Everything in Collections, newest first.
-    var allCollected: [Paper] { collected.values.sorted { $0.date > $1.date } }
+    /// Everything in Collections, most recently added first (publication date breaks ties).
+    var allCollected: [Paper] {
+        collected.values.sorted { a, b in
+            let da = collectionAdded[a.id] ?? .distantPast, db = collectionAdded[b.id] ?? .distantPast
+            return da != db ? da > db : a.date > b.date
+        }
+    }
 
-    /// Collected papers whose PDF is in saved/, newest first.
+    /// Collected papers whose PDF is in Papers/, most recently added first.
     var allSavedPapers: [Paper] { allCollected.filter { isSaved($0) } }
 
     /// "Remove from Saved": moves the PDF to the Trash (recoverable) and removes its aliases.
@@ -191,7 +222,7 @@ extension Library {
         if let file = savedFile(for: p) { try? fm.trashItem(at: file, resultingItemURL: nil) }
     }
 
-    /// Called after a PDF lands in saved/: the paper joins Collections and gets aliases for its labels.
+    /// Called after a PDF lands in Papers/: the paper joins Collections and gets aliases for its labels.
     func didSave(_ p: Paper) {
         addToCollection(p)
         for label in labels(of: p) { makeShortcut(to: p.suggestedFileName, in: labelFolder(label)) }
@@ -199,9 +230,9 @@ extension Library {
 
     // MARK: Labels
 
-    func labelFolder(_ label: String) -> URL { filesFolder.appendingPathComponent(label, isDirectory: true) }
+    func labelFolder(_ label: String) -> URL { collectionsFolder.appendingPathComponent(label, isDirectory: true) }
 
-    /// Rewrites files/ from the labels: one folder per label, an alias for each saved paper in it.
+    /// Rewrites Collections/ from the labels: one folder per label, an alias for each saved paper in it.
     /// Stale aliases are removed; anything else in the folders is left alone.
     func refreshLabels() {
         let fm = FileManager.default
@@ -304,7 +335,7 @@ extension Library {
         refreshLabels()
     }
 
-    /// Removes a label from every paper. Papers stay in Collections and PDFs stay in saved/; only the
+    /// Removes a label from every paper. Papers stay in Collections and PDFs stay in Papers/; only the
     /// aliases go. Anything else the user put in the folder goes to the Trash with it.
     func deleteLabel(_ label: String) {
         labels.removeAll { $0 == label }
@@ -323,23 +354,98 @@ extension Library {
         }
     }
 
-    // MARK: Migration from files/ holding PDFs
+    // MARK: Folder layout migrations
 
-    /// Earlier versions kept saved PDFs directly in files/. Moves them to saved/, leaving files/ with
-    /// label folders only. (Aliases are rewritten by refreshLabels.)
+    /// Folder names over time:
+    ///   v1  files/ (saved PDFs and label folders)
+    ///   v2  saved/ (PDFs) + files/ → Papers/ (label folders)
+    ///   v3  Papers/ (PDFs) + Collections/ (label folders)   ← current
+    /// Brings `root` to v3. A marker in .weeklypapers/ records that it's done, so a v3 Papers/ that
+    /// happens to have no PDFs yet is never mistaken for an old label folder. Aliases in the label
+    /// folders are dropped here; refreshLabels (called right after) makes fresh ones into Papers/.
+    func migrateFolderLayout(in root: URL) {
+        let fm = FileManager.default
+        let marker = AppBackup.folder(in: root).appendingPathComponent("layout")
+        let done = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) == "3"
+        let saved = root.appendingPathComponent("saved", isDirectory: true)
+        let files = root.appendingPathComponent("files", isDirectory: true)
+        let papers = root.appendingPathComponent("Papers", isDirectory: true)
+        let collections = root.appendingPathComponent("Collections", isDirectory: true)
+
+        var moved = false
+        // 1. The old label folder (Papers/ in v2; v1's files/) becomes Collections/.
+        if !done, isDirectory(papers), !holdsPDFs(papers) { merge(papers, into: collections); moved = true }
+        if isDirectory(files) { merge(files, into: collections); moved = true }
+        // 2. saved/ becomes Papers/ (also later, e.g. when an old private folder is moved in).
+        if isDirectory(saved) { merge(saved, into: papers); moved = true }
+
+        if moved {
+            for dir in (try? fm.contentsOfDirectory(at: collections, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
+            where isDirectory(dir) {
+                for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] {
+                    let item = dir.appendingPathComponent(name)
+                    if isShortcut(item) { try? fm.removeItem(at: item) }
+                }
+            }
+            rewriteNoteLinks(in: root.appendingPathComponent("Notes", isDirectory: true))
+            layoutLog.info("Moved folder layout to Papers/ + Collections/ in \(root.path, privacy: .public)")
+        }
+        if !done, fm.fileExists(atPath: root.path) {
+            try? fm.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? "3".write(to: marker, atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// Notes link their PDF as "[[saved/Name.pdf]]"; points those links at Papers/.
+    private func rewriteNoteLinks(in notes: URL) {
+        let fm = FileManager.default
+        guard let walker = fm.enumerator(at: notes, includingPropertiesForKeys: nil) else { return }
+        for case let url as URL in walker where url.pathExtension.lowercased() == "md" {
+            guard let text = try? String(contentsOf: url, encoding: .utf8), text.contains("[[saved/") else { continue }
+            try? text.replacingOccurrences(of: "[[saved/", with: "[[Papers/").write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// Moves `source` to `dest`, or its items into `dest` when that exists (never overwriting).
+    /// The source is removed once nothing but .DS_Store is left in it.
+    private func merge(_ source: URL, into dest: URL) {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: dest.path) { try? fm.moveItem(at: source, to: dest); return }
+        for item in (try? fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)) ?? [] {
+            let target = dest.appendingPathComponent(item.lastPathComponent)
+            if item.lastPathComponent == ".DS_Store" { continue }
+            if !fm.fileExists(atPath: target.path) { try? fm.moveItem(at: item, to: target) }
+            else if isDirectory(item), isDirectory(target) { merge(item, into: target) }
+        }
+        if ((try? fm.contentsOfDirectory(atPath: source.path)) ?? []).allSatisfy({ $0 == ".DS_Store" }) { try? fm.removeItem(at: source) }
+    }
+
+    private func isDirectory(_ url: URL) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue && !isSymlink(url)
+    }
+
+    /// True when the folder has real PDFs at its top level (a PDF folder, not a folder of label folders).
+    private func holdsPDFs(_ url: URL) -> Bool {
+        ((try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? [])
+            .contains { $0.pathExtension.lowercased() == "pdf" && !isShortcut($0) }
+    }
+
+    /// Earlier versions kept saved PDFs directly in files/ (now Collections/). Moves them to Papers/,
+    /// leaving Collections/ with label folders only. (Aliases are rewritten by refreshLabels.)
     func migrateSavedOutOfFiles() {
         let fm = FileManager.default
-        let loose = ((try? fm.contentsOfDirectory(at: filesFolder, includingPropertiesForKeys: [.isRegularFileKey, .isAliasFileKey])) ?? [])
+        let loose = ((try? fm.contentsOfDirectory(at: collectionsFolder, includingPropertiesForKeys: [.isRegularFileKey, .isAliasFileKey])) ?? [])
             .filter { $0.pathExtension.lowercased() == "pdf" && !isShortcut($0) }
         guard !loose.isEmpty else { return }
-        try? fm.createDirectory(at: savedFolder, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: papersFolder, withIntermediateDirectories: true)
         for file in loose {
-            let dest = savedFolder.appendingPathComponent(file.lastPathComponent)
+            let dest = papersFolder.appendingPathComponent(file.lastPathComponent)
             if fm.fileExists(atPath: dest.path) { try? fm.trashItem(at: file, resultingItemURL: nil) }   // already there
             else { try? fm.moveItem(at: file, to: dest) }
         }
-        // Old aliases point into files/; drop them so refreshLabels makes new ones into saved/.
-        let dirs = (try? fm.contentsOfDirectory(at: filesFolder, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
+        // Old aliases point into Collections/; drop them so refreshLabels makes new ones into Papers/.
+        let dirs = (try? fm.contentsOfDirectory(at: collectionsFolder, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
         for dir in dirs where (try? dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
             for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] {
                 let item = dir.appendingPathComponent(name)
@@ -350,9 +456,9 @@ extension Library {
 
     // MARK: Aliases
 
-    /// Writes a Finder alias named like the PDF, pointing at saved/<name>.
+    /// Writes a Finder alias named like the PDF, pointing at Papers/<name>.
     private func makeShortcut(to name: String, in folder: URL) {
-        let target = savedFolder.appendingPathComponent(name)
+        let target = papersFolder.appendingPathComponent(name)
         guard let data = try? target.bookmarkData(options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
         else { return }
         try? URL.writeBookmarkData(data, to: folder.appendingPathComponent(name))

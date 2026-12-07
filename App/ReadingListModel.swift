@@ -10,11 +10,25 @@ extension Library {
     func loadReadingList() {
         let items = ReadingList.load()
         if items != readingList { readingList = items }
+        if !collected.isEmpty { syncReadingListLabels() }   // fills in labels for the widget (older lists have none)
     }
 
-    private func storeReadingList() {
+    func storeReadingList() {
+        for i in readingList.indices { readingList[i].labels = currentLabels(readingList[i].id) }
         ReadingList.save(readingList)
+        ReadingList.saveLabels(labels)
         WidgetCenter.shared.reloadTimelines(ofKind: ReadingList.widgetKind)
+        scheduleBackup()
+    }
+
+    private func currentLabels(_ id: String) -> [String] {
+        collected[id].map { labels(of: $0) } ?? []
+    }
+
+    /// Labels changed in Collections: copy them to the reading list (and the widget) if anything differs.
+    func syncReadingListLabels() {
+        let changed = readingList.contains { ($0.labels ?? []) != currentLabels($0.id) } || ReadingList.loadLabels() != labels
+        if changed { storeReadingList() }
     }
 
     var unreadReading: [ReadingItem] { readingList.filter { !$0.read } }

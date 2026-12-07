@@ -6,9 +6,23 @@ struct ReadingListView: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
 
+    /// Show only papers with this label ("" = all).
+    @AppStorage("readingListLabel") private var labelFilter = ""
+
+    /// Labels carried by at least one paper on the reading list, in the label order of Collections.
+    private var listLabels: [String] {
+        let onList = Set(library.readingList.compactMap { library.paper(id: $0.id) }.flatMap { library.labels(of: $0) })
+        return library.labels.filter(onList.contains)
+    }
+
+    private func passes(_ item: ReadingItem) -> Bool {
+        guard !labelFilter.isEmpty else { return true }
+        return library.paper(id: item.id).map { library.labels(of: $0).contains(labelFilter) } ?? false
+    }
+
     var body: some View {
-        let unread = library.unreadReading
-        let read = library.finishedReading
+        let unread = library.unreadReading.filter(passes)
+        let read = library.finishedReading.filter(passes)
         Group {
             if library.readingList.isEmpty {
                 ContentUnavailableView("Your reading list is empty", systemImage: "checklist",
@@ -19,8 +33,8 @@ struct ReadingListView: View {
                         if unread.isEmpty {
                             Text("All read. Add more from Collections.").foregroundStyle(.secondary)
                         }
-                        ForEach(unread) { item in row(item) }
-                            .onMove { library.moveUnread(from: $0, to: $1) }
+                        ForEach(unread) { item in row(item).tourAnchor(item.id == unread.first?.id ? "reading.row" : nil) }
+                            .onMove(perform: labelFilter.isEmpty ? { library.moveUnread(from: $0, to: $1) } : nil)
                     } header: {
                         SectionHeader(title: "To read", count: unread.count, symbol: "circle", color: .red)
                     } footer: {
@@ -48,6 +62,21 @@ struct ReadingListView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .toolbar {
+            ToolbarItem {
+                let used = listLabels
+                Picker("Label", selection: $labelFilter) {
+                    Text("All papers").tag("")
+                    if !used.isEmpty { Divider() }
+                    ForEach(used, id: \.self) { Text($0).tag($0) }
+                }
+                .help("Show only papers with this label")
+                .tourAnchor("reading.filter")
+                // The chosen label no longer has a paper on the list: show all again.
+                .onChange(of: used) { _, now in if !labelFilter.isEmpty && !now.contains(labelFilter) { labelFilter = "" } }
+            }
+        }
+        .toolbar { ToolbarItem { TourButton(tour: Tours.readingList) } }
         .navigationTitle("My reading list")
         .navigationSubtitle("\(unread.count) to read · \(read.count) read")
         .onAppear { library.loadReadingList() }
@@ -74,6 +103,7 @@ private struct ReadingRow: View {
     @Environment(\.openWindow) private var openWindow
     @State private var hoveringTitle = false
     @State private var abstractExpanded = false
+    @State private var showLabelPicker = false
     @AppStorage(TitleFont.key) private var titleFontChoice = TitleFont.charter.rawValue   // redraws on change
     let item: ReadingItem
 
@@ -105,6 +135,24 @@ private struct ReadingRow: View {
                     Text(Library.shortDate(item.date) ?? item.date).font(.caption).foregroundStyle(.secondary)
                     if let paper, library.readableFile(for: paper) == nil {
                         Text("No PDF yet").font(.caption).foregroundStyle(.orange)
+                    }
+                    // Your labels, as in Collections.
+                    if let paper {
+                        ForEach(library.labels(of: paper), id: \.self) { Tag(text: $0, color: .green) }
+                        Button { showLabelPicker.toggle() } label: {
+                            Text("+ Label")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .overlay(Capsule().strokeBorder(Color.green.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .help("Add or remove labels")
+                        .popover(isPresented: $showLabelPicker, arrowEdge: .bottom) {
+                            LabelPicker(paper: paper) { showLabelPicker = false }
+                        }
                     }
                 }
                 if let paper, !item.read {

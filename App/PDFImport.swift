@@ -68,7 +68,9 @@ extension Library {
         for doi in reading.dois.prefix(3) where !doi.lowercased().hasPrefix("10.48550/arxiv.") {   // arXiv DOIs: step 2
             // PubMed first, then bioRxiv preprints (same title check for both).
             let found: Paper?
-            if let p = try? await client.paper(forDOI: doi) { found = p } else { found = try? await client.preprint(forDOI: doi) }
+            if let p = try? await client.paper(forDOI: doi) { found = p }
+            else if PubMedClient.isPreprintDOI(doi) { found = try? await client.preprint(forDOI: doi) }
+            else { found = nil }
             guard let paper = found else { notInPubMed = notInPubMed ?? doi; continue }
             if PDFIdentifier.titleMatches(paper.title, in: reading) { return accept(paper, file: file) }
             wrongTitle = wrongTitle ?? doi
@@ -116,7 +118,7 @@ extension Library {
 
     // MARK: Adding
 
-    /// Adds an identified paper to Collections and saves its PDF into saved/ (so it's Saved too).
+    /// Adds an identified paper to Collections and saves its PDF into Papers/ (so it's Saved too).
     /// If the paper is already collected without a PDF, the PDF is attached to that copy.
     func addImported(_ paper: Paper) async {
         if let existing = collectedVersion(of: paper) {
@@ -124,7 +126,8 @@ extension Library {
             if existing.id != paper.id { _ = try? importPDF(tmpFile(for: paper), for: existing) }
             await saveFile(existing)
         } else {
-            await saveFile(paper)   // copies tmp → saved/ and adds to Collections
+            await saveFile(paper)   // copies tmp → Papers/ and adds to Collections
+            refreshFromEuropePMC(paper)
         }
     }
 

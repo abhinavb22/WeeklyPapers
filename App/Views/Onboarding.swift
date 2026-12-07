@@ -1,0 +1,342 @@
+import SwiftUI
+
+/// First-launch onboarding (and Help → Quick Start): four short pages with pictures instead of a wall
+/// of text. Only what's needed to get going: the folder, what to follow, and the three things you'll
+/// do most. Everything else (Springer key, library access, people, widgets) is offered as optional
+/// extras at the end and lives in Settings and the Guide.
+struct OnboardingView: View {
+    @Environment(Library.self) private var library
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage(SettingsTab.key) private var settingsTab = SettingsTab.data
+    let onClose: () -> Void
+
+    private enum Page: Int, CaseIterable { case welcome, folder, follow, ready }
+    @State private var page = Page.welcome
+    @State private var forward = true
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                switch page {
+                case .welcome: WelcomePage()
+                case .folder: FolderPage()
+                case .follow: FollowPage()
+                case .ready: ReadyPage(openSettingsTab: openSettingsTab)
+                }
+            }
+            .id(page)
+            .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
+                                    removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity)))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+
+            Divider()
+            HStack {
+                if page != .welcome {
+                    Button("Back") { go(to: Page(rawValue: page.rawValue - 1)!) }
+                } else {
+                    Button("Skip") { onClose() }
+                        .buttonStyle(.link)
+                        .disabled(!library.hasFolder)
+                        .help(library.hasFolder ? "Close the welcome" : "Choose a folder first (next page)")
+                }
+                Spacer()
+                PageDots(count: Page.allCases.count, current: page.rawValue)
+                Spacer()
+                if page == .ready {
+                    Button("Start Using Weekly Papers", action: onClose)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    Button(page == .folder && !library.hasFolder ? "Choose a Folder First" : "Continue") {
+                        go(to: Page(rawValue: page.rawValue + 1)!)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(page == .folder && !library.hasFolder)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+        }
+        .frame(width: 640, height: 500)
+    }
+
+    private func go(to p: Page) {
+        forward = p.rawValue > page.rawValue
+        withAnimation(.snappy(duration: 0.3)) { page = p }
+    }
+
+    private func openSettingsTab(_ tab: SettingsTab) {
+        settingsTab = tab
+        openSettings()
+    }
+}
+
+private struct PageDots: View {
+    let count: Int, current: Int
+    var body: some View {
+        HStack(spacing: 7) {
+            ForEach(0..<count, id: \.self) { i in
+                Capsule()
+                    .fill(i == current ? Color.accentColor : Color.secondary.opacity(0.3))
+                    .frame(width: i == current ? 18 : 7, height: 7)
+            }
+        }
+        .animation(.snappy, value: current)
+    }
+}
+
+// MARK: - Pages
+
+/// A big rounded tile with a symbol, used as each page's picture.
+private struct Hero: View {
+    let symbol: String
+    let colors: [Color]
+    var size: CGFloat = 84
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+            .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            .frame(width: size, height: size)
+            .overlay(Image(systemName: symbol).font(.system(size: size * 0.44, weight: .semibold)).foregroundStyle(.white))
+            .shadow(color: colors.last!.opacity(0.35), radius: 10, y: 5)
+    }
+}
+
+private struct PageTitle: View {
+    let title: String, subtitle: String
+    var body: some View {
+        VStack(spacing: 6) {
+            Text(title).font(.title.weight(.semibold))
+            Text(subtitle).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct WelcomePage: View {
+    var body: some View {
+        VStack(spacing: 22) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
+            PageTitle(title: "Welcome to Weekly Papers",
+                      subtitle: "Keep up with the literature without the noise.")
+            HStack(spacing: 14) {
+                FeatureTile(symbol: "newspaper.fill", colors: [.blue, .indigo], title: "Every week",
+                            text: "Nature, Science and Cell, plus PubMed and bioRxiv on your topics.")
+                FeatureTile(symbol: "bookmark.fill", colors: [.orange, .pink], title: "Your collection",
+                            text: "Keep the papers that matter, with labels.")
+                FeatureTile(symbol: "highlighter", colors: [.green, .teal], title: "Read & annotate",
+                            text: "Highlights, comments and Markdown notes.")
+            }
+        }
+        .padding(32)
+    }
+}
+
+private struct FeatureTile: View {
+    let symbol: String, colors: [Color], title: String, text: String
+    var body: some View {
+        VStack(spacing: 10) {
+            Hero(symbol: symbol, colors: colors, size: 48)
+            Text(title).font(.headline)
+            Text(text).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(14)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct FolderPage: View {
+    @Environment(Library.self) private var library
+    var body: some View {
+        VStack(spacing: 22) {
+            Hero(symbol: library.hasFolder ? "checkmark" : "folder.fill",
+                 colors: library.hasFolder ? [.green, .mint] : [.blue, .cyan])
+            PageTitle(title: "Pick a home for your papers",
+                      subtitle: "PDFs, notes and labels are kept as ordinary files in one folder you choose.")
+            VStack(spacing: 10) {
+                Button(library.hasFolder ? "Choose a Different Folder…" : "Choose Folder…") { library.chooseFolder() }
+                    .controlSize(.large)
+                if library.hasFolder {
+                    Label(library.downloadFolder.path(percentEncoded: false), systemImage: "folder")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                        .frame(maxWidth: 460)
+                }
+            }
+            Label("Using two Macs? Choose a folder in iCloud Drive or Dropbox and turn on sync later.", systemImage: "arrow.triangle.2.circlepath")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(32)
+    }
+}
+
+private struct FollowPage: View {
+    @Environment(Library.self) private var library
+    @State private var draft = ""
+
+    var body: some View {
+        @Bindable var settings = library.settings
+        VStack(spacing: 20) {
+            PageTitle(title: "What do you want to follow?",
+                      subtitle: "Pick journals and add a few topics. You can change these any time.")
+            HStack(spacing: 12) {
+                ForEach(JournalID.issueJournals, id: \.self) { j in
+                    JournalCard(journal: j, on: Binding(
+                        get: { settings.enabledJournals.contains(j) },
+                        set: { if $0 { settings.enabledJournals.insert(j) } else { settings.enabledJournals.remove(j) } }))
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Topics").font(.headline)
+                FlowChips(topics: settings.topics) { t in settings.topics.removeAll { $0.id == t.id } }
+                HStack {
+                    TextField("Add a topic, e.g. CRISPR or sleep", text: $draft)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(add)
+                    Button("Add", action: add).disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                Text("Topics find matching papers in PubMed and bioRxiv every week. Add more keywords to a topic later in Settings → Filters.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(14)
+            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .padding(.horizontal, 32).padding(.vertical, 24)
+    }
+
+    private func add() {
+        let name = draft.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        library.settings.topics.append(TopicGroup(name: name, keywords: name))
+        draft = ""
+    }
+}
+
+private struct JournalCard: View {
+    let journal: JournalID
+    @Binding var on: Bool
+    var body: some View {
+        Button { on.toggle() } label: {
+            VStack(spacing: 8) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.title2).foregroundStyle(on ? Color.accentColor : .secondary)
+                Text(journal.name).font(Palette.titleFont(17))
+                Text(journal == .science ? "Thursdays" : "Wednesdays").font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(on ? Color.accentColor.opacity(0.1) : Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? Color.accentColor : .secondary.opacity(0.2), lineWidth: on ? 2 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Topic names as removable chips, wrapping onto new lines.
+private struct FlowChips: View {
+    let topics: [TopicGroup]
+    let remove: (TopicGroup) -> Void
+    var body: some View {
+        if topics.isEmpty {
+            Text("No topics yet.").font(.callout).foregroundStyle(.secondary)
+        } else {
+            FlowLayout(spacing: 6) {
+                ForEach(topics) { t in
+                    HStack(spacing: 4) {
+                        Text(t.name)
+                        Button { remove(t) } label: { Image(systemName: "xmark").font(.caption2.weight(.bold)) }
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .help("Remove \(t.name)")
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                }
+            }
+        }
+    }
+}
+
+/// Lays children out left to right, wrapping to a new line when the row is full.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 500
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
+        for s in subviews {
+            let size = s.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width { x = 0; y += rowHeight + spacing; rowHeight = 0 }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: width, height: y + rowHeight)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
+        for s in subviews {
+            let size = s.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX { x = bounds.minX; y += rowHeight + spacing; rowHeight = 0 }
+            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+private struct ReadyPage: View {
+    let openSettingsTab: (SettingsTab) -> Void
+
+    var body: some View {
+        VStack(spacing: 20) {
+            PageTitle(title: "You're ready", subtitle: "Three things you'll do most:")
+            HStack(spacing: 12) {
+                HowTo(symbol: "bookmark.fill", colors: [.orange, .pink], title: "Keep",
+                      text: "Click the bookmark next to a paper to add it to Collections.")
+                HowTo(symbol: "doc.text.fill", colors: [.blue, .indigo], title: "Read",
+                      text: "Click a title to open the PDF. Save File keeps it in your folder.")
+                HowTo(symbol: "questionmark.circle.fill", colors: [.purple, .indigo], title: "Get a tour",
+                      text: "Click ? at the top of a page for a quick tour of it.")
+            }
+            VStack(spacing: 8) {
+                Text("Optional, any time later").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Extra(title: "Nature abstracts", symbol: "key") { openSettingsTab(.data) }
+                        .help("A free Springer Nature key adds Nature's abstracts (Settings → Data)")
+                    Extra(title: "Library access", symbol: "building.columns") { openSettingsTab(.downloads) }
+                        .help("Your library's proxy, for paywalled PDFs (Settings → Downloads)")
+                    Extra(title: "Follow people", symbol: "person.2") { openSettingsTab(.people) }
+                    Extra(title: "Widgets", symbol: "rectangle.on.rectangle") { openSettingsTab(.widget) }
+                }
+            }
+        }
+        .padding(.horizontal, 28).padding(.vertical, 24)
+    }
+}
+
+private struct HowTo: View {
+    let symbol: String, colors: [Color], title: String, text: String
+    var body: some View {
+        VStack(spacing: 10) {
+            Hero(symbol: symbol, colors: colors, size: 46)
+            Text(title).font(.headline)
+            Text(text).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(14)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct Extra: View {
+    let title: String, symbol: String, action: () -> Void
+    var body: some View {
+        Button(action: action) { Label(title, systemImage: symbol).font(.callout) }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+    }
+}

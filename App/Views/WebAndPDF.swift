@@ -111,12 +111,24 @@ struct PDFKitView: NSViewRepresentable {
         let doc = (try? Data(contentsOf: url, options: .alwaysMapped)).flatMap { PDFDocument(data: $0) }
         view.document = doc
         markup.attach(view: view, url: url)
-        let page = UserDefaults.standard.integer(forKey: "lastPage.\(paperID)")
-        if page > 0, let doc, page < doc.pageCount, let p = doc.page(at: page) {
+        // Start at the top of the last page read (the first page the first time). The pane is laid out
+        // a few times as the window settles and PDFView keeps its middle point on resize, which used to
+        // leave the page's top cut off; so go to the page's top again once the layout has settled
+        // (unless the reader has moved on by then).
+        let saved = UserDefaults.standard.integer(forKey: "lastPage.\(paperID)")
+        let columns = UserDefaults.standard.string(forKey: PDFViewMode.key) == PDFViewMode.column.rawValue
+        if let doc, let p = doc.page(at: saved > 0 && saved < doc.pageCount ? saved : 0) {
             DispatchQueue.main.async { view.go(to: p) }
+            if !columns {
+                for delay in [0.3, 0.8] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        if view.currentPage == p, !view.columnMode { view.go(to: p) }
+                    }
+                }
+            }
         }
         // Column view (remembered): once the pane has its size, start on the left column.
-        if UserDefaults.standard.string(forKey: PDFViewMode.key) == PDFViewMode.column.rawValue {
+        if columns {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                 if view.columnMode { view.fitColumn(side: 0) } else { view.columnMode = true }
             }
@@ -222,6 +234,12 @@ final class PDFMarkup {
     }
 
     @ObservationIgnored weak var view: PDFView?
+    /// Set when this is a supplementary PDF ("Suppl." or "Suppl. <file>"): quotes say "Suppl. p. 3".
+    @ObservationIgnored var supplementLabel: String?
+    /// "p. 3", or "Suppl. p. 3" in a supplementary PDF.
+    func pageLabel(_ index: Int) -> String {
+        supplementLabel.map { "\($0) p. \(index + 1)" } ?? "p. \(index + 1)"
+    }
     @ObservationIgnored private var url: URL?
     @ObservationIgnored private var dirty = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -948,21 +966,25 @@ struct PDFCopyPane: View {
     let onClose: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "doc.on.doc").foregroundStyle(.secondary)
-                Text("Copy \(number)").font(.callout.weight(.medium))
-                Spacer()
-                Button(action: onClose) { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless)
-                    .help("Close this pane")
+        // No header bar, so the copy lines up with the main pane; a small close button floats in the
+        // corner while the pointer is over the pane.
+        PDFCopyView(document: markup.document, startPage: markup.view?.currentPage, marksVersion: markup.marksVersion)
+            .overlay(alignment: .topTrailing) {
+                if hovering {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                            .frame(width: 22, height: 22)
+                            .background(.regularMaterial, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(8)
+                    .help("Close this PDF pane")
+                }
             }
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(.bar)
-            Divider()
-            PDFCopyView(document: markup.document, startPage: markup.view?.currentPage, marksVersion: markup.marksVersion)
-        }
+            .onHover { hovering = $0 }
     }
+
+    @State private var hovering = false
 }
 
 private struct PDFCopyView: NSViewRepresentable {

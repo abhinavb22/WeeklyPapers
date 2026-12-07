@@ -81,7 +81,7 @@ struct ManualPaperSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 if let pdf = draft.pdf {
                     Text(pdfName ?? pdf.lastPathComponent).font(.callout.weight(.medium)).lineLimit(1)
-                    Text("Saved into your saved folder when added. Empty fields were filled from the PDF where possible.")
+                    Text("Saved into your Papers folder when added. Empty fields were filled from the PDF where possible.")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("Drop a PDF here, or choose one").font(.callout.weight(.medium))

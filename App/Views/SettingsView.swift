@@ -13,6 +13,7 @@ struct SettingsView: View {
             Tab("People", systemImage: "person.2", value: SettingsTab.people) { PeopleSettings() }
             Tab("Widget", systemImage: "rectangle.on.rectangle", value: SettingsTab.widget) { WidgetSettings() }
             Tab("Appearance", systemImage: "textformat", value: SettingsTab.appearance) { AppearanceSettings() }
+            Tab("Sync", systemImage: "arrow.triangle.2.circlepath", value: SettingsTab.sync) { SyncSettings() }
             Tab("Guide", systemImage: "book", value: SettingsTab.guide) { GuideSettings() }
         }
         .frame(width: 600, height: 560)
@@ -117,6 +118,21 @@ private struct DownloadSettings: View {
     var body: some View {
         @Bindable var settings = library.settings
         Form {
+            Section("Browser button") {
+                HStack {
+                    Text("Add the paper you're reading in Safari (or Chrome, Firefox) to Collections with one click, from a button in the favourites bar.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Set Up…") { Bookmarklet.openInstallPage(in: library.downloadFolder) }
+                        .help("Opens a page in your browser with the button to drag to the favourites bar")
+                }
+                Button("Copy Bookmark Address") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(Bookmarklet.href, forType: .string)
+                }
+                .help("For pasting as a bookmark's address by hand (Edit Address)")
+            }
+
             Section("Automatic downloads") {
                 Picker("Fetch into tmp", selection: $settings.downloadLevel) {
                     ForEach(DownloadLevel.allCases) { Text($0.title).tag($0) }
@@ -124,27 +140,30 @@ private struct DownloadSettings: View {
                 .pickerStyle(.radioGroup)
 
                 PaperSelectionEditor(title: "Which papers", selection: $settings.downloadSelection, topics: settings.topics)
-                Text("Automatic downloads go to tmp and cover Nature's open-access papers only: Science and Cell check that a real browser is asking, so their PDFs come through your browser. Nothing goes to files until you press “Save file”.")
+                Text("Automatic downloads go to tmp and cover Nature's open-access papers only: Science and Cell check that a real browser is asking, so their PDFs come through your browser. Nothing goes to saved until you press “Save file”.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
             Section {
                 LabeledContent("Save to") {
-                    Text(library.downloadFolder.path(percentEncoded: false))
+                    Text(library.hasFolder ? library.downloadFolder.path(percentEncoded: false) : "Not chosen yet")
                         .lineLimit(1).truncationMode(.middle)
                         .textSelection(.enabled)
                 }
                 HStack {
                     Button("Choose…") { chooseFolder() }
                     Spacer()
-                    Button("Show saved") { show(library.savedFolder) }
-                    Button("Show labels") { show(library.filesFolder) }
-                    Button("Show tmp") { show(library.tmpFolder) }
+                    Group {
+                        Button("Show Papers") { show(library.papersFolder) }
+                        Button("Show Collections") { show(library.collectionsFolder) }
+                        Button("Show tmp") { show(library.tmpFolder) }
+                    }
+                    .disabled(!library.hasFolder)
                 }
             } header: {
                 Text("Folder")
             } footer: {
-                Text("saved — papers you save with “Save file”, named like Wang_2026_Cell_Mitochondrial-ATP-promotes-T-cell.pdf. Kept until you remove them.\nfiles — one folder per label, holding aliases to the PDFs in saved.\ntmp — PDFs fetched for reading (open-access downloads, papers you open, Science and Cell PDFs from your browser) and Cell full issues. Deleted after 30 days.")
+                Text("Papers — papers you save with “Save file”, named like Wang_2026_Cell_Mitochondrial-ATP-promotes-T-cell.pdf. Kept until you remove them.\nCollections — one folder per label, holding aliases to the PDFs in Papers.\ntmp — PDFs fetched for reading (open-access downloads, papers you open, Science and Cell PDFs from your browser) and Cell full issues. Deleted after 30 days.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
@@ -168,11 +187,24 @@ private struct DownloadSettings: View {
             } header: {
                 Text("Cell full issues")
             } footer: {
-                Text("Click “Get this Cell issue…”, then use Cell's “Download full issue” in your browser. For the next 5 minutes Weekly Papers watches Downloads for that download (a “Cell Press_…” folder or ZIP), moves it into tmp/Full issues and stops watching. It never touches Downloads otherwise. Full issues are deleted 30 days later; papers you “Save file” are copied to files and kept.")
+                Text("Click “Get this Cell issue…”, then use Cell's “Download full issue” in your browser. For the next 5 minutes Weekly Papers watches Downloads for that download (a “Cell Press_…” folder or ZIP), moves it into tmp/Full issues and stops watching. It never touches Downloads otherwise. Full issues are deleted 30 days later; papers you “Save file” are copied to saved and kept.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
             Section("Library access") {
+                Picker("University", selection: Binding(
+                    get: { KnownProxy.matching(proxyDraft)?.name ?? (proxyDraft.isEmpty ? "" : "other") },
+                    set: { name in
+                        if let known = KnownProxy.all.first(where: { $0.name == name }) { proxyDraft = known.prefix }
+                        else if name.isEmpty || KnownProxy.matching(proxyDraft) != nil { proxyDraft = "" }   // None, or Other after a listed one
+                    })) {
+                    Text("None").tag("")
+                    Divider()
+                    Section("United States") { ForEach(KnownProxy.us) { Text($0.name).tag($0.name) } }
+                    Section("Canada") { ForEach(KnownProxy.canadian) { Text($0.name).tag($0.name) } }
+                    Divider()
+                    Text("Other (enter the prefix below)").tag("other")
+                }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Proxy prefix")
                     TextField("Proxy prefix", text: $proxyDraft,
@@ -183,7 +215,7 @@ private struct DownloadSettings: View {
                         .onChange(of: proxyDraft) { _, new in settings.proxyPrefix = new }
                 }
                 .onAppear { proxyDraft = settings.proxyPrefix }
-                Text("Optional. If your school uses a library proxy, paste its prefix here. Open-access papers never use the proxy. If your school is listed in Nature's “Access through your institution”, you can leave this empty and use the sign-in below.")
+                Text("Optional. Choose your university to fill in its library proxy, or paste your school's prefix if it isn't listed. Open-access papers never use the proxy. If your school is listed in Nature's “Access through your institution”, you can leave this empty and use the sign-in below.")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("Sign in to your library…") { openWindow(id: "signin") }
@@ -220,18 +252,7 @@ private struct DownloadSettings: View {
         NSWorkspace.shared.open(folder)
     }
 
-    private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.prompt = "Use Folder"
-        panel.message = "Choose where Weekly Papers saves PDFs"
-        if panel.runModal() == .OK, let url = panel.url {
-            library.setDownloadFolder(url)
-            library.startAutoDownloads()
-        }
-    }
+    private func chooseFolder() { library.chooseFolder() }
 }
 
 // MARK: - Filters
@@ -557,16 +578,31 @@ private struct PeopleSettings: View {
             } header: {
                 Text("Following")
             } footer: {
-                Text("All their papers appear together under People in the sidebar: their PubMed papers over the range chosen above (any journal unless limited) plus this week's Nature, Science and Cell papers. Weekly and its PubMed row only show their last 30 days. A paper counts when an author has the same ORCID iD, or the same surname and first name (or initials).")
+                Text("All their papers appear together under People in the sidebar: their papers over the range chosen above (any journal unless limited) plus this week's Nature, Science and Cell papers. Weekly and its PubMed row only show their last 30 days. People without an ORCID iD are found in PubMed by surname and first name (or initials).")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
             Section {
-                field("Surname", $lastName, "e.g. Mootha")
-                field("First name", $firstName, "e.g. Vamsi (more precise than initials)")
-                field("Initials", $initials, "if you don't know the first name, e.g. VK")
-                field("Affiliation word", $affiliation, "optional, e.g. Broad, Tsinghua")
-                TextField("ORCID", text: $manualORCID, prompt: Text("optional, if you know it, e.g. 0000-0001-9924-642X"))
+                Picker("Find their papers with", selection: $settings.peopleOpenAlex) {
+                    Text("Europe PMC").tag(false)
+                    Text("Europe PMC + OpenAlex").tag(true)
+                }
+                .pickerStyle(.radioGroup)
+            } header: {
+                Text("People with an ORCID iD")
+            } footer: {
+                Text(settings.peopleOpenAlex
+                     ? "Europe PMC finds papers with their ORCID iD on the paper or claimed on their ORCID record. OpenAlex adds papers it has grouped under their author profile even without the iD (often as a middle author); it's usually right but can occasionally include a namesake. Updating People with OpenAlex can take a while, especially for people with many papers."
+                     : "Europe PMC finds papers with their ORCID iD on the paper or claimed on their ORCID record. Papers where the iD is missing (common for middle authors) aren't found; add OpenAlex to include them, though updating takes longer.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                field("Surname", $lastName, "e.g. Chandel")
+                field("First name", $firstName, "e.g. Navdeep (more precise than initials)")
+                field("Initials", $initials, "if you don't know the first name, e.g. NS")
+                field("Affiliation word", $affiliation, "optional, e.g. Northwestern, Tsinghua")
+                TextField("ORCID", text: $manualORCID, prompt: Text("optional, if you know it, e.g. 0000-0002-1825-0097"))
                     .textFieldStyle(.roundedBorder)
                 if manualORCIDInvalid {
                     Text("That doesn't look like a valid ORCID iD (16 characters, last one a digit or X). Check for a typo.")
@@ -624,6 +660,7 @@ private struct PeopleSettings: View {
         .formStyle(.grouped)
         .onChange(of: settings.peopleChosenJournalsOnly) { _, _ in Task { await library.loadPeople() } }
         .onChange(of: settings.peopleRange) { _, _ in Task { await library.loadPeople() } }
+        .onChange(of: settings.peopleOpenAlex) { _, _ in Task { await library.loadPeople() } }
     }
 
     private func field(_ label: String, _ text: Binding<String>, _ prompt: String) -> some View {

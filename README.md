@@ -13,6 +13,7 @@ A free, non-commercial macOS app for keeping up with the literature. It collects
 - **Imports**: search PubMed, bioRxiv and arXiv; add papers from PDFs you already have; add technical reports by hand.
 - **Citations**: details for every collected paper kept on disk (CSL-JSON); copy one citation with a click or export many as RIS, BibTeX, or Nature, Cell, Science, APA or NLM reference lists.
 - **Widgets**: this week's news, and your reading list.
+- **Sync**: use it on several Macs through iCloud Drive, Dropbox or any synced folder (no account or server).
 
 ## Install
 
@@ -24,7 +25,7 @@ Requires macOS 26 or later.
 
 ## Getting started
 
-A short quick start appears on first launch; the full guide is in **Settings → Guide** (⌘?).
+A short visual welcome appears on first launch (folder, journals and topics, then you're in), and **?** at the top of a page gives a quick tour of it; the full guide is in **Settings → Guide** (⌘?).
 
 1. **Choose your folder**: Settings → Downloads → Choose… Saved papers, label folders, notes and citations go here.
 2. **Add a free Springer Nature API key**: get one at [dev.springernature.com](https://dev.springernature.com) (free for non-commercial use), paste it in Settings → Data and click Test. It adds Nature's abstracts, article types and subjects; nothing else needs a key.
@@ -32,6 +33,10 @@ A short quick start appears on first launch; the full guide is in **Settings →
 4. **Library access** (optional): your library's proxy prefix, or sign in through your institution, in Settings → Downloads.
 5. **Follow people** (optional): Settings → People.
 6. **Add the widgets**: right-click the desktop → Edit Widgets → search "Weekly Papers".
+
+## Using two Macs
+
+Keep an iMac and a MacBook (or more Macs) the same: put your Weekly Papers folder in iCloud Drive, Dropbox or another sync service, choose it on each Mac and turn on **Settings → Sync**. Collections, labels, reading list and settings sync through the folder; PDFs with highlights, notes and citations are already files in it. Step-by-step instructions: [SYNC.md](SYNC.md).
 
 ## Data sources
 

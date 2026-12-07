@@ -11,6 +11,12 @@ struct ReaderView: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
     let paperID: String
+    /// Set when this window shows one of the paper's supplementary PDFs instead of the paper. All the
+    /// reading and markup tools are the same; the notes are the paper's own notes.
+    var supplementPath: String? = nil
+    private var supplementURL: URL? { supplementPath.map { URL(fileURLWithPath: $0) } }
+    /// Where the last page read is remembered.
+    private var pageKey: String { supplementPath.map { "supp:" + $0 } ?? paperID }
 
     private enum Mode: Equatable {
         case loading
@@ -45,7 +51,8 @@ struct ReaderView: View {
     @State private var paneRotation = 0
     private var notesInPanes: Bool { showPaperNotes && paper != nil && !notesDetached }
     private var paneCount: Int { 1 + pdfCopies.count + (notesInPanes ? 1 : 0) }
-    private var notesDetached: Bool { docking.detached.contains(paperID) }
+    /// A supplementary window always shows the notes in its own pane (detaching belongs to the paper's reader).
+    private var notesDetached: Bool { supplementPath == nil && docking.detached.contains(paperID) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -75,8 +82,9 @@ struct ReaderView: View {
         } message: {
             Text("Saved in the PDF as a note on the highlighted text. Hover over the highlight to read it.")
         }
-        .navigationTitle(paper?.title ?? "Paper")
-        .navigationSubtitle(paper.map { "\($0.displayJournal) · \(library.typeLabel($0))" } ?? "")
+        .navigationTitle(supplementURL?.lastPathComponent ?? paper?.title ?? "Paper")
+        .navigationSubtitle(supplementURL != nil ? "Supplementary · \(paper?.title ?? "")"
+                            : paper.map { "\($0.displayJournal) · \(library.typeLabel($0))" } ?? "")
         .toolbar {
             ToolbarItemGroup(placement: .secondaryAction) {
                 if canExport { markupControls }
@@ -93,7 +101,7 @@ struct ReaderView: View {
                 }
                 if canExport, paper != nil {
                     Toggle(isOn: Binding(get: { showPaperNotes || notesDetached }, set: { on in
-                        if !on { docking.requestDock(paperID) }   // closes a detached notes window too
+                        if !on, supplementPath == nil { docking.requestDock(paperID) }   // closes a detached notes window too
                         // Three panes at most: opening the notes closes the last PDF copy if needed.
                         if on, !notesDetached, 1 + pdfCopies.count >= 3 { pdfCopies.removeLast() }
                         showPaperNotes = on
@@ -103,7 +111,11 @@ struct ReaderView: View {
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                     .help("Notes (⇧⌘N): write Markdown notes beside or below the PDF (switch in the Notes header). Saved as a .md file in the Notes folder, ready for Obsidian.")
                 }
-                if let p = paper, !library.isSaved(p) {
+                if supplementPath != nil {
+                    Button { openWindow(id: "reader", value: paperID) } label: { Label("Main paper", systemImage: "doc.text") }
+                        .help("Open the paper this supplementary file belongs to")
+                }
+                if supplementPath == nil, let p = paper, !library.isSaved(p) {
                     let on = library.isCollected(p)
                     Button { if on { library.removeFromCollection(p) } else { library.addToCollection(p) } } label: {
                         Label(on ? "In Collections" : "Add to Collections", systemImage: on ? "bookmark.fill" : "bookmark")
@@ -111,7 +123,8 @@ struct ReaderView: View {
                     }
                     .help(on ? "In Collections. Click to remove." : "Add to Collections")
                 }
-                downloadControl
+                if supplementPath == nil { downloadControl }
+                if let p = paper { SupplementToolbarButton(paper: p) }
                 Button { saveElsewhere() } label: { Label("Save elsewhere…", systemImage: "square.and.arrow.down.on.square") }
                     .help("Save a copy of this PDF to another folder")
                     .disabled(!canExport || busy)
@@ -124,9 +137,10 @@ struct ReaderView: View {
             }
         }
         .task(id: paperID) { await load() }
-        .overlay { if docking.hoverTarget == paperID { NotesDropHint() } }
-        .background(WindowAccessor { docking.registerReader($0, paperID: paperID) })
-        .onAppear { docking.markups[paperID] = markup }
+        // Detached notes dock back to the paper's own reader, so only that one registers.
+        .overlay { if supplementPath == nil, docking.hoverTarget == paperID { NotesDropHint() } }
+        .background(WindowAccessor { if supplementPath == nil { docking.registerReader($0, paperID: paperID) } })
+        .onAppear { if supplementPath == nil { docking.markups[paperID] = markup } }
     }
 
     private var commentTitle: String {
@@ -253,7 +267,8 @@ struct ReaderView: View {
                 PDFCopyPane(markup: markup, number: i + 1) { pdfCopies.removeAll { $0 == id } })))
         }
         if notesInPanes, let paper {
-            items.append(PaneItem(id: "notes", view: AnyView(NotesPane(paper: paper, markup: markup))))
+            items.append(PaneItem(id: "notes", view: AnyView(ReaderNotesPane(paper: paper, markup: markup)
+                .environment(\.notesCanDetach, supplementPath == nil))))
         }
         let shift = paneRotation % items.count
         return Array(items[shift...] + items[..<shift])
@@ -261,7 +276,7 @@ struct ReaderView: View {
 
     private func pdfWithComments(_ url: URL) -> some View {
         HSplitView {
-            PDFKitView(url: url, paperID: paperID, markup: markup)
+            PDFKitView(url: url, paperID: pageKey, markup: markup)
                 .frame(minWidth: 320)
             if showComments {
                 CommentsPane(markup: markup)
@@ -344,7 +359,7 @@ struct ReaderView: View {
         guard let since = openedExternallyAt, let p = paper else { return }
         // Inside the sandbox, Downloads is a symlink; list the real folder.
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0].resolvingSymlinksInPath()
-        let key = Self.compact(p.downloadKey)
+        let keys = p.downloadKeys.map(Self.compact).filter { $0.count >= 6 }   // short keys would match anything
         let until = since.addingTimeInterval(Library.fullIssueWatchDuration)
         while !Task.isCancelled, case .external = mode {
             guard Date.now < until else {
@@ -366,7 +381,7 @@ struct ReaderView: View {
                     return (url, d)
                 }
                 .sorted { $0.1 > $1.1 }
-            if let match = fresh.first(where: { Self.compact($0.0.lastPathComponent).contains(key) }) {
+            if let match = fresh.first(where: { f in let name = Self.compact(f.0.lastPathComponent); return keys.contains { name.contains($0) } }) {
                 importFile(match.0)
                 return
             }
@@ -430,13 +445,13 @@ struct ReaderView: View {
                     Label("Saved", systemImage: "checkmark.circle.fill")
                 }
                 .labelStyle(.titleAndIcon)
-                .help("In your saved folder as \(p.suggestedFileName). Click for labels or to remove it.")
+                .help("In your Papers folder as \(p.suggestedFileName). Click for labels or to remove it.")
             } else if busy || library.status[p.id] == .downloading {
                 ProgressView().controlSize(.small)
             } else {
                 Button { Task { await save(p) } } label: { Label("Save file", systemImage: "square.and.arrow.down") }
                     .labelStyle(.titleAndIcon)
-                    .help("Copy to your saved folder as \(p.suggestedFileName)")
+                    .help("Copy to your Papers folder as \(p.suggestedFileName)")
                     .disabled(!canExport)
             }
         }
@@ -453,11 +468,20 @@ struct ReaderView: View {
 
     private func load() async {
         actionError = nil
+        if let url = supplementURL {
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                mode = .error("“\(url.lastPathComponent)” was moved or deleted from the paper's supplementary folder.")
+                return
+            }
+            if let p = paper { markup.supplementLabel = library.supplementLabel(for: url, of: p) }
+            mode = .pdf(url)
+            return
+        }
         guard let p = paper else {
             mode = .error("This paper isn't in the current issue anymore.")
             return
         }
-        // Saved in saved/, fetched into tmp/, or inside a saved Cell full issue.
+        // Saved in Papers/, fetched into tmp/, or inside a saved Cell full issue.
         if let existing = library.readableFile(for: p) { mode = .pdf(existing); return }
         if p.journal.opensInDefaultBrowser {
             let notInSavedIssue = p.journal == .cell && !library.fullIssueBundles.isEmpty
@@ -507,8 +531,8 @@ struct ReaderView: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
         panel.canCreateDirectories = true
-        panel.nameFieldStringValue = p.suggestedFileName
-        panel.message = "Save a copy of this paper"
+        panel.nameFieldStringValue = supplementURL?.lastPathComponent ?? p.suggestedFileName
+        panel.message = supplementURL != nil ? "Save a copy of this supplementary file" : "Save a copy of this paper"
         guard panel.runModal() == .OK, let target = panel.url else { return }
 
         Task {

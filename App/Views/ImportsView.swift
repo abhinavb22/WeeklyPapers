@@ -29,10 +29,12 @@ struct ImportsView: View {
     var body: some View {
         VStack(spacing: 0) {
             form
+                .tourAnchor("imports.form")
             Divider()
             // Fill the rest of the window, so the form stays pinned to the top.
             results
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .tourAnchor(hasResults ? "imports.results" : nil)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.page)
@@ -61,8 +63,13 @@ struct ImportsView: View {
         .alert("Already in Collections", isPresented: Binding(get: { library.importNote != nil }, set: { if !$0 { library.importNote = nil } })) {
             Button("OK") {}
         } message: { Text(library.importNote ?? "") }
+        .toolbar { ToolbarItem { TourButton(tour: Tours.imports) } }
         .navigationTitle("Imports")
         .navigationSubtitle("Search PubMed, bioRxiv and arXiv, or drop PDFs you already have")
+    }
+
+    private var hasResults: Bool {
+        !library.pdfImports.isEmpty || !library.importResults.isEmpty || !library.importPreprints.isEmpty || !library.importArxiv.isEmpty
     }
 
     private var form: some View {
@@ -94,8 +101,10 @@ struct ImportsView: View {
                 Divider().frame(height: 18)
                 Button { choosePDFs() } label: { Label("Import PDFs…", systemImage: "doc.badge.plus") }
                     .help("Pick PDFs you already have (or drop them on this page). Each is matched to PubMed, bioRxiv or arXiv.")
+                    .tourAnchor("imports.pdfs")
                 Button { manual = ManualRequest() } label: { Label("Add manually…", systemImage: "square.and.pencil") }
                     .help("Add a technical report, thesis or anything else by typing its details (with its PDF if you have it)")
+                    .tourAnchor("imports.manual")
                 Spacer()
                 Text("Fields are combined (all must match). Several DOIs match any of them. A PMID searches for just those papers.")
                     .font(.caption).foregroundStyle(.secondary)

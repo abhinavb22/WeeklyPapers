@@ -11,6 +11,7 @@ struct PaperListView: View {
     @State private var renamingLabel: String?
     /// A saved paper about to leave Collections (its PDF would go to the Trash): asks first.
     @State private var removing: Paper?
+    @State private var dropTarget: String?   // the row files are being dragged over (main PDF / supplementary files)
 
     private var isWeekly: Bool { item.isWeekly }
     private var isPeople: Bool { item == .people }
@@ -81,7 +82,8 @@ struct PaperListView: View {
         case .collections: return "\(library.collected.count) papers · \(library.allSavedPapers.count) saved"
         case .people:
             return library.settings.people.map(\.displayName).joined(separator: ", ") + " · " + library.settings.peopleRange.title
-        case .imports, .readingList: return ""
+                + (library.isLoadingPeople ? " · updating…" : "")
+        case .imports, .readingList, .notes: return ""
         case .journal(.biorxiv): return "Preprints for your topics · last 7 days · via Europe PMC"
         case .journal(.pubmed):
             return "Topics: last 7 days · People: last 30 days · \(library.settings.activePubmedJournals.count) chosen journals"
@@ -103,6 +105,7 @@ struct PaperListView: View {
         case .people: "People"
         case .imports: "Imports"
         case .readingList: "My reading list"
+        case .notes: "Notes"
         }
     }
 
@@ -112,11 +115,16 @@ struct PaperListView: View {
         let unfiltered = isWeekly ? searched(weeklyPapers)
             : isPeople ? searched(library.allPeoplePapers.map { Entry(paper: $0, dimmed: false) })
             : searched(collectionPapers)
-        let base = isWeekly ? unfiltered.filter { passesTopics($0.paper) } : unfiltered
+        let chosenPeople = filters.people.intersection(library.settings.people.map(\.id))
+        let base = isWeekly ? unfiltered.filter { passesTopics($0.paper) }
+            : isPeople && !chosenPeople.isEmpty
+                ? unfiltered.filter { e in library.matchedPeople(e.paper).contains { chosenPeople.contains($0.id) } }
+            : unfiltered
         let shown = library.settings.listTypes
         let all = base.filter { shown.contains(library.contentType($0.paper)) }
         VStack(spacing: 0) {
             TypeFilterBar(counts: Dictionary(grouping: base, by: { library.contentType($0.paper) }).mapValues(\.count))
+                .tourAnchor("list.types")
             Divider()
             if isWeekly {
                 TopicFilterBar(selected: $filters.topics, papers: unfiltered.map(\.paper), passes: { key, p in
@@ -125,11 +133,17 @@ struct PaperListView: View {
                     return library.matches(t, p) || library.pubmedPapers(for: t).contains { $0.id == p.id }
                         || library.biorxivPapers(for: t).contains { $0.id == p.id }
                 })
+                .tourAnchor("list.topics")
                 Divider()
-            } else if !isPeople {
+            } else if isPeople {
+                PeopleFilterBar(selected: $filters.people, papers: unfiltered.map(\.paper))
+                    .tourAnchor("list.people")
+                Divider()
+            } else {
                 LabelFilterBar(selected: $filters.labels, savedOnly: $filters.savedOnly,
                                matchAll: $filters.labelsMatchAll, noLabel: $filters.noLabel, current: all.map(\.paper),
                                onRename: { renamingLabel = $0 })
+                    .tourAnchor("list.labels")
                 Divider()
             }
             if item == .journal(.cell) {
@@ -139,6 +153,7 @@ struct PaperListView: View {
             content(all)
         }
         .background(Palette.page)
+        .environment(\.tourRowID, all.first?.paper.id)   // the row the ? tour points at
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
         .toolbar {
@@ -146,8 +161,10 @@ struct PaperListView: View {
                 ToolbarItem {
                     Button { showCitationExport = true } label: { Label("Export Citations…", systemImage: "quote.opening") }
                         .help("Export citations for the papers shown (or all of Collections) as RIS or BibTeX for EndNote, Zotero and others, or as a Nature, Cell, Science, APA or NLM reference list")
+                        .tourAnchor("collections.citations")
                 }
             }
+            ToolbarItem { TourButton(tour: Tours.forList(item)) }
         }
         .sheet(isPresented: $showCitationExport) {
             CitationExportSheet(shown: all.map(\.paper), all: library.allCollected) { showCitationExport = false }
@@ -270,6 +287,9 @@ struct PaperListView: View {
         if let error = library.peopleError {
             Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
         }
+        if isPeople, let note = library.peopleOpenAlexNote {
+            Label(note, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        }
         if let note = library.abstractsError {
             HStack {
                 Label(note, systemImage: "text.alignleft").foregroundStyle(.secondary)
@@ -285,6 +305,24 @@ struct PaperListView: View {
             .opacity((dimmed ?? e.dimmed) ? 0.4 : 1)
             .contentShape(Rectangle())
             .contextMenu { menu(for: e.paper) }
+            // Drop files on a paper: its main PDF (when it has none) and/or supplementary files.
+            .dropDestination(for: URL.self) { urls, _ in
+                library.handleDrop(urls, on: e.paper)
+            } isTargeted: { on in
+                if on { dropTarget = e.paper.id } else if dropTarget == e.paper.id { dropTarget = nil }
+            }
+            .overlay {
+                if dropTarget == e.paper.id {
+                    RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2)
+                        .overlay(alignment: .bottomTrailing) {
+                            Label(library.isSaved(e.paper) ? "Add as supplementary files" : "Add the PDF or supplementary files",
+                                  systemImage: library.isSaved(e.paper) ? "paperclip" : "doc.badge.plus")
+                                .font(.caption.weight(.medium)).padding(4)
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4)).padding(6)
+                        }
+                        .allowsHitTesting(false)
+                }
+            }
     }
 
     @ViewBuilder private func menu(for p: Paper) -> some View {
@@ -304,6 +342,10 @@ struct PaperListView: View {
         }
         if let file = library.readableFile(for: p) {
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+        }
+        Button("Add Supplementary Files…") { library.chooseSupplements(for: p) }
+        if !library.supplementFiles(for: p).isEmpty {
+            Button("Show Supplementary Files in Finder") { library.showSupplements(of: p) }
         }
         Button("Open on \(p.journal.publisherSite)") { NSWorkspace.shared.open(p.articleURL) }
         Button("Copy link") {
@@ -368,6 +410,41 @@ struct TopicFilterBar: View {
     }
 }
 
+/// People: one chip per followed person (with their paper count) to show only their papers;
+/// several chosen = papers by any of them.
+struct PeopleFilterBar: View {
+    @Environment(Library.self) private var library
+    @Binding var selected: Set<UUID>
+    let papers: [Paper]
+
+    var body: some View {
+        let people = library.settings.people
+        let counts = Dictionary(papers.flatMap { library.matchedPeople($0).map(\.id) }.map { ($0, 1) }, uniquingKeysWith: +)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Image(systemName: "person.2.fill").foregroundStyle(.purple)
+                ForEach(people) { person in
+                    Toggle(isOn: Binding(
+                        get: { selected.contains(person.id) },
+                        set: { on in if on { selected.insert(person.id) } else { selected.remove(person.id) } })) {
+                        Text("\(person.displayName)  \(counts[person.id] ?? 0)")
+                    }
+                    .toggleStyle(ChipToggleStyle(color: .purple))
+                }
+                if !selected.isEmpty {
+                    Button("Show all") { selected = [] }.buttonStyle(.borderless)
+                }
+                Spacer(minLength: 16)
+                SettingsLink { Label("Edit people", systemImage: "slider.horizontal.3") }
+                    .buttonStyle(.borderless)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+        }
+        .onChange(of: people) { _, now in selected.formIntersection(now.map(\.id)) }
+    }
+}
+
 /// Filter toggle drawn as a chip: when on, a solid coloured outline, tinted fill and bold text;
 /// when off, a thin grey outline and grey text, so it's obvious which ones are selected.
 struct ChipToggleStyle: ToggleStyle {
@@ -406,6 +483,7 @@ struct PaperRow: View {
     var newLabel: (Paper) -> Void = { _ in }
     @State private var showLabelPicker = false
 
+    @Environment(\.tourRowID) private var tourRowID
     var body: some View {
         let summary = library.summary(for: paper)
         let accent = paper.journal.accent
@@ -469,7 +547,7 @@ struct PaperRow: View {
                         .textSelection(.enabled)   // drag to select; a click still opens the paper
                         .simultaneousGesture(TapGesture().onEnded { openWindow(id: "reader", value: paper.id) })
                         .help("Open the paper")
-                    // Collections: show the PDF in Finder (saved/ copy, or the tmp/ one if not saved).
+                    // Collections: show the PDF in Finder (Papers/ copy, or the tmp/ one if not saved).
                     if !weekly, let file = library.readableFile(for: paper) {
                         Button { NSWorkspace.shared.activateFileViewerSelecting([file]) } label: {
                             Image(systemName: "folder")
@@ -512,6 +590,7 @@ struct PaperRow: View {
                             .lineLimit(1)
                     }
                 }
+                SupplementLink(paper: paper)
             }
             // All actions together on the right: dimmed to 40% until the row is hovered; an action that's
             // "on" (collected, come back later, on the reading list…) stays at full strength in its colour.
@@ -520,6 +599,7 @@ struct PaperRow: View {
                     CollectButton(paper: paper, action: toggleCollected)
                     TriageButtons(paper: paper, skipped: skipped)
                 } else {
+                    DOIButton(paper: paper)
                     ReadingListButton(paper: paper)
                     RemoveButton(paper: paper)
                 }
@@ -547,9 +627,11 @@ struct PaperRow: View {
             .font(.title3)
             .frame(height: 22)
             .environment(\.rowHovered, hoveringRow)
+            .tourAnchor(paper.id == tourRowID ? "list.actions" : nil)
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 6)
+        .tourAnchor(paper.id == tourRowID ? "list.row" : nil)
         .contentShape(Rectangle())
         .onHover { hoveringRow = $0 }
         // Row hover surface (and slate dividers) make the list feel interactive.
@@ -643,7 +725,7 @@ struct StatusIcon: View {
         case .failed(let msg): Image(systemName: "exclamationmark.triangle").foregroundStyle(.red).help(msg)
         case nil:
             if library.isSaved(paper) {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("In saved/ as \(paper.suggestedFileName)")
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("In Papers/ as \(paper.suggestedFileName)")
             } else if library.readableFile(for: paper) != nil {
                 Image(systemName: "tray.full").foregroundStyle(.secondary).help("Fetched into tmp (deleted after 30 days)")
             }
@@ -848,5 +930,33 @@ struct CopyCitationButton: View {
         copied = true
         try? await Task.sleep(for: .seconds(1.5))
         copied = false
+    }
+}
+
+
+/// Collections: "DOI" opens the paper online (https://doi.org/<DOI>, or the publisher's page when
+/// there's no DOI). Dimmed like the other row actions until the row is hovered.
+struct DOIButton: View {
+    @Environment(\.rowHovered) private var hovered
+    let paper: Paper
+
+    private var url: URL {
+        let doi = paper.doi.trimmingCharacters(in: .whitespaces)
+        if !doi.isEmpty, let u = URL(string: "https://doi.org/" + (doi.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? doi)) { return u }
+        return paper.articleURL
+    }
+
+    var body: some View {
+        Button { NSWorkspace.shared.open(url) } label: {
+            Text("DOI")
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .foregroundStyle(Palette.abstract)
+                .padding(.horizontal, 4).padding(.vertical, 1)
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Palette.abstract.opacity(0.7), lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .pointerStyle(.link)
+        .quietAction(active: false, hovered: hovered)
+        .help(paper.doi.isEmpty ? "Open the paper on \(paper.journal.publisherSite) (no DOI)" : "Open the paper online: doi.org/\(paper.doi)")
     }
 }

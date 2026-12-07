@@ -22,9 +22,10 @@ extension Library {
         restoredIDs = Set(t.restored ?? [])
     }
 
-    private func storeTriage() {
+    func storeTriage() {
         let t = TriageFile(later: Array(laterPapers.values), dismissed: Array(dismissedIDs), restored: Array(restoredIDs))
         try? JSONEncoder().encode(t).write(to: triageURL, options: .atomic)
+        scheduleBackup()
     }
 
     func isDismissed(_ p: Paper) -> Bool { dismissedIDs.contains(p.id) }

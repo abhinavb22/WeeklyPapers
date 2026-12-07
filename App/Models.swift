@@ -71,7 +71,7 @@ enum JournalID: String, Codable, CaseIterable, Identifiable {
         case .science: "Science asks you to confirm you're a person before showing PDFs, which only works in your regular browser. The PDF has opened there, where your saved logins work too."
         case .cell: "Cell's site doesn't work inside Weekly Papers, so the PDF has opened in your regular browser, where your saved logins work."
         case .nature: "Nature's site didn't work inside Weekly Papers, so the PDF has opened in your regular browser."
-        case .pubmed: "This paper is from PubMed, so it has opened on the publisher's site (or PubMed Central for open-access papers) in your regular browser, through your library proxy if one is set."
+        case .pubmed: "This paper is from PubMed, so the journal's page has opened in your regular browser (through your library proxy if one is set). Download the PDF there; it's picked up from Downloads (or drop it on this window)."
         case .manual: "This paper was added by hand without a PDF, so its link has opened in your regular browser. Download the PDF there; it's picked up from Downloads (or drop it on this window, or use “Use downloaded PDF…”)."
         case .arxiv: "arXiv's PDF didn't open inside Weekly Papers, so it has opened in your regular browser. Download it there; it's picked up from Downloads (or drop it on this window)."
         case .biorxiv: "bioRxiv checks that you're a person before giving out PDFs, so the preprint has opened in your regular browser. Click Download PDF there; it's picked up from Downloads (or drop it on this window)."
@@ -225,6 +225,9 @@ struct Paper: Codable, Identifiable, Hashable {
     /// arXiv papers: the arXiv id ("2401.12345" or "hep-th/0601001"), kept in the id as "arxiv-…".
     var arxivID: String? { id.hasPrefix("arxiv-") ? String(id.dropFirst(6)).replacingOccurrences(of: "_", with: "/") : nil }
 
+    /// The paper's PubMed page, when its PMID is known.
+    var pubmedPageURL: URL? { knownPMID.flatMap { URL(string: "https://pubmed.ncbi.nlm.nih.gov/\($0)/") } }
+
     /// The PMID from either place.
     var knownPMID: String? { pmid ?? (id.hasPrefix("pmid-") ? String(id.dropFirst(5)) : nil) }
 
@@ -240,6 +243,18 @@ struct Paper: Codable, Identifiable, Hashable {
         if journal == .arxiv { return arxivID ?? id }   // arXiv PDFs are named like "2401.12345v2.pdf"
         if journal == .pubmed || journal == .biorxiv { return storedDOI.flatMap { $0.split(separator: "/").last.map(String.init) } ?? id }
         return id
+    }
+
+    /// Every piece of text a downloaded PDF of this paper may be named with. PubMed papers can come
+    /// from PubMed Central (PMCID) or the journal (DOI suffix, e.g. "j.cell.2026.08.056", or PMID).
+    var downloadKeys: [String] {
+        var keys = [downloadKey]
+        if journal == .pubmed {
+            if let pmcid { keys.append(pmcid) }
+            if let doi = storedDOI, let last = doi.split(separator: "/").last { keys.append(String(last)) }
+            if let pmid = knownPMID { keys.append(pmid) }
+        }
+        return Array(Set(keys))
     }
 
     /// "LastName_year_journal_First-words-of-the-title.pdf", e.g.
@@ -302,8 +317,10 @@ struct Paper: Codable, Identifiable, Hashable {
         case .arxiv: URL(string: "https://arxiv.org/pdf/\(arxivID ?? id)")!   // free to read; fetched only when you open it
         case .manual: link.flatMap(URL.init(string:)).flatMap { $0.pathExtension.lowercased() == "pdf" ? $0 : nil } ?? articleURL
         case .pubmed:
-            // Open access: the PubMed Central PDF (via Europe PMC); otherwise the publisher's page.
-            if isOpenAccess, let pmcid { URL(string: "https://europepmc.org/articles/\(pmcid)?pdf=render")! } else { articleURL }
+            // The DOI: straight to the journal's own page (the published version), where the PDF
+            // is one click away. (Europe PMC's PDF link gave author manuscripts, and sometimes failed.)
+            // Without a DOI, the PubMed page.
+            articleURL
         }
     }
 }
@@ -430,8 +447,8 @@ enum PubMedCatalog {
 
 /// One author of a paper, as structured as the source allows.
 struct AuthorName: Codable, Hashable {
-    var given: String           // "Vamsi K" (may be just initials)
-    var family: String          // "Mootha"
+    var given: String           // "Navdeep S" (may be just initials)
+    var family: String          // "Chandel"
     var initials: String? = nil // "VK" (Europe PMC)
     var orcid: String? = nil    // "0000-0001-9924-642X"
 
@@ -447,7 +464,7 @@ struct AuthorName: Codable, Hashable {
     }
 }
 
-/// A researcher to follow (e.g. a lab head). Matched by ORCID iD when both sides have one,
+/// A researcher to follow (e.g. a lab head). Matched only by ORCID iD when one is set,
 /// otherwise by surname plus first name (or initials).
 struct Person: Codable, Identifiable, Hashable {
     var id = UUID()
@@ -475,8 +492,10 @@ struct Person: Codable, Identifiable, Hashable {
     }
 
     func matches(_ a: AuthorName) -> Bool {
-        // Different ORCID iDs mean different people; the same iD means the same person.
-        if let mine = orcid, let theirs = a.orcid {
+        // Someone with an ORCID iD is matched only by it: an author without an iD on the paper could
+        // be a namesake, so a matching name alone isn't enough.
+        if let mine = orcid {
+            guard let theirs = a.orcid else { return false }
             return Self.normOrcid(mine) == Self.normOrcid(theirs)
         }
         guard Self.norm(a.family) == Self.norm(lastName), !lastName.isEmpty else { return false }
@@ -524,7 +543,7 @@ struct Person: Codable, Identifiable, Hashable {
             name = "\"\(last)\"[au]"
         }
         if !affiliation.isEmpty { name = "(\(name) AND \"\(affiliation)\"[ad])" }
-        if let orcid { return "(\(name) OR \(orcid)[auid])" }
+        if let orcid { return "\(orcid)[auid]" }   // ORCID only, so namesakes aren't fetched
         return name
     }
 }
