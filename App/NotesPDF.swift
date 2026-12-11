@@ -1,4 +1,5 @@
 import Foundation
+#if os(macOS)
 import AppKit
 import PDFKit
 
@@ -240,3 +241,4 @@ extension Library {
         return (removed, notes?.pageCount ?? 0)
     }
 }
+#endif

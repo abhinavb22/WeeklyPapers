@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -206,9 +210,9 @@ struct DroppedFilesSheet: View {
             Toggle("", isOn: Binding(get: { included }, set: { on in
                 if on { excluded.remove(file) } else { excluded.insert(file); if main == file { main = nil } }
             }))
-            .labelsHidden().toggleStyle(.checkbox)
+            .labelsHidden().checkboxToggle()
             .help(included ? "Leave this file out" : "Keep this file")
-            Image(nsImage: NSWorkspace.shared.icon(forFile: file.path)).resizable().frame(width: 22, height: 22)
+            Platform.fileIcon(file).resizable().frame(width: 22, height: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(file.lastPathComponent).lineLimit(1).truncationMode(.middle)
                 HStack(spacing: 6) {

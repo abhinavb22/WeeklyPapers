@@ -1,5 +1,9 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import PDFKit
 
 // Standalone notes: your own notes, not tied to one paper (e.g. a theme across several papers).
@@ -164,6 +168,7 @@ private struct StandaloneChooser: View {
 struct StandaloneNoteEditor: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     @Environment(\.notesCanDetach) private var canDetach
     let url: URL
     var readerPaper: Paper? = nil
@@ -182,6 +187,9 @@ struct StandaloneNoteEditor: View {
     @State private var error: String?
     @State private var hints = HoverHints()
     @State private var bridge = NotesEditorBridge()
+    #if os(iOS)
+    @State private var handwriting: HandwritingTarget?
+    #endif
     @State private var showPaperPicker = false
     @State private var status: String?
     @State private var editorID = UUID()
@@ -215,10 +223,13 @@ struct StandaloneNoteEditor: View {
         .foregroundStyle(theme.text)
         .background(theme.background)
         .environment(\.colorScheme, theme.scheme)
+        #if os(iOS)
+        .handwritingSheet($handwriting, notesFolder: library.notesFolder, bridge: bridge) { insertBlock($0) }
+        #endif
         .onAppear { load() }
         .onDisappear { saveNow() }
         .onChange(of: text) { _, _ in scheduleSave() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: Platform.didBecomeActive)) { _ in
             // Edited elsewhere (e.g. Obsidian) while the app was in the background.
             if text == savedText, let m = modified(), m != lastWritten { load() }
         }
@@ -261,14 +272,14 @@ struct StandaloneNoteEditor: View {
             .frame(maxWidth: .infinity)
             Button { themeChoice = theme.toggled.rawValue } label: {
                 Image(systemName: theme == .night ? "moon.fill" : "sun.max.fill")
-                    .foregroundStyle(theme == .night ? Color(nsColor: theme.nsAccent) : .orange)
+                    .foregroundStyle(theme == .night ? Color(platformColor: theme.nsAccent) : .orange)
             }
             .hoverHint(theme == .night ? "Night theme. Click for day." : "Day theme. Click for night.")
             if let p = readerPaper {
                 if detached {
                     Button { docking.requestDock(p.id) } label: { Image(systemName: "pip.enter") }
                         .hoverHint("Put the notes back into the paper's window")
-                } else if canDetach {
+                } else if canDetach && Platform.isMac {
                     Button { saveNow(); docking.detached.insert(p.id); openWindow(id: "notes", value: p.id) } label: { Image(systemName: "pip.exit") }
                         .hoverHint("Detach the notes into their own window")
                 }
@@ -284,24 +295,29 @@ struct StandaloneNoteEditor: View {
                 }
             Menu {
                 Button("Picture…") { insertPicture() }
+                #if os(iOS)
+                Button("Handwriting") { if mode == .reading { mode = .live }; handwriting = HandwritingTarget() }
+                #endif
                 Button("Table") { insertBlock("| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |") }
                 Divider()
                 Text("You can also paste a screenshot or drop a picture into the note.")
             } label: { Image(systemName: "plus") }
                 .menuIndicator(.hidden).fixedSize()
                 .hoverHint("Insert a picture or a table")
+            #if os(macOS)
             Button { exportPDF() } label: { Image(systemName: "doc.richtext") }
                 .hoverHint("Export the note as a PDF")
+            #endif
             if readerPaper != nil {
                 Button { insertQuote() } label: { Image(systemName: "text.quote") }
                     .hoverHint("Add the text selected in the PDF as a quote, with the paper's name and page")
                     .disabled(mode == .reading || markup == nil)
             }
-            Button { saveNow(); NSWorkspace.shared.activateFileViewerSelecting([url]) } label: { Image(systemName: "folder") }
+            Button { saveNow(); Platform.reveal([url]) } label: { Image(systemName: "folder") }
                 .hoverHint("Show the note in Finder")
             if let obsidian = Library.obsidianApp {
                 Button { saveNow(); NotesListView.openInObsidian(url) } label: {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: obsidian.path))
+                    Platform.fileIcon(obsidian)
                         .resizable().interpolation(.high).frame(width: 17, height: 17)
                 }
                 .hoverHint("Open this note in Obsidian")
@@ -332,9 +348,7 @@ struct StandaloneNoteEditor: View {
         if mode == .reading { mode = .live }
         let ns = text as NSString
         var loc = ns.length
-        if let tv = bridge.textView, tv.window != nil, tv.string == text {
-            loc = min(tv.selectedRange().location, ns.length)
-        }
+        if let cursor = bridge.cursor(matching: text) { loc = min(cursor, ns.length) }
         var insert = block + "\n"
         if loc > 0, ns.character(at: loc - 1) != 10 { insert = "\n" + insert }
         bridge.keepPositionOnce = true
@@ -364,16 +378,17 @@ struct StandaloneNoteEditor: View {
     }
 
     private func insertPicture() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = true
-        panel.message = "Choose pictures for this note. They're copied into Notes/attachments."
-        guard panel.runModal() == .OK else { return }
-        let names = panel.urls.compactMap { NotesAttachments.copy($0, notesFolder: library.notesFolder) }
-        guard !names.isEmpty else { error = "Couldn't copy the picture into the Notes folder."; return }
-        insertBlock(names.map { "![[\($0)]]" }.joined(separator: "\n"))
+        Task {
+            let urls = await Platform.pickFiles(types: [.image], multiple: true,
+                                                message: "Choose pictures for this note. They're copied into Notes/attachments.")
+            guard !urls.isEmpty else { return }
+            let names = urls.compactMap { NotesAttachments.copy($0, notesFolder: library.notesFolder) }
+            guard !names.isEmpty else { error = "Couldn't copy the picture into the Notes folder."; return }
+            insertBlock(names.map { "![[\($0)]]" }.joined(separator: "\n"))
+        }
     }
 
+    #if os(macOS)
     private func exportPDF() {
         saveNow()
         let panel = NSSavePanel()
@@ -391,6 +406,7 @@ struct StandaloneNoteEditor: View {
             self.error = "Couldn't save the PDF: \(error.localizedDescription)"
         }
     }
+    #endif
 
     // MARK: Loading, saving, syncing
 
@@ -415,7 +431,7 @@ struct StandaloneNoteEditor: View {
         saveTask?.cancel()
         guard text != savedText else { return }
         do {
-            try text.write(to: url, atomically: true, encoding: .utf8)
+            try Coordinated.write(Data(text.utf8), to: url)
             NoteSync.post(url: url, text: text, sender: editorID)
             savedText = text
             lastWritten = modified()
@@ -525,6 +541,7 @@ private struct PaperReferencePicker: View {
 struct CollectionsSidePanel: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     /// The standalone note open on the Notes page, if any.
     let note: URL?
     /// + on a paper: add it to that note.
@@ -577,7 +594,7 @@ struct CollectionsSidePanel: View {
                 }
                 if !chosenLabels.isEmpty {
                     Button("Clear") { chosenLabels.removeAll() }
-                        .buttonStyle(.link).font(.caption)
+                        .linkButton().font(.caption)
                 }
             }
             .padding(.vertical, 2)
@@ -605,7 +622,7 @@ struct CollectionsSidePanel: View {
             NotesTargets.shared.show(note, for: p.id)
             showPaperNotes = true
         }
-        openWindow(id: "reader", value: p.id)
+        openPaper(p.id)
     }
 }
 
@@ -629,7 +646,7 @@ private struct CollectionsPanelTitle: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .pointerStyle(.link)
+        .linkPointer()
         .onHover { hovering = $0 }
         .onTapGesture(perform: open)
         .help("Open the paper (with the standalone note beside it, if one is open)")

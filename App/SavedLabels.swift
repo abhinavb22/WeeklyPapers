@@ -90,8 +90,8 @@ extension Library {
         return changed
     }
 
-    private func sortLabels() {
-        labels = Array(Set(labels)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    func sortLabels() {
+        labels = Self.sortedLabels(labels)
     }
 
     // MARK: Collections
@@ -230,10 +230,91 @@ extension Library {
 
     // MARK: Labels
 
-    func labelFolder(_ label: String) -> URL { collectionsFolder.appendingPathComponent(label, isDirectory: true) }
+    /// A label can sit inside others: "People:Vamsi Mootha" is the label Vamsi Mootha in the group
+    /// People, and on disk it is the folder Collections/People/Vamsi Mootha/. Every group is a label too
+    /// (kept in `labels`), so a paper can also be labelled People directly. Filtering by a group shows
+    /// the papers in it and in everything under it; its folder holds aliases only for its own papers,
+    /// with a subfolder for each label inside it.
+    nonisolated static let labelSeparator = ":"
 
-    /// Rewrites Collections/ from the labels: one folder per label, an alias for each saved paper in it.
-    /// Stale aliases are removed; anything else in the folders is left alone.
+    /// "ETC:OxPhos:Complex-I" → ["ETC", "OxPhos", "Complex-I"].
+    nonisolated static func labelParts(_ label: String) -> [String] {
+        label.split(separator: ":", omittingEmptySubsequences: true).map(String.init)
+    }
+    /// The last part: "Complex-I".
+    nonisolated static func labelLeaf(_ label: String) -> String { labelParts(label).last ?? label }
+    /// The group it is in: "ETC:OxPhos", or nil at the top level.
+    nonisolated static func labelParent(_ label: String) -> String? {
+        let parts = labelParts(label)
+        return parts.count > 1 ? parts.dropLast().joined(separator: labelSeparator) : nil
+    }
+    nonisolated static func labelDepth(_ label: String) -> Int { max(0, labelParts(label).count - 1) }
+    /// The groups above it: "ETC", "ETC:OxPhos" for "ETC:OxPhos:Complex-I".
+    nonisolated static func labelAncestors(_ label: String) -> [String] {
+        let parts = labelParts(label)
+        guard parts.count > 1 else { return [] }
+        return (1..<parts.count).map { parts.prefix($0).joined(separator: labelSeparator) }
+    }
+    /// The label itself or anything under it.
+    nonisolated static func isLabel(_ label: String, inside group: String) -> Bool {
+        label == group || label.hasPrefix(group + labelSeparator)
+    }
+    private nonisolated static func isLabelIgnoringCase(_ label: String, inside group: String) -> Bool {
+        let l = label.lowercased(), g = group.lowercased()
+        return l == g || l.hasPrefix(g + labelSeparator)
+    }
+
+    /// Labels with every group above them, in tree order (a group, then what's inside it).
+    nonisolated static func sortedLabels(_ list: some Sequence<String>) -> [String] {
+        var all = Set<String>()
+        for l in list { all.insert(l); all.formUnion(labelAncestors(l)) }
+        return all.sorted { a, b in
+            let pa = labelParts(a), pb = labelParts(b)
+            for (x, y) in zip(pa, pb) where x != y {
+                let order = x.localizedStandardCompare(y)
+                if order != .orderedSame { return order == .orderedAscending }
+                return x < y
+            }
+            return pa.count < pb.count
+        }
+    }
+
+    /// A safe label path: each part made safe like a single label, empty parts dropped.
+    nonisolated static func cleanLabelPath(_ raw: String) -> String? {
+        let parts = raw.split(separator: ":", omittingEmptySubsequences: true).compactMap { cleanLabel(String($0)) }
+        return parts.isEmpty ? nil : parts.joined(separator: labelSeparator)
+    }
+
+    /// Uses the spelling of existing groups and labels that differ only in case ("people:x" → "People:x").
+    /// Labels inside `excluding` don't count (they are the ones being renamed).
+    private func canonicalLabel(_ path: String, excluding: String? = nil) -> String {
+        var out: [String] = []
+        for part in Self.labelParts(path) {
+            let candidate = (out + [part]).joined(separator: Self.labelSeparator)
+            let match = labels.first { label in
+                label.caseInsensitiveCompare(candidate) == .orderedSame && !(excluding.map { Self.isLabel(label, inside: $0) } ?? false)
+            }
+            out.append(match.map(Self.labelLeaf) ?? part)
+        }
+        return out.joined(separator: Self.labelSeparator)
+    }
+
+    /// The labels directly inside a group (nil: the top-level labels).
+    func sublabels(of group: String?) -> [String] {
+        labels.filter { Self.labelParent($0) == group }
+    }
+
+    func hasSublabels(_ label: String) -> Bool { labels.contains { $0.hasPrefix(label + Self.labelSeparator) } }
+
+    /// Every label under this one (not the label itself).
+    func allSublabels(of label: String) -> [String] { labels.filter { $0.hasPrefix(label + Self.labelSeparator) } }
+
+    func labelFolder(_ label: String) -> URL {
+        Self.labelParts(label).reduce(collectionsFolder) { $0.appendingPathComponent($1, isDirectory: true) }
+    }
+
+    /// Rewrites Collections/ from the labels: one folder per label (nested for groups), an alias for
+    /// each saved paper in it. Stale aliases are removed; anything else in the folders is left alone.
     func refreshLabels() {
         let fm = FileManager.default
         for label in labels {
@@ -258,14 +339,27 @@ extension Library {
         return labels.filter { labelMembers[$0]?.contains(id) == true }
     }
 
-    /// Collected papers with the label (saved or not), newest first.
+    /// True when the paper has the label or one inside it (what a group filter shows).
+    func paper(_ p: Paper, isIn label: String) -> Bool {
+        let id = labelID(p)
+        return labels.contains { Self.isLabel($0, inside: label) && labelMembers[$0]?.contains(id) == true }
+    }
+
+    /// Collected papers with the label itself (saved or not), newest first.
     func papers(withLabel label: String) -> [Paper] {
         let ids = labelMembers[label] ?? []
         return allCollected.filter { ids.contains($0.id) }
     }
 
+    /// Collected papers with the label or any label inside it, newest first.
+    func papers(inLabel label: String) -> [Paper] {
+        var ids = Set<String>()
+        for l in labels where Self.isLabel(l, inside: label) { ids.formUnion(labelMembers[l] ?? []) }
+        return allCollected.filter { ids.contains($0.id) }
+    }
+
     /// A safe folder name for a label, or nil if nothing usable is left.
-    static func cleanLabel(_ raw: String) -> String? {
+    nonisolated static func cleanLabel(_ raw: String) -> String? {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
@@ -274,11 +368,13 @@ extension Library {
         return s.isEmpty ? nil : String(s.prefix(60))
     }
 
-    /// Creates a label. Returns its name, reusing an existing one that differs only in case.
+    /// Creates a label ("People:Vamsi Mootha" makes the group People too). Returns its name, reusing an
+    /// existing one that differs only in case.
     @discardableResult
     func createLabel(_ raw: String) -> String? {
-        guard let name = Self.cleanLabel(raw) else { return nil }
-        if let existing = labels.first(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { return existing }
+        guard let clean = Self.cleanLabelPath(raw) else { return nil }
+        let name = canonicalLabel(clean)
+        if labels.contains(name) { return name }
         labels.append(name)
         sortLabels()
         storeCollection()
@@ -309,48 +405,149 @@ extension Library {
         storeCollection()
     }
 
+    /// Renames a label, or moves it by giving a different path ("Complex-I" → "OxPhos:Complex-I", or
+    /// back to "Complex-I" to take it out of the group). Labels inside it move with it. Renaming onto
+    /// an existing label merges the two.
     func renameLabel(_ old: String, to raw: String) {
-        guard let new = Self.cleanLabel(raw), new != old else { return }
+        guard let new = Self.cleanLabelPath(raw) else { return }
+        let parent = Self.labelParent(old)
+        guard moveLabel(old, to: new) else { return }
+        pruneEmptyGroups(from: parent)
+        finishLabelChanges()
+    }
+
+    /// Puts labels into a group: with group "ETC", OxPhos:Complex-I becomes ETC:OxPhos:Complex-I.
+    /// A label whose group is also chosen moves along with that group.
+    func groupLabels(_ chosen: [String], under rawGroup: String) {
+        guard let group = Self.cleanLabelPath(rawGroup).map({ canonicalLabel($0) }) else { return }
+        let set = Set(chosen)
+        let tops = chosen.filter { l in !Self.labelAncestors(l).contains(where: set.contains) }
+        var oldParents: [String] = []
+        for l in tops where moveLabel(l, to: group + Self.labelSeparator + l) {
+            if let p = Self.labelParent(l) { oldParents.append(p) }
+        }
+        if !labels.contains(group) { labels.append(group) }   // an empty group still shows
+        for p in oldParents { pruneEmptyGroups(from: p) }
+        finishLabelChanges()
+    }
+
+    /// Takes the labels out of a group, one level up (ETC:OxPhos → OxPhos). The group goes too unless
+    /// papers have it as a label of its own.
+    func ungroupLabel(_ group: String) {
+        let parent = Self.labelParent(group)
+        for child in sublabels(of: group) {
+            let leaf = Self.labelLeaf(child)
+            _ = moveLabel(child, to: parent.map { $0 + Self.labelSeparator + leaf } ?? leaf)
+        }
+        if (labelMembers[group] ?? []).isEmpty, !hasSublabels(group) {
+            labels.removeAll { $0 == group }
+            labelMembers[group] = nil
+            clearLabelFolder(labelFolder(group))
+        }
+        finishLabelChanges()
+    }
+
+    /// Moves `old` and everything inside it to `newPath`, merging into labels that already exist.
+    /// Changes the model and the folders; the caller stores. Returns false if nothing moved.
+    private func moveLabel(_ old: String, to newPath: String) -> Bool {
+        let new = canonicalLabel(newPath, excluding: old)
+        guard new != old, labels.contains(old) else { return false }
+        let caseOnly = new.caseInsensitiveCompare(old) == .orderedSame
+        // A label can't go inside itself.
+        guard caseOnly || !Self.isLabelIgnoringCase(new, inside: old) else { return false }
+
+        let subtree = labels.filter { Self.isLabel($0, inside: old) }
+        let others = labels.filter { !Self.isLabel($0, inside: old) }
+        var moved: [String: Set<String>] = [:]
+        var renamed: [String] = []
+        for from in subtree {
+            let to = new + from.dropFirst(old.count)
+            let target = others.first { $0.caseInsensitiveCompare(to) == .orderedSame } ?? to
+            moved[target, default: []].formUnion(labelMembers[from] ?? [])
+            renamed.append(target)
+        }
+        for from in subtree { labelMembers[from] = nil }
+        for (target, ids) in moved { labelMembers[target, default: []].formUnion(ids) }
+        labels = others + renamed
+
+        // Folders: move the label's folder (with its subfolders) to the new place.
         let fm = FileManager.default
-        if let target = labels.first(where: { $0 != old && $0.caseInsensitiveCompare(new) == .orderedSame }) {
-            // Merge into the existing label.
-            labelMembers[target, default: []].formUnion(labelMembers[old] ?? [])
-            deleteLabel(old)
-            refreshLabels()
-            storeCollection()
-            return
+        let src = labelFolder(old), dst = labelFolder(new)
+        if fm.fileExists(atPath: src.path) {
+            try? fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if caseOnly {
+                // Case-only rename on a case-insensitive disk: go through a temporary name.
+                let temp = src.deletingLastPathComponent().appendingPathComponent(src.lastPathComponent + " (renaming)")
+                try? fm.moveItem(at: src, to: temp)
+                try? fm.moveItem(at: temp, to: dst)
+            } else if !fm.fileExists(atPath: dst.path) {
+                try? fm.moveItem(at: src, to: dst)
+            } else {
+                merge(src, into: dst)
+                if fm.fileExists(atPath: src.path) { clearLabelFolder(src) }   // left: duplicate aliases
+            }
+            removeEmptyFolders(above: src)
         }
-        if old.caseInsensitiveCompare(new) == .orderedSame {
-            // Case-only rename on a case-insensitive disk: go through a temporary name.
-            let temp = labelFolder(old + " (renaming)")
-            try? fm.moveItem(at: labelFolder(old), to: temp)
-            try? fm.moveItem(at: temp, to: labelFolder(new))
-        } else {
-            try? fm.moveItem(at: labelFolder(old), to: labelFolder(new))
+        return true
+    }
+
+    /// Groups left with no papers and nothing inside them after a move (walking up from `group`)
+    /// are removed, so moving the last label out of a group doesn't leave it behind.
+    private func pruneEmptyGroups(from group: String?) {
+        var g = group
+        while let current = g, labels.contains(current), (labelMembers[current] ?? []).isEmpty, !hasSublabels(current) {
+            labels.removeAll { $0 == current }
+            labelMembers[current] = nil
+            clearLabelFolder(labelFolder(current))
+            g = Self.labelParent(current)
         }
-        labels = labels.map { $0 == old ? new : $0 }
-        labelMembers[new] = labelMembers.removeValue(forKey: old)
+    }
+
+    private func finishLabelChanges() {
         sortLabels()
         storeCollection()
         refreshLabels()
     }
 
-    /// Removes a label from every paper. Papers stay in Collections and PDFs stay in Papers/; only the
-    /// aliases go. Anything else the user put in the folder goes to the Trash with it.
+    /// Removes a label, and the labels inside it, from every paper. Papers stay in Collections and
+    /// PDFs stay in Papers/; only the aliases go. Anything else the user put in the folders goes to
+    /// the Trash with them.
     func deleteLabel(_ label: String) {
-        labels.removeAll { $0 == label }
-        labelMembers[label] = nil
+        let gone = labels.filter { Self.isLabel($0, inside: label) }
+        labels.removeAll { gone.contains($0) }
+        for l in gone { labelMembers[l] = nil }
         storeCollection()
+        clearLabelFolder(labelFolder(label))
+    }
+
+    /// Deletes a label folder: aliases and .DS_Store go, then empty folders (deepest first). If the
+    /// user left their own files in it, what's left goes to the Trash instead.
+    private func clearLabelFolder(_ folder: URL) {
         let fm = FileManager.default
-        let folder = labelFolder(label)
-        for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] {
-            let item = folder.appendingPathComponent(name)
-            if isShortcut(item) || name == ".DS_Store" { try? fm.removeItem(at: item) }
+        guard isDirectory(folder) else { return }
+        for item in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
+            if isShortcut(item) || item.lastPathComponent == ".DS_Store" { try? fm.removeItem(at: item) }
+            else if isDirectory(item) { clearLabelFolder(item) }
         }
         if ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).isEmpty {
             try? fm.removeItem(at: folder)
         } else {
             try? fm.trashItem(at: folder, resultingItemURL: nil)
+        }
+        removeEmptyFolders(above: folder)
+    }
+
+    /// Removes folders above `url` (up to Collections/) that are empty but for .DS_Store and are not a label.
+    private func removeEmptyFolders(above url: URL) {
+        let fm = FileManager.default
+        var dir = url.deletingLastPathComponent().standardizedFileURL
+        let root = collectionsFolder.standardizedFileURL.path
+        while dir.path.hasPrefix(root + "/") {
+            let rel = String(dir.path.dropFirst(root.count + 1)).replacingOccurrences(of: "/", with: Self.labelSeparator)
+            let names = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+            guard !labels.contains(rel), names.allSatisfy({ $0 == ".DS_Store" }) else { return }
+            try? fm.removeItem(at: dir)
+            dir = dir.deletingLastPathComponent()
         }
     }
 

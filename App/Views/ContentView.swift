@@ -36,6 +36,7 @@ enum SidebarItem: Hashable {
 struct ContentView: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     @State private var selection: SidebarItem? = .weekly
     @State private var filters = ListFilters()
     @State private var search = ""
@@ -43,6 +44,10 @@ struct ContentView: View {
     @AppStorage("quickStartShown") private var quickStartShown = false
     @State private var showQuickStart = false
     @State private var showChooseFolder = false
+    #if os(iOS)
+    @State private var readers = ReaderPresenter.shared
+    @State private var showSettings = false
+    #endif
 
     var body: some View {
         NavigationSplitView {
@@ -73,9 +78,22 @@ struct ContentView: View {
         }
         // SwiftUI leaves a single-window scene out of the Window menu, and macOS's ⌘` cycling skips
         // windows that aren't in it, so switching between windows never reached this one. Put it back.
+        #if os(macOS)
         .background(WindowAccessor { w in
             if w.isExcludedFromWindowsMenu { w.isExcludedFromWindowsMenu = false }
         })
+        #else
+        // iPad: papers open full screen over the library; Settings is a sheet.
+        .fullScreenCover(item: Binding(get: { readers.target }, set: { readers.target = $0 })) { target in
+            NavigationStack {
+                ReaderView(paperID: target.paperID, supplementPath: target.supplementPath)
+            }
+            .environment(library)
+            .paperOpener()
+        }
+        .sheet(isPresented: $showSettings) { SettingsSheet().environment(library) }
+        .onReceive(NotificationCenter.default.publisher(for: .showSettings)) { _ in showSettings = true }
+        #endif
         .sheet(isPresented: $showQuickStart) {
             OnboardingView { showQuickStart = false; quickStartShown = true }
                 .interactiveDismissDisabled(!library.hasFolder)
@@ -97,12 +115,15 @@ struct ContentView: View {
         .onOpenURL { url in
             // The browser button: add the paper on the page to Collections.
             if let fields = DeepLink.addRequest(from: url) {
+                #if os(macOS)
                 NSApp.activate(ignoringOtherApps: true)
+                #endif
                 library.handleBrowserAdd(fields)
                 return
             }
             if DeepLink.isReadingList(url) {
                 selection = .readingList
+                #if os(macOS)
                 NSApp.activate(ignoringOtherApps: true)
                 // Put the main window in front of any open paper windows.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
@@ -110,10 +131,14 @@ struct ContentView: View {
                         .first { $0.isVisible && $0.identifier?.rawValue.hasPrefix("reader") != true && $0.canBecomeMain }?
                         .makeKeyAndOrderFront(nil)
                 }
+                #else
+                ReaderPresenter.shared.target = nil
+                #endif
                 return
             }
             guard let id = DeepLink.paperID(from: url) else { return }
-            openWindow(id: "reader", value: id)
+            openPaper(id)
+            #if os(macOS)
             // The link also brings the main window forward; put the paper's window back in front.
             for delay in [0.15, 0.5] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
@@ -122,6 +147,7 @@ struct ContentView: View {
                         .makeKeyAndOrderFront(nil)
                 }
             }
+            #endif
         }
         .task {
             // The cache is shown straight away; sources are only fetched when their weekly slot has passed
@@ -156,11 +182,11 @@ struct SidebarView: View {
                     JournalRow(journal: journal, issue: library.issues[journal])
                         .tag(SidebarItem.journal(journal))
                         .contextMenu {
-                            if journal == .cell {
+                            if journal == .cell && Platform.isMac {
                                 Button("Get Full Issue in Browser") { library.getFullIssue() }
                             }
                             if let page = library.issues[journal]?.tocPageURL {
-                                Button("Open Issue Page") { NSWorkspace.shared.open(page) }
+                                Button("Open Issue Page") { Platform.open(page) }
                             }
                         }
                 }
@@ -234,20 +260,20 @@ struct SidebarView: View {
                     .tag(SidebarItem.people)
                 }
             }
-            Section {
+            if Platform.isMac { Section {
                 Label { Text("Imports").font(.headline) } icon: {
                     Image(systemName: "square.and.arrow.down.on.square.fill").foregroundStyle(.indigo)
                 }
                 .tourAnchor("sidebar.imports")
                 .tag(SidebarItem.imports)
                 .help("Search PubMed by title, author, journal or PMID")
-            }
-            SettingsLink { Label("Settings", systemImage: "gearshape") }
+            } }
+            SettingsButton { Label("Settings", systemImage: "gearshape") }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .padding(.top, 8)
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: Platform.didBecomeActive)) { _ in
             library.refreshLabels()   // puts back aliases removed in Finder
             library.refreshSupplements()   // files may have been added or removed in Finder
             library.loadReadingList() // the widget may have ticked papers as read

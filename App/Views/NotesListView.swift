@@ -1,5 +1,9 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 
 /// One note file in Notes/, with the paper it belongs to (when the app knows it).
 struct NoteEntry: Identifiable, Hashable {
@@ -159,6 +163,7 @@ extension Library {
 struct NotesListView: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     let search: String
 
     @State private var entries: [NoteEntry] = []
@@ -261,7 +266,7 @@ struct NotesListView: View {
         } message: { Text(createError ?? "") }
         .onAppear { reload() }
         .onChange(of: selectedPath) { _, _ in reload() }   // picks up the last edit's order and summary
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in reload() }
+        .onReceive(NotificationCenter.default.publisher(for: Platform.didBecomeActive)) { _ in reload() }
         .confirmationDialog("Move this note to the Trash?", isPresented: Binding(get: { trashing != nil }, set: { if !$0 { trashing = nil } }),
                             presenting: trashing) { entry in
             Button("Move to Trash", role: .destructive) {
@@ -357,9 +362,9 @@ struct NotesListView: View {
 
     @ViewBuilder private func menu(for entry: NoteEntry) -> some View {
         if let paper = entry.paper {
-            Button("Open Paper") { openWindow(id: "reader", value: paper.id) }
+            Button("Open Paper") { openPaper(paper.id) }
         }
-        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([entry.url]) }
+        Button("Show in Finder") { Platform.reveal([entry.url]) }
         if Library.obsidianApp != nil {
             Button("Open in Obsidian") { Self.openInObsidian(entry.url) }
         }
@@ -374,7 +379,7 @@ struct NotesListView: View {
         var c = URLComponents()
         c.scheme = "obsidian"; c.host = "open"
         c.queryItems = [URLQueryItem(name: "path", value: url.path)]
-        if let link = c.url { NSWorkspace.shared.open(link) }
+        if let link = c.url { Platform.open(link) }
     }
 
     // MARK: Editor
@@ -398,6 +403,7 @@ struct NotesListView: View {
 private struct NoteRow: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     @Environment(\.backgroundProminence) private var prominence   // .increased when the row is selected
     @AppStorage(TitleFont.key) private var titleFontChoice = TitleFont.charter.rawValue   // redraws on change
     let entry: NoteEntry
@@ -448,7 +454,7 @@ private struct NoteRow: View {
     /// Opens the paper in its own window (the reader, with the PDF and this note).
     private func pdfButton(_ paper: Paper) -> some View {
         let selected = prominence == .increased
-        return Button { openWindow(id: "reader", value: paper.id) } label: {
+        return Button { openPaper(paper.id) } label: {
             Label("PDF", systemImage: "doc.richtext")
                 .font(.caption2.weight(.semibold))
                 .padding(.horizontal, 6).padding(.vertical, 2)
@@ -471,11 +477,11 @@ private struct SplitDivider: View {
 
     var body: some View {
         Rectangle()
-            .fill(Color(nsColor: .separatorColor))
+            .fill(Palette.divider)
             .frame(width: 1)
             .padding(.horizontal, 3)
             .contentShape(Rectangle())
-            .pointerStyle(.columnResize)
+            .columnResizePointer()
             .gesture(DragGesture(coordinateSpace: .global)
                 .onChanged { onDrag($0.translation.width) }
                 .onEnded { _ in onEnd() })

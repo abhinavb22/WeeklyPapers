@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import SwiftUI
 
 /// Adding the paper you're looking at in your browser. A bookmarklet ("Add to Weekly Papers" in the
@@ -214,7 +218,7 @@ enum Bookmarklet {
         </body></html>
         """
         try? html.write(to: file, atomically: true, encoding: .utf8)
-        NSWorkspace.shared.open(file)
+        Platform.open(file)
     }
 }
 
@@ -224,6 +228,7 @@ enum Bookmarklet {
 struct BrowserAddSheet: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     @Environment(\.dismiss) private var dismiss
     let item: BrowserAdd
 
@@ -259,7 +264,7 @@ struct BrowserAddSheet: View {
                 LabelPicker(paper: paper)
                     .frame(maxHeight: 220)
                 HStack {
-                    Button("Open Paper") { openWindow(id: "reader", value: paper.id); close() }
+                    Button("Open Paper") { openPaper(paper.id); close() }
                     Spacer()
                     Button("Done") { close() }.keyboardShortcut(.defaultAction)
                 }

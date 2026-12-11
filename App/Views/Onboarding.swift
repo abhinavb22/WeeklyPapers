@@ -6,8 +6,10 @@ import SwiftUI
 /// extras at the end and lives in Settings and the Guide.
 struct OnboardingView: View {
     @Environment(Library.self) private var library
-    @Environment(\.openSettings) private var openSettings
-    @AppStorage(SettingsTab.key) private var settingsTab = SettingsTab.data
+    private let openSettings = SettingsOpener()
+    #if os(iOS)
+    @State private var showSettings = false
+    #endif
     let onClose: () -> Void
 
     private enum Page: Int, CaseIterable { case welcome, folder, follow, ready }
@@ -36,7 +38,7 @@ struct OnboardingView: View {
                     Button("Back") { go(to: Page(rawValue: page.rawValue - 1)!) }
                 } else {
                     Button("Skip") { onClose() }
-                        .buttonStyle(.link)
+                        .linkButton()
                         .disabled(!library.hasFolder)
                         .help(library.hasFolder ? "Close the welcome" : "Choose a folder first (next page)")
                 }
@@ -59,7 +61,12 @@ struct OnboardingView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
         }
+        #if os(macOS)
         .frame(width: 640, height: 500)
+        #else
+        .frame(minWidth: 540, idealWidth: 640, minHeight: 500, idealHeight: 560)
+        .sheet(isPresented: $showSettings) { SettingsSheet() }
+        #endif
     }
 
     private func go(to p: Page) {
@@ -68,8 +75,12 @@ struct OnboardingView: View {
     }
 
     private func openSettingsTab(_ tab: SettingsTab) {
-        settingsTab = tab
-        openSettings()
+        #if os(macOS)
+        openSettings(tab)
+        #else
+        UserDefaults.standard.set(tab.rawValue, forKey: SettingsTab.key)
+        showSettings = true   // over the welcome sheet (the main window can't show a second sheet)
+        #endif
     }
 }
 
@@ -117,7 +128,7 @@ private struct PageTitle: View {
 private struct WelcomePage: View {
     var body: some View {
         VStack(spacing: 22) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
+            Platform.appIcon.resizable().frame(width: 96, height: 96)
             PageTitle(title: "Welcome to Weekly Papers",
                       subtitle: "Keep up with the literature without the noise.")
             HStack(spacing: 14) {
@@ -166,7 +177,7 @@ private struct FolderPage: View {
                         .frame(maxWidth: 460)
                 }
             }
-            Label("Using two Macs? Choose a folder in iCloud Drive or Dropbox and turn on sync later.", systemImage: "arrow.triangle.2.circlepath")
+            Label("Using a Mac and an iPad, or two Macs? Choose a folder in iCloud Drive and turn on sync later.", systemImage: "arrow.triangle.2.circlepath")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(32)

@@ -1,15 +1,27 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 
 /// The app's reading palette. Dark mode uses a faint cool "slate ink" instead of neutral grey, and
 /// three clearly separated text levels (title → abstract → authors). Light mode has matching values.
 enum Palette {
     /// A colour that follows light/dark mode.
     static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        #if os(macOS)
+        #if os(macOS)
         Color(nsColor: NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             return NSColor(hex: isDark ? dark : light)
         })
+        #else
+        Color(uiColor: UIColor { traits in UIColor(hex: traits.userInterfaceStyle == .dark ? dark : light) })
+        #endif
+        #else
+        Color(uiColor: UIColor { traits in UIColor(hex: traits.userInterfaceStyle == .dark ? dark : light) })
+        #endif
     }
 
     // Text hierarchy: read title first, abstract second, authors last.
@@ -72,10 +84,15 @@ enum TitleFont: String, CaseIterable, Identifiable {
     }
 }
 
-extension NSColor {
+extension PlatformColor {
     convenience init(hex: UInt32, alpha: CGFloat = 1) {
+        #if os(macOS)
         self.init(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
                   blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+        #else
+        self.init(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                  blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+        #endif
     }
 }
 

@@ -1,5 +1,9 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 
 /// Notes that can leave the reader: "Detach" opens the note in its own window (on another display if there
 /// is one); dragging that window back onto its paper's reader window, or closing it, puts it back.
@@ -16,6 +20,7 @@ final class NotesDocking {
 
     /// Each open reader's PDF markup (for the quote button in a detached note) and window.
     @ObservationIgnored var markups: [String: PDFMarkup] = [:]
+    #if os(macOS)
     @ObservationIgnored private var readers: [String: Weak] = [:]
     private final class Weak { weak var window: NSWindow?; init(_ w: NSWindow) { window = w } }
 
@@ -24,6 +29,7 @@ final class NotesDocking {
         guard let w = readers[paperID]?.window, w.isVisible else { return nil }
         return w
     }
+    #endif
 
     /// Put the notes back: the detached editor saves, then calls `completeDock`.
     func requestDock(_ paperID: String) {
@@ -36,6 +42,7 @@ final class NotesDocking {
     }
 }
 
+#if os(macOS)
 /// The detached notes window.
 struct DetachedNotesView: View {
     @Environment(Library.self) private var library
@@ -156,6 +163,8 @@ struct WindowAccessor: NSViewRepresentable {
         }
     }
 }
+
+#endif
 
 /// Shown over the reader while a detached note is dragged onto it.
 struct NotesDropHint: View {

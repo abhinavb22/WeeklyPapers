@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import os
 
 private let log = Logger(subsystem: "com.weeklypapers.app", category: "Backup")
@@ -135,7 +139,7 @@ extension Library {
     /// Starts keeping the backup up to date: after launch, on any settings change, and when the app
     /// comes to the front (the widget may have ticked reading-list items).
     func startBackups() {
-        for name in [UserDefaults.didChangeNotification, NSApplication.didBecomeActiveNotification] {
+        for name in [UserDefaults.didChangeNotification, Platform.didBecomeActive] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.scheduleBackup() }
             }
@@ -169,37 +173,56 @@ extension Library {
         }
     }
 
-    /// Called with a folder the user just picked (before it's used). If it holds a backup newer than
-    /// anything this install has written, asks whether to resume from it.
-    /// Returns true when the app is restoring and about to restart (the caller should stop).
-    func offerRestore(from root: URL) -> Bool {
-        // A folder other Macs sync through: offer to join the sync instead (after it's chosen).
-        if !syncPeerNames(in: root).isEmpty { return false }
-        guard let backup = AppBackup.read(from: root) else { return false }
-        if let local = AppBackup.localWrittenAt, backup.savedAt <= local.addingTimeInterval(60) { return false }
+    /// The backup in a folder the user just picked, if it's newer than anything this install has written
+    /// (so resuming from it makes sense). A folder other devices sync through is joined instead.
+    func restorableBackup(in root: URL) -> AppBackup? {
+        if !syncPeerNames(in: root).isEmpty { return nil }
+        guard let backup = AppBackup.read(from: root) else { return nil }
+        if let local = AppBackup.localWrittenAt, backup.savedAt <= local.addingTimeInterval(60) { return nil }
+        return backup
+    }
 
-        let alert = NSAlert()
-        alert.messageText = "Resume from this folder?"
+    static let restoreTitle = "Resume from this folder?"
+    static func restoreMessage(_ backup: AppBackup) -> String {
         let when = backup.savedAt.formatted(date: .abbreviated, time: .shortened)
         let what = backup.summary.isEmpty ? "" : " (\(backup.summary))"
-        alert.informativeText = "This folder has Weekly Papers data saved on \(when)\(what).\n\nResume brings back your Collections, labels, reading list, Come back later / Dismissed and settings, then restarts the app. Your Springer key and library sign-in aren't in the backup; add them again if this is a new Mac.\n\nStart Fresh keeps this install as it is; the folder's backup is kept as previous-backup.plist."
-        alert.addButton(withTitle: "Resume")
-        alert.addButton(withTitle: "Start Fresh")
-        guard alert.runModal() == .alertFirstButtonReturn else {
-            // Keep the old backup around; this install's state will be written next to it.
-            let fm = FileManager.default, old = AppBackup.file(in: root)
-            let previous = AppBackup.folder(in: root).appendingPathComponent("previous-backup.plist")
-            try? fm.removeItem(at: previous)
-            try? fm.moveItem(at: old, to: previous)
-            return false
-        }
+        return "This folder has Weekly Papers data saved on \(when)\(what).\n\nResume brings back your Collections, labels, reading list, Come back later / Dismissed and settings\(Platform.isMac ? ", then restarts the app" : ""). Your Springer key and library sign-in aren't in the backup; add them again if this is a new \(Platform.deviceKind).\n\nStart Fresh keeps this install as it is; the folder's backup is kept as previous-backup.plist."
+    }
 
+    /// "Start Fresh": keep the folder's old backup next to the one this install will write.
+    func keepPreviousBackup(in root: URL) {
+        let fm = FileManager.default, old = AppBackup.file(in: root)
+        let previous = AppBackup.folder(in: root).appendingPathComponent("previous-backup.plist")
+        try? fm.removeItem(at: previous)
+        try? fm.moveItem(at: old, to: previous)
+    }
+
+    /// "Resume": use the folder and bring back its saved state.
+    func restore(_ backup: AppBackup, from root: URL) {
         backupSuspended = true
         backupTask?.cancel()
         setDownloadFolder(root)
         backup.apply()
         AppBackup.setLocalWrittenAt(backup.savedAt)
-        log.info("Restored backup from \(backup.savedAt, privacy: .public); restarting")
+        log.info("Restored backup from \(backup.savedAt, privacy: .public)")
+    }
+
+    #if os(macOS)
+    /// Called with a folder the user just picked (before it's used). If it holds a backup newer than
+    /// anything this install has written, asks whether to resume from it.
+    /// Returns true when the app is restoring and about to restart (the caller should stop).
+    func offerRestore(from root: URL) -> Bool {
+        guard let backup = restorableBackup(in: root) else { return false }
+        let alert = NSAlert()
+        alert.messageText = Self.restoreTitle
+        alert.informativeText = Self.restoreMessage(backup)
+        alert.addButton(withTitle: "Resume")
+        alert.addButton(withTitle: "Start Fresh")
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            keepPreviousBackup(in: root)
+            return false
+        }
+        restore(backup, from: root)
         relaunch()
         return true
     }
@@ -212,4 +235,5 @@ extension Library {
             DispatchQueue.main.async { NSApp.terminate(nil) }
         }
     }
+    #endif
 }

@@ -2,7 +2,11 @@ import Foundation
 
 /// Values and storage shared between the app and its widget (through the App Group container).
 enum AppGroup {
+    #if os(macOS)
     static let id = "2535BCAZHN.weeklypapers"
+    #else
+    static let id = "group.com.weeklypapers.app"   // iOS needs the "group." form
+    #endif
     static let widgetKind = "WeeklyPapersWidget"
 
     static var defaults: UserDefaults { UserDefaults(suiteName: id) ?? .standard }

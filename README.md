@@ -1,6 +1,6 @@
 # Weekly Papers
 
-A free, non-commercial macOS app for keeping up with the literature. It collects each week's **Nature**, **Science** and **Cell** issues, recent **PubMed** papers and **bioRxiv** preprints on your topics, and papers by **people you follow**. You keep what matters in **Collections**, read and annotate the PDFs, write Markdown notes and export citations. Two desktop widgets show the week's news and your reading list.
+A free, non-commercial app for Mac (and iPad) for keeping up with the literature. It collects each week's **Nature**, **Science** and **Cell** issues, recent **PubMed** papers and **bioRxiv** preprints on your topics, and papers by **people you follow**. You keep what matters in **Collections**, read and annotate the PDFs, write Markdown notes and export citations. Two desktop widgets show the week's news and your reading list.
 
 ## Features
 
@@ -14,6 +14,7 @@ A free, non-commercial macOS app for keeping up with the literature. It collects
 - **Citations**: details for every collected paper kept on disk (CSL-JSON); copy one citation with a click or export many as RIS, BibTeX, or Nature, Cell, Science, APA or NLM reference lists.
 - **Widgets**: this week's news, and your reading list.
 - **Sync**: use it on several Macs through iCloud Drive, Dropbox or any synced folder (no account or server).
+- **iPad**: the same app runs on iPad and syncs through iCloud Drive. Write on PDFs with the Apple Pencil (saved as ordinary PDF annotations) and add handwriting to your notes.
 
 ## Install
 
@@ -22,6 +23,8 @@ A free, non-commercial macOS app for keeping up with the literature. It collects
 3. The app isn't notarized by Apple, so the first time: right-click it in Applications → **Open** → **Open**. (Or try to open it, then go to **System Settings → Privacy & Security** and click **Open Anyway**.)
 
 Requires macOS 26 or later.
+
+**iPad** (iPadOS 26 or later): there's no download yet. Build it from source in Xcode onto your iPad (see below); with a free Apple account the app has to be reinstalled every 7 days.
 
 ## Getting started
 
@@ -36,7 +39,7 @@ A short visual welcome appears on first launch (folder, journals and topics, the
 
 ## Using two Macs
 
-Keep an iMac and a MacBook (or more Macs) the same: put your Weekly Papers folder in iCloud Drive, Dropbox or another sync service, choose it on each Mac and turn on **Settings → Sync**. Collections, labels, reading list and settings sync through the folder; PDFs with highlights, notes and citations are already files in it. Step-by-step instructions: [SYNC.md](SYNC.md).
+Keep an iMac and a MacBook (or more Macs) the same: put your Weekly Papers folder in iCloud Drive, Dropbox or another sync service, choose it on each Mac and turn on **Settings → Sync**. Collections, labels, reading list and settings sync through the folder; PDFs with highlights, notes and citations are already files in it. Step-by-step instructions: [SYNC.md](SYNC.md), including [using an iPad](SYNC.md#using-an-ipad).
 
 ## Data sources
 
@@ -47,6 +50,8 @@ Your API key and library session cookies are stored in your Keychain. Nothing is
 ## Building from source
 
 Open `WeeklyPapers.xcodeproj` in Xcode 26 or later. The app and widget share an App Group, so to build under your own Apple ID change the signing team and the App Group identifier (in the entitlements files in `Config/` and in `Shared/`) to your own.
+
+**On an iPad:** connect it, choose it as the run destination in Xcode and press Run. The iPad build uses its own App Group (`group.com.weeklypapers.app`, in `Config/App-iOS.entitlements` and `Config/Widget-iOS.entitlements`); change it to your own as well. On the iPad, trust the developer once in **Settings → General → VPN & Device Management**.
 
 `SPEC.md` describes how every feature works.
 

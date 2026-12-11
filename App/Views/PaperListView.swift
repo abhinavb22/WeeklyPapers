@@ -3,6 +3,7 @@ import SwiftUI
 struct PaperListView: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     let item: SidebarItem
     let search: String
     @Bindable var filters: ListFilters
@@ -63,9 +64,10 @@ struct PaperListView: View {
         if filters.noLabel {
             list = list.filter { library.labels(of: $0).isEmpty }
         } else if !chosen.isEmpty {
+            // A group matches papers with any label inside it.
             list = list.filter { p in
-                let has = Set(library.labels(of: p))
-                return filters.labelsMatchAll ? chosen.isSubset(of: has) : !chosen.isDisjoint(with: has)
+                filters.labelsMatchAll ? chosen.allSatisfy { library.paper(p, isIn: $0) }
+                                       : chosen.contains { library.paper(p, isIn: $0) }
             }
         }
         return list.map { Entry(paper: $0, dimmed: false) }
@@ -155,9 +157,9 @@ struct PaperListView: View {
         .background(Palette.page)
         .environment(\.tourRowID, all.first?.paper.id)   // the row the ? tour points at
         .navigationTitle(title)
-        .navigationSubtitle(subtitle)
+        .platformSubtitle(subtitle)
         .toolbar {
-            if item == .collections {
+            if item == .collections && Platform.isMac {
                 ToolbarItem {
                     Button { showCitationExport = true } label: { Label("Export Citations…", systemImage: "quote.opening") }
                         .help("Export citations for the papers shown (or all of Collections) as RIS or BibTeX for EndNote, Zotero and others, or as a Nature, Cell, Science, APA or NLM reference list")
@@ -166,9 +168,11 @@ struct PaperListView: View {
             }
             ToolbarItem { TourButton(tour: Tours.forList(item)) }
         }
+        #if os(macOS)
         .sheet(isPresented: $showCitationExport) {
             CitationExportSheet(shown: all.map(\.paper), all: library.allCollected) { showCitationExport = false }
         }
+        #endif
         .newLabelAlert(isPresented: $showNewLabel, paper: newLabelFor)
         .renameLabelAlert($renamingLabel)
         .onChange(of: library.labels) { _, labels in filters.labels.formIntersection(labels) }
@@ -294,7 +298,7 @@ struct PaperListView: View {
             HStack {
                 Label(note, systemImage: "text.alignleft").foregroundStyle(.secondary)
                 Spacer()
-                SettingsLink { Text("Open Settings") }
+                SettingsButton { Text("Open Settings") }
             }
         }
     }
@@ -326,11 +330,11 @@ struct PaperListView: View {
     }
 
     @ViewBuilder private func menu(for p: Paper) -> some View {
-        Button("Open") { openWindow(id: "reader", value: p.id) }
+        Button("Open") { openPaper(p.id) }
         Button(library.isCollected(p) ? "Remove from Collections…" : "Add to Collections") { toggleCollected(p) }
         if !library.isSaved(p) {
             if library.readableFile(for: p) == nil && !p.journal.allowsBackgroundDownload {
-                Button("Save File…") { openWindow(id: "reader", value: p.id) }   // fetched through the regular browser first
+                Button("Save File…") { openPaper(p.id) }   // fetched through the regular browser first
             } else {
                 Button("Save File") { Task { await library.saveFile(p) } }
             }
@@ -341,16 +345,15 @@ struct PaperListView: View {
             }
         }
         if let file = library.readableFile(for: p) {
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+            Button("Show in Finder") { Platform.reveal([file]) }
         }
         Button("Add Supplementary Files…") { library.chooseSupplements(for: p) }
         if !library.supplementFiles(for: p).isEmpty {
             Button("Show Supplementary Files in Finder") { library.showSupplements(of: p) }
         }
-        Button("Open on \(p.journal.publisherSite)") { NSWorkspace.shared.open(p.articleURL) }
+        Button("Open on \(p.journal.publisherSite)") { Platform.open(p.articleURL) }
         Button("Copy link") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(p.articleURL.absoluteString, forType: .string)
+            Platform.copy(p.articleURL.absoluteString)
         }
         if EmailPaper.isAvailable {
             Button("Email…") { EmailPaper.compose(p, file: library.readableFile(for: p), openAccess: library.isOpenAccess(p)) }
@@ -387,7 +390,7 @@ struct TopicFilterBar: View {
                     Button("Show all") { selected = [] }.buttonStyle(.borderless)
                 }
                 Spacer(minLength: 16)
-                SettingsLink { Label("Edit topics", systemImage: "slider.horizontal.3") }
+                SettingsButton(tab: .filters) { Label("Edit topics", systemImage: "slider.horizontal.3") }
                     .buttonStyle(.borderless)
             }
             .padding(.horizontal, 16)
@@ -435,7 +438,7 @@ struct PeopleFilterBar: View {
                     Button("Show all") { selected = [] }.buttonStyle(.borderless)
                 }
                 Spacer(minLength: 16)
-                SettingsLink { Label("Edit people", systemImage: "slider.horizontal.3") }
+                SettingsButton(tab: .people) { Label("Edit people", systemImage: "slider.horizontal.3") }
                     .buttonStyle(.borderless)
             }
             .padding(.horizontal, 16)
@@ -469,6 +472,7 @@ struct ChipToggleStyle: ToggleStyle {
 struct PaperRow: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     @State private var expanded = false
     @State private var hoveringTitle = false
     @State private var hoveringRow = false
@@ -542,20 +546,20 @@ struct PaperRow: View {
                         .font(Palette.titleFont(17))   // New York unless changed in Settings → Appearance
                         .foregroundStyle(hoveringTitle ? Color.accentColor : Palette.title)
                         .underline(hoveringTitle, color: .accentColor)
-                        .pointerStyle(.link)
+                        .linkPointer()
                         .onHover { hoveringTitle = $0 }
                         .textSelection(.enabled)   // drag to select; a click still opens the paper
-                        .simultaneousGesture(TapGesture().onEnded { openWindow(id: "reader", value: paper.id) })
+                        .simultaneousGesture(TapGesture().onEnded { openPaper(paper.id) })
                         .help("Open the paper")
                     // Collections: show the PDF in Finder (Papers/ copy, or the tmp/ one if not saved).
                     if !weekly, let file = library.readableFile(for: paper) {
-                        Button { NSWorkspace.shared.activateFileViewerSelecting([file]) } label: {
+                        Button { Platform.reveal([file]) } label: {
                             Image(systemName: "folder")
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(Palette.authors)
                         }
                         .buttonStyle(.borderless)
-                        .pointerStyle(.link)
+                        .linkPointer()
                         .quietAction(active: false, hovered: hoveringRow)
                         .help("Open in Finder")
                     }
@@ -919,7 +923,7 @@ struct CopyCitationButton: View {
                 .frame(width: 14)
         }
         .buttonStyle(.borderless)
-        .pointerStyle(.link)
+        .linkPointer()
         .quietAction(active: copied, hovered: hovered)
         .help("Copy the citation (\(style.shortTitle); change it in the Citations menu)")
     }
@@ -947,7 +951,7 @@ struct DOIButton: View {
     }
 
     var body: some View {
-        Button { NSWorkspace.shared.open(url) } label: {
+        Button { Platform.open(url) } label: {
             Text("DOI")
                 .font(.system(size: 10, weight: .bold, design: .rounded))
                 .foregroundStyle(Palette.abstract)
@@ -955,7 +959,7 @@ struct DOIButton: View {
                 .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Palette.abstract.opacity(0.7), lineWidth: 1))
                 .contentShape(Rectangle())
         }
-        .pointerStyle(.link)
+        .linkPointer()
         .quietAction(active: false, hovered: hovered)
         .help(paper.doi.isEmpty ? "Open the paper on \(paper.journal.publisherSite) (no DOI)" : "Open the paper online: doi.org/\(paper.doi)")
     }

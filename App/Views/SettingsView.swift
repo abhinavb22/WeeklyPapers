@@ -16,7 +16,9 @@ struct SettingsView: View {
             Tab("Sync", systemImage: "arrow.triangle.2.circlepath", value: SettingsTab.sync) { SyncSettings() }
             Tab("Guide", systemImage: "book", value: SettingsTab.guide) { GuideSettings() }
         }
+        #if os(macOS)
         .frame(width: 600, height: 560)
+        #endif
         .onChange(of: library.settings.excludedFields) { _, _ in library.publishWidget(); library.startAutoDownloads() }
         .onChange(of: library.settings.topics) { _, _ in library.publishWidget() }
     }
@@ -113,6 +115,7 @@ private struct DataSettings: View {
 private struct DownloadSettings: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     @State private var proxyDraft = ""
 
     var body: some View {
@@ -127,8 +130,7 @@ private struct DownloadSettings: View {
                         .help("Opens a page in your browser with the button to drag to the favourites bar")
                 }
                 Button("Copy Bookmark Address") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(Bookmarklet.href, forType: .string)
+                    Platform.copy(Bookmarklet.href)
                 }
                 .help("For pasting as a bookmark's address by hand (Edit Address)")
             }
@@ -137,7 +139,7 @@ private struct DownloadSettings: View {
                 Picker("Fetch into tmp", selection: $settings.downloadLevel) {
                     ForEach(DownloadLevel.allCases) { Text($0.title).tag($0) }
                 }
-                .pickerStyle(.radioGroup)
+                .radioPicker()
 
                 PaperSelectionEditor(title: "Which papers", selection: $settings.downloadSelection, topics: settings.topics)
                 Text("Automatic downloads go to tmp and cover Nature's open-access papers only: Science and Cell check that a real browser is asking, so their PDFs come through your browser. Nothing goes to saved until you press “Save file”.")
@@ -179,7 +181,7 @@ private struct DownloadSettings: View {
                 }
                 HStack {
                     Button("Get this Cell issue…") { library.getFullIssue() }
-                    Button("Show folder") { NSWorkspace.shared.open(library.fullIssuesFolder) }
+                    Button("Show folder") { Platform.open(library.fullIssuesFolder) }
                     Spacer()
                     Button("Delete now", role: .destructive) { library.deleteAllFullIssues() }
                         .disabled(library.fullIssueBundles.isEmpty)
@@ -249,7 +251,7 @@ private struct DownloadSettings: View {
 
     private func show(_ folder: URL) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(folder)
+        Platform.open(folder)
     }
 
     private func chooseFolder() { library.chooseFolder() }
@@ -259,6 +261,16 @@ private struct DownloadSettings: View {
 
 private struct FilterSettings: View {
     @Environment(Library.self) private var library
+
+    /// A binding to one field of a topic, found by id each time (safe after the topic is removed).
+    private func topicBinding<T>(_ id: UUID, _ key: WritableKeyPath<TopicGroup, T>, default value: T) -> Binding<T> {
+        Binding(
+            get: { library.settings.topics.first { $0.id == id }?[keyPath: key] ?? value },
+            set: { new in
+                guard let i = library.settings.topics.firstIndex(where: { $0.id == id }) else { return }
+                library.settings.topics[i][keyPath: key] = new
+            })
+    }
 
     var body: some View {
         @Bindable var settings = library.settings
@@ -287,27 +299,24 @@ private struct FilterSettings: View {
             }
 
             Section {
-                ForEach($settings.topics) { $topic in
+                // Rows bind by topic id, not by position: a binding into the array by index crashes
+                // when a topic is removed while its text field is still on screen.
+                ForEach(settings.topics) { topic in
                     HStack {
-                        TextField("Name", text: $topic.name).frame(width: 130)
-                        TextField("Keywords", text: $topic.keywords, prompt: Text("e.g. mitochondri*, mtDNA"))
-                        Toggle("PubMed", isOn: Binding(
-                            get: { topic.usesPubMed },
-                            set: { topic.includePubMed = $0 }))
-                            .toggleStyle(.checkbox)
+                        TextField("Name", text: topicBinding(topic.id, \.name, default: "")).frame(width: 130)
+                        TextField("Keywords", text: topicBinding(topic.id, \.keywords, default: ""), prompt: Text("e.g. mitochondri*, mtDNA"))
+                        Toggle("PubMed", isOn: topicBinding(topic.id, \.usesPubMedSetting, default: true))
+                            .checkboxToggle()
                             .labelsHidden()
                             .help("Also find this topic's papers on PubMed (chosen journals, last 7 days)")
-                        Toggle("bioRxiv", isOn: Binding(
-                            get: { topic.usesBioRxiv },
-                            set: { topic.includeBioRxiv = $0 }))
-                            .toggleStyle(.checkbox)
+                        Toggle("bioRxiv", isOn: topicBinding(topic.id, \.usesBioRxivSetting, default: true))
+                            .checkboxToggle()
                             .labelsHidden()
                             .help("Also find this topic's preprints on bioRxiv (last 7 days)")
                         Button(role: .destructive) {
-                            // Read the id first: reading `topic` (a binding into the list) while
-                            // removing from the same list is a simultaneous-access crash.
                             let id = topic.id
-                            settings.topics.removeAll { $0.id == id }
+                            // Next turn of the run loop, so the row's fields let go of it first.
+                            DispatchQueue.main.async { library.settings.topics.removeAll { $0.id == id } }
                         } label: { Image(systemName: "minus.circle") }
                         .buttonStyle(.borderless)
                     }
@@ -329,6 +338,9 @@ private struct FilterSettings: View {
 
 private struct AppearanceSettings: View {
     @AppStorage(TitleFont.key) private var choice = TitleFont.charter.rawValue
+    #if os(iOS)
+    @AppStorage(PDFInk.fingerKey) private var fingerDrawing = false
+    #endif
 
     var body: some View {
         Form {
@@ -342,13 +354,23 @@ private struct AppearanceSettings: View {
                         .tag(f.rawValue)
                     }
                 }
-                .pickerStyle(.radioGroup)
+                .radioPicker()
             } header: {
                 Text("Paper titles")
             } footer: {
-                Text("All of these come with macOS. The lists update straight away.")
+                Text("All of these come with \(Platform.isMac ? "macOS" : "iPadOS"). The lists update straight away.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            #if os(iOS)
+            Section {
+                Toggle("Draw with a finger too", isOn: $fingerDrawing)
+            } header: {
+                Text("Apple Pencil")
+            } footer: {
+                Text("Off: only the Pencil writes on PDFs and in handwriting, so fingers scroll and zoom. On: fingers draw as well.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            #endif
         }
         .formStyle(.grouped)
     }
@@ -378,7 +400,7 @@ private struct WidgetSettings: View {
                 Picker("Summary", selection: $settings.summarySource) {
                     ForEach(SummarySource.allCases) { Text($0.title).tag($0) }
                 }
-                .pickerStyle(.radioGroup)
+                .radioPicker()
 
                 if settings.summarySource == .ai {
                     if let reason = Summarizer.unavailableReason {
@@ -447,7 +469,7 @@ private struct PaperSelectionEditor: View {
                 }
             }
         }
-        .toggleStyle(.checkbox)
+        .checkboxToggle()
     }
 }
 
@@ -483,7 +505,7 @@ private struct PubMedSettings: View {
                                     set: { on in
                                         if on { settings.pubmedJournalsOff.remove(journal) } else { settings.pubmedJournalsOff.insert(journal) }
                                     }))
-                                    .toggleStyle(.checkbox)
+                                    .checkboxToggle()
                             }
                         } label: {
                             let on = group.journals.filter { !settings.pubmedJournalsOff.contains($0) }.count
@@ -587,7 +609,7 @@ private struct PeopleSettings: View {
                     Text("Europe PMC").tag(false)
                     Text("Europe PMC + OpenAlex").tag(true)
                 }
-                .pickerStyle(.radioGroup)
+                .radioPicker()
             } header: {
                 Text("People with an ORCID iD")
             } footer: {
@@ -647,7 +669,7 @@ private struct PeopleSettings: View {
                                     .tag(Optional(c.orcid))
                             }
                         }
-                        .pickerStyle(.radioGroup)
+                        .radioPicker()
                     }
                 }
             } header: {

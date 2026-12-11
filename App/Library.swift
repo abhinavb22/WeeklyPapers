@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 import Observation
 import WebKit
@@ -709,7 +713,7 @@ final class Library {
 
     func setDownloadFolder(_ url: URL) {
         let previous = accessedFolder == nil && Self.legacyFolderInUse == nil ? Self.internalFolder : nil
-        settings.folderBookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        settings.folderBookmark = try? url.bookmarkData(options: Self.bookmarkOptions, includingResourceValuesForKeys: nil, relativeTo: nil)
         accessedFolder?.stopAccessingSecurityScopedResource()
         accessedFolder = nil
         startFolderAccess()
@@ -742,6 +746,7 @@ final class Library {
         try? fm.removeItem(at: source)
     }
 
+    #if os(macOS)
     /// Asks for the folder (first launch, or before the first "Save file"). Returns false if cancelled.
     @discardableResult
     func chooseFolder() -> Bool {
@@ -760,14 +765,53 @@ final class Library {
         offerToJoinSync()   // another Mac already syncs through this folder
         return true
     }
+    #else
+    /// On iPad the folder is picked in a Files sheet (ContentView shows it), so this only asks for it.
+    /// Returns false: whatever needed the folder is tried again once it's chosen.
+    @discardableResult
+    func chooseFolder() -> Bool {
+        Task {
+            if let url = await Platform.pickFolder() { await useChosenFolder(url) }
+        }
+        return false
+    }
+
+    /// The folder picked in the Files sheet: resume from its backup if asked, then use it.
+    func useChosenFolder(_ url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        if let backup = restorableBackup(in: url) {
+            let choice = await Platform.ask(Self.restoreTitle, Self.restoreMessage(backup), buttons: ["Resume", "Start Fresh"])
+            if choice == 0 {
+                restore(backup, from: url)
+                _ = await Platform.ask("Restored", "Close Weekly Papers and open it again to finish (swipe it away in the app switcher).", buttons: ["OK"])
+                return
+            }
+            keepPreviousBackup(in: url)
+        }
+        setDownloadFolder(url)
+        startAutoDownloads()
+        if let q = joinSyncQuestion(), await Platform.ask(q.title, q.message, buttons: ["Turn On Sync", "Not Now"]) == 0 {
+            setSyncEnabled(true)
+        }
+    }
+    #endif
+
+    #if os(macOS)
+    static let bookmarkOptions: URL.BookmarkCreationOptions = .withSecurityScope
+    static let resolveOptions: URL.BookmarkResolutionOptions = .withSecurityScope
+    #else
+    static let bookmarkOptions: URL.BookmarkCreationOptions = []
+    static let resolveOptions: URL.BookmarkResolutionOptions = []
+    #endif
 
     private func startFolderAccess() {
         guard let data = settings.folderBookmark else { return }
         var stale = false
-        guard let url = try? URL(resolvingBookmarkData: data, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale),
+        guard let url = try? URL(resolvingBookmarkData: data, options: Self.resolveOptions, relativeTo: nil, bookmarkDataIsStale: &stale),
               url.startAccessingSecurityScopedResource() else { return }
         accessedFolder = url
-        if stale { settings.folderBookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) }
+        if stale { settings.folderBookmark = try? url.bookmarkData(options: Self.bookmarkOptions, includingResourceValuesForKeys: nil, relativeTo: nil) }
     }
 
     // MARK: - Saved files and tmp copies
@@ -775,7 +819,7 @@ final class Library {
     /// The paper's PDF in Papers/, if the user saved it.
     func savedFile(for p: Paper) -> URL? {
         let url = papersFolder.appendingPathComponent(p.suggestedFileName)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        return Coordinated.exists(url) ? url : nil
     }
 
     func isSaved(_ p: Paper) -> Bool { savedFile(for: p) != nil }

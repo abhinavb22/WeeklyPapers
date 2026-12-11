@@ -1,5 +1,11 @@
 import SwiftUI
+
+#if os(macOS)
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import UniformTypeIdentifiers
 
 /// Collections → Export Citations: choose papers (those shown with the current filters, or all of
@@ -36,8 +42,8 @@ struct CitationExportSheet: View {
             HStack {
                 Text("\(selected.count) of \(papers.count) selected").font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                Button("Select All") { chosen = Set(papers.map(\.id)) }.buttonStyle(.link)
-                Button("Select None") { chosen = [] }.buttonStyle(.link)
+                Button("Select All") { chosen = Set(papers.map(\.id)) }.linkButton()
+                Button("Select None") { chosen = [] }.linkButton()
             }
 
             List(papers) { p in
@@ -50,7 +56,7 @@ struct CitationExportSheet: View {
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
-                .toggleStyle(.checkbox)
+                .checkboxToggle()
             }
             .listStyle(.bordered(alternatesRowBackgrounds: true))
             .frame(minHeight: 220)
@@ -133,3 +139,4 @@ struct CitationExportSheet: View {
         }
     }
 }
+#endif

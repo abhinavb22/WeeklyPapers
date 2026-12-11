@@ -558,6 +558,9 @@ struct TopicGroup: Codable, Identifiable, Hashable {
     var includeBioRxiv: Bool? = nil  // nil counts as on
     var usesPubMed: Bool { includePubMed ?? true }
     var usesBioRxiv: Bool { includeBioRxiv ?? true }
+    /// Settable forms of the two switches (for the Filters tab).
+    var usesPubMedSetting: Bool { get { usesPubMed } set { includePubMed = newValue } }
+    var usesBioRxivSetting: Bool { get { usesBioRxiv } set { includeBioRxiv = newValue } }
 
     var terms: [String] {
         keywords.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }

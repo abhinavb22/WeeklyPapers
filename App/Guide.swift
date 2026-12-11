@@ -16,6 +16,12 @@ struct GuideSection: Hashable {
 }
 
 enum Guide {
+    #if os(macOS)
+    private static let widgetsHowTo = "Right-click the desktop → **Edit Widgets** → search **Weekly Papers** (news and your reading list)."
+    #else
+    private static let widgetsHowTo = "Touch and hold the Home Screen → **Edit** → **Add Widget** → search **Weekly Papers** (news and your reading list)."
+    #endif
+
     /// The first-launch quick start: the few things to set up before using the app.
     static let quickStart: [(symbol: String, title: String, text: String)] = [
         ("folder", "Choose your folder",
@@ -29,7 +35,7 @@ enum Guide {
         ("person.2", "Follow people (optional)",
          "**Settings → People**: add researchers by name; **Find ORCID** makes matching exact."),
         ("rectangle.on.rectangle", "Add the widgets",
-         "Right-click the desktop → **Edit Widgets** → search **Weekly Papers** (news and your reading list)."),
+         widgetsHowTo),
     ]
 
     static let topics: [GuideTopic] = [
@@ -119,8 +125,14 @@ enum Guide {
                         "Type a name: an existing label gets ticked, a new one is created. Press Return.",
                         "Use **No label** in the filter bar to find papers that still need one.",
                     ]),
+                    GuideSection(heading: "Groups", points: [
+                        "Type **Group:Label** to put a label in a group, like **People:Vamsi Mootha** or **OxPhos:Complex-I**. Groups can go several levels deep.",
+                        "Filtering by a group shows the papers in it and in every label inside it.",
+                        "In **+ Filter → Manage…**, tick labels and click **Group…** to put them in a group: with ETC, OxPhos:Complex-I becomes ETC:OxPhos:Complex-I. **Ungroup** moves the labels inside up a level; **Rename…** can move a label by changing its group part.",
+                        "On disk each group is a folder, with a subfolder for each label inside it: Collections/People/Vamsi Mootha/.",
+                    ]),
                     GuideSection(heading: "Managing labels", points: [
-                        "Right-click a label chip: **Rename…**, **Show in Finder**, **Export as ZIP…**, **Delete Label** (papers and PDFs stay).",
+                        "Right-click a label chip: **Rename or Move…**, **Put in a Group…**, **Show in Finder**, **Export as ZIP…**, **Manage Labels…**, **Delete** (papers and PDFs stay).",
                         "For saved papers, each label is a folder in **Collections/** with aliases to the PDFs in Papers/, so you can browse them in Finder.",
                     ]),
                    ]),
@@ -163,14 +175,14 @@ enum Guide {
                    intro: "The reader shows the PDF with your highlights, comments and notes.",
                    sections: [
                     GuideSection(heading: "Reading", points: [
-                        "**Page** shows whole pages; **Column** zooms so one text column fills the pane, starting on the left. Click Column again to refit after zooming.",
+                        "**Page** (the page icon) shows whole pages; **Column** (the page split in two) zooms so one text column fills the pane, starting on the left. Click Column again to refit after zooming.",
                         "Zoom with pinch, ⌘-scroll or ⌘+ / ⌘−; ⌘0 fits again.",
                         "⌘` switches between paper windows and the main window; ⌘1 brings the main window back, even after you've closed it.",
                         "**Add PDF Pane** opens another view of the same paper (up to three panes with the notes). The layout button arranges them: side by side, stacked, or three-pane layouts; **Rotate Panes** swaps places. Drag a divider to resize.",
                     ]),
                     GuideSection(heading: "Marking up", points: [
                         "Select text, then right-click → **Highlight**, **Underline** or **Add Comment…** (or use the toolbar). Marks are saved into the PDF.",
-                        "The comments pane lists comments beside the text.",
+                        "**Comments & Highlights** opens one pane beside the PDF. **Comments** shows each comment next to its text; **All Marks** lists every highlight, underline, comment and drawing — click one to jump to it.",
                     ]),
                     GuideSection(heading: "Notes", points: [
                         "**Notes** (⇧⌘N) opens a Markdown note for the paper, saved as *Notes/<paper>.md*, ready for Obsidian.",
@@ -282,6 +294,31 @@ enum Guide {
                         "Label folders hold Finder aliases. They open on both Macs when your user name is the same on both; the labels themselves always sync.",
                         "A Mac you no longer use: **Settings → Sync → Forget**.",
                         "Turning sync off keeps everything as it is on this Mac; it just stops sharing changes.",
+                    ]),
+                   ]),
+
+        GuideTopic(id: "ipad", title: "iPad & Apple Pencil", symbol: "applepencil",
+                   intro: "The same app runs on an iPad. It joins your Macs through the same folder, so you can read and annotate papers and write notes, by hand too, on the iPad.",
+                   sections: [
+                    GuideSection(heading: "Setting it up", points: [
+                        "Your Weekly Papers folder has to be in **iCloud Drive**: the iPad can't reach a folder that's only on a Mac. Move it there on the Mac first (see **Using two Macs**).",
+                        "On the iPad, choose the folder when the app asks (or in **Settings → Downloads → Choose…**): in Files, open **iCloud Drive** and select the Weekly Papers folder.",
+                        "Turn on sync when the app asks, then add your Springer key and library access on the iPad too.",
+                    ]),
+                    GuideSection(heading: "Writing on PDFs", points: [
+                        "In the reader, tap **Pencil** to write on the pages. Apple's tools appear: pen, marker, eraser, lasso and ruler.",
+                        "Only the Pencil draws, so your fingers still scroll and zoom. To draw with a finger, turn it on in **Settings → Appearance**.",
+                        "Tap **Pencil** again, or close the paper, to save. Your writing is saved into the PDF as ordinary annotations, so it shows on your Macs, in Preview and in other PDF apps, and appears as **Drawing** in the marks list. Tap **Pencil** later to change it.",
+                        "Highlight, underline and comment work as on the Mac: select text, then choose from the menu, or turn on a tool first.",
+                    ]),
+                    GuideSection(heading: "Handwriting in notes", points: [
+                        "In a note, **+ → Handwriting** opens a page to write or draw on. **Done** puts it in the note as a picture.",
+                        "Tap the picture later to change it. It's saved in **Notes/attachments/** as a picture (which your Macs and Obsidian show) plus a .drawing file that keeps it editable.",
+                        "You can also write with the Pencil straight into the text: iPadOS turns it into typing (Scribble).",
+                    ]),
+                    GuideSection(heading: "Mac only for now", points: [
+                        "Imports, citation export, Cell full issues, extra PDF panes and layouts, single-column view, notes in their own window, PDF export of notes and the page tours.",
+                        "Don't edit the same note or PDF on the iPad and a Mac at the same moment: the sync service may keep two copies.",
                     ]),
                    ]),
     ]

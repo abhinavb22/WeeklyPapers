@@ -1,5 +1,10 @@
 import Foundation
+import UniformTypeIdentifiers
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 
 /// Citation details for every paper in Collections, kept on disk as CSL-JSON (the format Zotero, Mendeley
 /// and citation processors use) in <Weekly Papers folder>/Citations/citations.json. Filled from the DOI
@@ -294,8 +299,10 @@ enum CitationFormat: String, CaseIterable, Identifiable {
 
     /// Puts citations on the clipboard: styles as rich text (italic journals) plus plain text.
     @MainActor func copyToClipboard(_ records: [CitationRecord]) {
+        #if os(macOS)
         let pb = NSPasteboard.general
         pb.clearContents()
+        #endif
         if isStyle {
             var attr = formatted(records)
             // One citation: no "1." and no trailing new line.
@@ -307,12 +314,17 @@ enum CitationFormat: String, CaseIterable, Identifiable {
                 while m.string.hasSuffix("\n") { m.deleteCharacters(in: NSRange(location: m.length - 1, length: 1)) }
                 attr = m
             }
-            if let rtf = try? attr.data(from: NSRange(location: 0, length: attr.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
-                pb.setData(rtf, forType: .rtf)
-            }
+            let rtf = try? attr.data(from: NSRange(location: 0, length: attr.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+            #if os(macOS)
+            if let rtf { pb.setData(rtf, forType: .rtf) }
             pb.setString(attr.string, forType: .string)
+            #else
+            var item: [String: Any] = [UTType.utf8PlainText.identifier: attr.string]
+            if let rtf { item[UTType.rtf.identifier] = rtf }
+            UIPasteboard.general.items = [item]
+            #endif
         } else {
-            pb.setString(text(records), forType: .string)
+            Platform.copy(text(records))
         }
     }
     var fileExtension: String {
@@ -424,10 +436,9 @@ enum CitationWriter {
     // MARK: Styled reference lists
 
     static func styled(_ records: [CitationRecord], style: CitationFormat, size: CGFloat) -> NSAttributedString {
-        let font = NSFont(name: "Times New Roman", size: size) ?? .systemFont(ofSize: size)
-        let fm = NSFontManager.shared
-        let italic = fm.convert(font, toHaveTrait: .italicFontMask)
-        let bold = fm.convert(font, toHaveTrait: .boldFontMask)
+        let font = PlatformFont(name: "Times New Roman", size: size) ?? .systemFont(ofSize: size)
+        let italic = font.adding(italic: true)
+        let bold = font.adding(bold: true)
         let numbered = style == .nature || style == .science || style == .nlm
         // Author–year styles are listed alphabetically; numbered ones in the order given.
         let list = numbered ? records : records.sorted {

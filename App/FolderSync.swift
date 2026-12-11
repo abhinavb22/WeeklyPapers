@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 import os
 
@@ -33,7 +37,7 @@ extension Library {
         return id
     }
 
-    static var syncDeviceName: String { Host.current().localizedName ?? "This Mac" }
+    static var syncDeviceName: String { Platform.deviceName }
 
     func syncFolder(in root: URL) -> URL {
         AppBackup.folder(in: root).appendingPathComponent(Self.syncFolderName, isDirectory: true)
@@ -234,7 +238,7 @@ extension Library {
             if newCollected != collected { collected = newCollected }
             collectionAdded = added
             collectionRemovals = removals
-            labels = Array(Set(newLabels)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            labels = Self.sortedLabels(newLabels)
             labelMembers = members
             storeCollection()
             refreshLabels()
@@ -400,16 +404,25 @@ extension Library {
         syncPeers.removeAll { $0.id == peer.id }
     }
 
+    /// The question asked after choosing a folder other devices already sync through (nil: nothing to ask).
+    func joinSyncQuestion() -> (title: String, message: String)? {
+        guard !syncEnabled else { return nil }
+        let names = syncPeerNames(in: downloadFolder)
+        guard !names.isEmpty else { return nil }
+        return ("Sync with \(ListFormatter.localizedString(byJoining: names))?",
+                "This folder is already synced with another device. Turn on sync so your Collections, labels, reading list, Come back later / Dismissed and settings are the same on both.\n\nThe first time, the two devices' Collections are combined; where both have a different setting, the other device's is kept.")
+    }
+
+    #if os(macOS)
     /// After choosing a folder another Mac syncs through: offer to sync this Mac too.
     func offerToJoinSync() {
-        guard !syncEnabled else { return }
-        let names = syncPeerNames(in: downloadFolder)
-        guard !names.isEmpty else { return }
+        guard let q = joinSyncQuestion() else { return }
         let alert = NSAlert()
-        alert.messageText = "Sync with \(ListFormatter.localizedString(byJoining: names))?"
-        alert.informativeText = "This folder is already synced with another Mac. Turn on sync so your Collections, labels, reading list, Come back later / Dismissed and settings are the same on both.\n\nThe first time, the two Macs' Collections are combined; where both have a different setting, the other Mac's is kept."
+        alert.messageText = q.title
+        alert.informativeText = q.message
         alert.addButton(withTitle: "Turn On Sync")
         alert.addButton(withTitle: "Not Now")
         if alert.runModal() == .alertFirstButtonReturn { setSyncEnabled(true) }
     }
+    #endif
 }

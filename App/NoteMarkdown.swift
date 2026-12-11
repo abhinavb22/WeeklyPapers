@@ -1,5 +1,9 @@
 import Foundation
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 
 /// The Markdown of a note split into blocks, shared by the Reading view, the Live editor (pictures and
 /// tables) and the PDF export. Pictures are files next to the note (Notes/attachments/), embedded the
@@ -162,45 +166,51 @@ enum NoteMarkdown {
 
     // MARK: Pictures (cached)
 
-    private static let imageCache = NSCache<NSString, NSImage>()
+    private static let imageCache = NSCache<NSString, PlatformImage>()
 
-    static func loadImage(_ url: URL) -> NSImage? {
+    static func loadImage(_ url: URL) -> PlatformImage? {
         let mod = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
         let key = "\(url.path)#\(mod)" as NSString
         if let img = imageCache.object(forKey: key) { return img }
-        guard let img = NSImage(contentsOf: url), img.size.width > 0 else { return nil }
+        #if os(macOS)
+        guard let img = PlatformImage(contentsOf: url), img.size.width > 0 else { return nil }
         // Pixel size, not the DPI-scaled point size (screenshots are 144 dpi).
         if let rep = img.representations.first, rep.pixelsWide > 0 {
             let scale = NSScreen.main?.backingScaleFactor ?? 2
-            img.size = NSSize(width: CGFloat(rep.pixelsWide) / scale, height: CGFloat(rep.pixelsHigh) / scale)
+            img.size = CGSize(width: CGFloat(rep.pixelsWide) / scale, height: CGFloat(rep.pixelsHigh) / scale)
         }
+        #else
+        // Shown at pixels ÷ 2, like the Mac (pictures and handwriting are made at 2×).
+        guard let raw = UIImage(contentsOfFile: url.path), let cg = raw.cgImage else { return nil }
+        let img = UIImage(cgImage: cg, scale: 2, orientation: raw.imageOrientation)
+        #endif
         imageCache.setObject(img, forKey: key)
         return img
     }
 
     /// The size a picture is shown at: its own size, the width asked for, or the space available.
-    static func displaySize(_ image: NSImage, requested: CGFloat?, maxWidth: CGFloat, maxHeight: CGFloat = .greatestFiniteMagnitude) -> NSSize {
+    static func displaySize(_ image: PlatformImage, requested: CGFloat?, maxWidth: CGFloat, maxHeight: CGFloat = .greatestFiniteMagnitude) -> CGSize {
         var w = min(requested ?? image.size.width, maxWidth)
         var h = w * image.size.height / max(image.size.width, 1)
         if h > maxHeight { h = maxHeight; w = h * image.size.width / max(image.size.height, 1) }
-        return NSSize(width: max(w, 1).rounded(), height: max(h, 1).rounded())
+        return CGSize(width: max(w, 1).rounded(), height: max(h, 1).rounded())
     }
 
     // MARK: Styled text (PDF export, tables)
 
     struct Style {
-        var font: NSFont
-        var text: NSColor
-        var secondary: NSColor
-        var accent: NSColor
-        var border: NSColor
-        var headerBG: NSColor
-        var codeBG: NSColor
-        var markBG: NSColor
+        var font: PlatformFont
+        var text: PlatformColor
+        var secondary: PlatformColor
+        var accent: PlatformColor
+        var border: PlatformColor
+        var headerBG: PlatformColor
+        var codeBG: PlatformColor
+        var markBG: PlatformColor
     }
 
     /// One line of Markdown with **bold**, *italic*, `code`, ~~strike~~, ==highlight==, links and [[wiki links]].
-    static func inline(_ s: String, style: Style, font: NSFont? = nil, color: NSColor? = nil) -> NSAttributedString {
+    static func inline(_ s: String, style: Style, font: PlatformFont? = nil, color: PlatformColor? = nil) -> NSAttributedString {
         let base = font ?? style.font
         let fg = color ?? style.text
         let wiki = s.replacingOccurrences(of: #"\[\[([^\]|]+)\|([^\]]+)\]\]"#, with: "$2", options: .regularExpression)
@@ -222,18 +232,17 @@ enum NoteMarkdown {
         return out
     }
 
-    private static func markdownRun(_ s: String, base: NSFont, fg: NSColor, style: Style) -> NSAttributedString {
+    private static func markdownRun(_ s: String, base: PlatformFont, fg: PlatformColor, style: Style) -> NSAttributedString {
         guard !s.isEmpty else { return NSAttributedString() }
         let parsed = (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
         let out = NSMutableAttributedString()
-        let fm = NSFontManager.shared
-        for run in parsed.runs {
+                for run in parsed.runs {
             let piece = String(parsed[run.range].characters)
             var font = base
             var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: fg]
             if let intent = run.inlinePresentationIntent {
-                if intent.contains(.stronglyEmphasized) { font = fm.convert(font, toHaveTrait: .boldFontMask) }
-                if intent.contains(.emphasized) { font = fm.convert(font, toHaveTrait: .italicFontMask) }
+                if intent.contains(.stronglyEmphasized) { font = font.adding(bold: true) }
+                if intent.contains(.emphasized) { font = font.adding(italic: true) }
                 if intent.contains(.code) {
                     font = .monospacedSystemFont(ofSize: base.pointSize - 1, weight: .regular)
                     attrs[.backgroundColor] = style.codeBG
@@ -256,19 +265,29 @@ enum NoteMarkdown {
         let table = NSTextTable()
         table.numberOfColumns = columns
         table.collapsesBorders = true
+        #if os(macOS)
         table.layoutAlgorithm = .automaticLayoutAlgorithm
         if fullWidth { table.setContentWidth(100, type: .percentageValueType) }
+        #else
+        table.layoutAlgorithm = .automatic
+        if fullWidth { table.setContentWidth(100, type: .percentage) }
+        #endif
         let out = NSMutableAttributedString()
-        let bold = NSFontManager.shared.convert(style.font, toHaveTrait: .boldFontMask)
+        let bold = style.font.adding(bold: true)
         for (r, row) in ([header] + rows).enumerated() {
             for c in 0..<columns {
                 let block = NSTextTableBlock(table: table, startingRow: r, rowSpan: 1, startingColumn: c, columnSpan: 1)
-                block.setWidth(0.75, type: .absoluteValueType, for: .border)
                 block.setBorderColor(style.border)
+                #if os(macOS)
+                block.setWidth(0.75, type: .absoluteValueType, for: .border)
                 block.setWidth(5, type: .absoluteValueType, for: .padding, edge: .minX)
                 block.setWidth(5, type: .absoluteValueType, for: .padding, edge: .maxX)
                 block.setWidth(3, type: .absoluteValueType, for: .padding, edge: .minY)
                 block.setWidth(3, type: .absoluteValueType, for: .padding, edge: .maxY)
+                #else
+                block.setWidth(0.75, type: .absolute, for: .border)
+                block.setWidth(4, type: .absolute, for: .padding)
+                #endif
                 if r == 0 { block.backgroundColor = style.headerBG }
                 let p = NSMutableParagraphStyle()
                 p.textBlocks = [block]
@@ -282,28 +301,35 @@ enum NoteMarkdown {
         return out
     }
 
-    private static let tableCache = NSCache<NSString, NSImage>()
+    private static let tableCache = NSCache<NSString, PlatformImage>()
 
     /// A table drawn as a picture (Live editor, when the cursor isn't in it).
-    static func tableImage(source: String, header: [String], rows: [[String]], style: Style, maxWidth: CGFloat, key: String) -> NSImage? {
+    static func tableImage(source: String, header: [String], rows: [[String]], style: Style, maxWidth: CGFloat, key: String) -> PlatformImage? {
         let cacheKey = "\(key)#\(Int(maxWidth))#\(source)" as NSString
         if let img = tableCache.object(forKey: cacheKey) { return img }
         let storage = NSTextStorage(attributedString: table(header: header, rows: rows, style: style))
         let lm = NSLayoutManager()
         storage.addLayoutManager(lm)
-        let container = NSTextContainer(size: NSSize(width: maxWidth, height: .greatestFiniteMagnitude))
+        let container = NSTextContainer(size: CGSize(width: maxWidth, height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         lm.addTextContainer(container)
         let glyphs = lm.glyphRange(for: container)
         let used = lm.usedRect(for: container)
         guard used.width > 1, used.height > 1 else { return nil }
-        let size = NSSize(width: ceil(min(used.maxX, maxWidth)) + 1, height: ceil(used.maxY) + 1)
-        let img = NSImage(size: size, flipped: true) { _ in
+        let size = CGSize(width: ceil(min(used.maxX, maxWidth)) + 1, height: ceil(used.maxY) + 1)
+        #if os(macOS)
+        let img = PlatformImage(size: size, flipped: true) { _ in
             _ = storage   // the layout manager only holds its text weakly: keep it alive with the picture
             lm.drawBackground(forGlyphRange: glyphs, at: .zero)
             lm.drawGlyphs(forGlyphRange: glyphs, at: .zero)
             return true
         }
+        #else
+        let img = UIGraphicsImageRenderer(size: size).image { _ in
+            lm.drawBackground(forGlyphRange: glyphs, at: .zero)
+            lm.drawGlyphs(forGlyphRange: glyphs, at: .zero)
+        }
+        #endif
         tableCache.setObject(img, forKey: cacheKey)
         return img
     }

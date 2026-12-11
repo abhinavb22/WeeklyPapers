@@ -1,4 +1,4 @@
-# Weekly Papers — Mac app spec
+# Weekly Papers — Mac and iPad app spec
 
 A Mac app and widget showing the current issues of **Nature**, **Science** (both weekly) and **Cell** (every two
 weeks): research papers, reviews and news. Journals can be switched on/off in Settings → Data.
@@ -639,3 +639,34 @@ Intended to be shared for free, non-commercially.
   only for 10.1101/ DOIs.
 - Settings → Downloads → Browser button: "Set Up…" writes tmp/Add-to-Weekly-Papers.html (drag button +
   steps + the address to paste) and opens it in the default browser; "Copy Bookmark Address".
+
+## iPad (same app, same project)
+
+One target builds for macOS and iPadOS (`SUPPORTED_PLATFORMS = macosx iphoneos iphonesimulator`, `SDKROOT = auto`, device family iPad, iPadOS 26). It's a native iPad build (not Catalyst, not "Designed for iPad"). The widget target builds for both too.
+
+**Platform split**
+- `App/Platform.swift`: type aliases (`PlatformImage`, `PlatformColor`, `PlatformFont`) and shims, so shared code has few `#if`s: `Platform.copy`, `open`, `reveal` (Finder; hidden on iPad), `didBecomeActive`, `deviceName`/`deviceKind`, `ask` (NSAlert / UIAlertController), `pickFiles`/`pickFolder` (NSOpenPanel / document picker), `export` (iPad: document picker in export mode), plus small style helpers.
+- Mac-only files or blocks: `NotesPDF`, `CitationExportSheet`, `DetachedNotes`, `Tour`, Cell full issues (`FullIssues` downloads watching, unzip), Finder aliases for labels, column view and extra PDF panes, the Imports sidebar section.
+- iPad-only code lives in `App/Views/iPad/`: `PDFKitView+iOS.swift` (PDF view, edit-menu Highlight / Underline / Comment, tap-to-erase), `MarkdownEditor+iOS.swift` (UITextView, TextKit 1, the same `MarkdownStyler`), `PDFInk.swift` (Pencil on PDFs), `HandwritingCanvas.swift` (handwriting in notes). The Mac's AppKit views are in `NotesEditor+Mac.swift` and `WebAndPDF+Mac.swift`.
+- Windows: on the Mac `openPaper(id)` opens a reader window; on iPad it shows the reader full screen over the main window (`ReaderPresenter`). Settings is the Settings scene on the Mac and a sheet on iPad (`SettingsButton`, `.showSettings`).
+- App Group: `2535BCAZHN.weeklypapers` on the Mac (unchanged), `group.com.weeklypapers.app` on iPad (iOS requires the `group.` prefix). Each platform's widgets read their own app's data.
+
+**Folder access and files**
+- iPad bookmarks have no `.withSecurityScope`; the folder is chosen in Files and must be in iCloud Drive to sync with the Macs. Choosing a folder offers a restore from its backup, or joining its sync, as on the Mac.
+- `App/Coordinated.swift`: PDF saves (`PDFMarkup.saveNow`) and note reads/writes go through `NSFileCoordinator` on both platforms. On iPad, files not yet downloaded from iCloud (`.name.icloud` placeholders) are downloaded before opening (`Coordinated.ensureDownloaded`).
+- The device appears in `.weeklypapers/sync/` like another Mac, named after the iPad.
+
+**Pencil on PDFs** (`PDFInk`)
+- The Pencil button in the reader turns on drawing: `PDFView.pageOverlayViewProvider` puts a transparent `PKCanvasView` over each visible page, with `PKToolPicker`. Only the Pencil draws unless **Settings → Appearance → Draw with a finger too** (`pencilFingerDrawing`).
+- Leaving Pencil mode, scrolling a page away or closing the paper writes the page's strokes into the PDF, replacing that page's earlier ones (`PDFMarkup.replaceInk`, one undo step "Drawing"):
+  - each stroke → one **ink annotation**: a polyline of the stroke's points (relative to the annotation's bounds), border width = the stroke's average width (a marker's: the larger side of its chisel nib), colour without alpha;
+  - marker strokes are `MarkerInk`, an ink annotation subclass that draws itself at 40% with multiply. PDFKit ignores an ink annotation's opacity (`/CA`, `/ca`) when drawing, but saves a subclass's own drawing as the annotation's appearance, so the Mac, Preview and other apps show markers see-through too (checked: it survives later saves by plain PDFKit).
+  - All are named `wp-ink<session>-<n>`, markers `wp-ink<session>-m<n>` (session = 6 random characters, one per page per save) with author "Weekly Papers". `reloadMarks` groups them by name into one **Drawing** mark; erasing it on either platform removes the whole group.
+- Turning Pencil mode on again hides a page's `wp-ink` annotations and turns them back into strokes (pen, or marker for an `m` name; uniform width), so they can be erased or added to.
+
+**Handwriting in notes**
+- **+ → Handwriting** in a notes editor (iPad) opens `HandwritingSheet`: a white PencilKit page as wide as the sheet, growing as you write.
+- **Done** writes `Notes/attachments/Handwriting <date>.png` (ink rendered in light mode, 2×, on white, from the top down to 24 pt below the last stroke) and `Handwriting <date>.drawing` (`PKDrawing.dataRepresentation()`), and inserts `![[Handwriting <date>.png]]` on its own line.
+- Tapping a picture whose name starts with "Handwriting " (when the cursor isn't on that line) reopens its `.drawing`; saving overwrites the same PNG, so links stay valid. The Mac and Obsidian just show the PNG.
+
+**Not on iPad yet**: Imports, citation export (RIS/BibTeX/lists; copying one citation works), Cell full issues, extra PDF panes and layouts, column view, detached notes, notes PDF export / Add Notes to Paper, page tours, label Finder aliases, Open in Obsidian.

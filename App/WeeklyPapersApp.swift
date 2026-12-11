@@ -5,9 +5,30 @@ struct WeeklyPapersApp: App {
     @State private var library = Library()
 
     var body: some Scene {
+        #if os(macOS)
+        macScenes
+        #else
+        WindowGroup {
+            ContentView()
+                .environment(library)
+                .paperOpener()
+        }
+        .handlesExternalEvents(matching: ["open", "reading-list", "add"])
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button("Refresh Issue") { Task { await library.refresh() } }
+                    .keyboardShortcut("r")
+            }
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    @SceneBuilder private var macScenes: some Scene {
         Window("Weekly Papers", id: "main") {
             ContentView()
                 .environment(library)
+                .paperOpener()
         }
         .defaultSize(width: 1000, height: 720)
         .keyboardShortcut("1", modifiers: .command)   // Window → Weekly Papers (⌘1) reopens or brings it forward (⌘0 is the reader's Fit)
@@ -25,6 +46,7 @@ struct WeeklyPapersApp: App {
             if let paperID {
                 ReaderView(paperID: paperID)
                     .environment(library)
+                    .paperOpener()
             }
         }
         .defaultSize(width: 1200, height: 1000)   // room for the notes half
@@ -34,6 +56,7 @@ struct WeeklyPapersApp: App {
             if let paperID {
                 DetachedNotesView(paperID: paperID)
                     .environment(library)
+                    .paperOpener()
             }
         }
         .defaultSize(width: 640, height: 820)
@@ -44,6 +67,7 @@ struct WeeklyPapersApp: App {
             if let target {
                 ReaderView(paperID: target.paperID, supplementPath: target.path)
                     .environment(library)
+                    .paperOpener()
             }
         }
         .defaultSize(width: 1200, height: 1000)
@@ -61,9 +85,11 @@ struct WeeklyPapersApp: App {
                 .environment(library)
         }
     }
+    #endif
 }
 
 
+#if os(macOS)
 /// Menu bar "Citations" (between View and Window): the style the " button copies citations in.
 struct CitationCommands: Commands {
     @AppStorage(CitationFormat.defaultKey) private var style = CitationFormat.nature
@@ -102,3 +128,4 @@ struct HelpCommands: Commands {
         }
     }
 }
+#endif

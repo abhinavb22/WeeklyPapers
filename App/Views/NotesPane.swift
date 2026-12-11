@@ -1,5 +1,9 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import PDFKit
 
 /// The right half of the reader: a Markdown note for this paper, saved as Notes/<paper>.md.
@@ -8,6 +12,7 @@ import PDFKit
 struct NotesPane: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     @Environment(\.notesCanDetach) private var canDetach
     let paper: Paper
     let markup: PDFMarkup?
@@ -28,6 +33,9 @@ struct NotesPane: View {
     @State private var status: String?
     @State private var hints = HoverHints()
     @State private var bridge = NotesEditorBridge()
+    #if os(iOS)
+    @State private var handwriting: HandwritingTarget?
+    #endif
     /// Tells this editor's saves apart from another window's (see NoteSync).
     @State private var editorID = UUID()
 
@@ -62,6 +70,9 @@ struct NotesPane: View {
         .foregroundStyle(theme.text)
         .background(theme.background)
         .environment(\.colorScheme, theme.scheme)
+        #if os(iOS)
+        .handwritingSheet($handwriting, notesFolder: library.notesFolder, bridge: bridge) { insertBlock($0) }
+        #endif
         .task(id: paper.id) { load() }
         .onDisappear { saveNow() }
         .onChange(of: docking.pendingDock) { _, id in
@@ -70,7 +81,7 @@ struct NotesPane: View {
             saveNow()
             docking.completeDock(paper.id)
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in reloadIfChangedOutside() }
+        .onReceive(NotificationCenter.default.publisher(for: Platform.didBecomeActive)) { _ in reloadIfChangedOutside() }
         .onReceive(NotificationCenter.default.publisher(for: NoteSync.didSave)) { adoptSync($0) }
     }
 
@@ -115,18 +126,23 @@ struct NotesPane: View {
             .frame(maxWidth: .infinity)
             Button { themeChoice = theme.toggled.rawValue } label: {
                 Image(systemName: theme == .night ? "moon.fill" : "sun.max.fill")
-                    .foregroundStyle(theme == .night ? Color(nsColor: theme.nsAccent) : .orange)
+                    .foregroundStyle(theme == .night ? Color(platformColor: theme.nsAccent) : .orange)
             }
             .hoverHint(theme == .night ? "Night theme. Click for day." : "Day theme. Click for night.")
             if detached {
                 Button { docking.requestDock(paper.id) } label: { Image(systemName: "pip.enter") }
                     .hoverHint("Put the notes back into the paper's window (or drag this window onto it)")
             } else if canDetach {
+                #if os(macOS)
                 Button { detach() } label: { Image(systemName: "pip.exit") }
                     .hoverHint("Detach the notes into their own window (drag it back onto the paper to put it back)")
+                #endif
             }
             Menu {
                 Button("Picture…") { insertPicture() }
+                #if os(iOS)
+                Button("Handwriting") { if mode == .reading { mode = .live }; handwriting = HandwritingTarget() }
+                #endif
                 Button("Table") { insertBlock("| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |") }
                 Divider()
                 Text("You can also paste a screenshot or drop a picture into the note.")
@@ -134,6 +150,7 @@ struct NotesPane: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .hoverHint("Insert a picture or a table")
+            #if os(macOS)
             Menu {
                 Button("Export as PDF…") { exportPDF() }
                 Divider()
@@ -145,6 +162,7 @@ struct NotesPane: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .hoverHint("Export the note as a PDF, or add it as pages at the end of the paper's PDF")
+            #endif
             Button { insertQuote() } label: { Image(systemName: "text.quote") }
                 .hoverHint("Add the text selected in the PDF to the note as a quote, with its page number")
                 .disabled(mode == .reading || markup == nil)
@@ -152,7 +170,7 @@ struct NotesPane: View {
                 .hoverHint("Show the note in Finder (Notes folder)")
             if let obsidian = Library.obsidianApp {
                 Button { saveNow(force: true); library.openNoteInObsidian(paper) } label: {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: obsidian.path))
+                    Platform.fileIcon(obsidian)
                         .resizable().interpolation(.high).frame(width: 17, height: 17)
                 }
                     .hoverHint("Open this note in Obsidian (when your folder is an Obsidian vault)")
@@ -219,7 +237,7 @@ struct NotesPane: View {
 
     private func revealInFinder() {
         saveNow(force: true)
-        NSWorkspace.shared.activateFileViewerSelecting([library.noteFile(for: paper)])
+        Platform.reveal([library.noteFile(for: paper)])
     }
 
     // MARK: Pictures, tables, PDF
@@ -236,16 +254,17 @@ struct NotesPane: View {
     }
 
     private func insertPicture() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = true
-        panel.message = "Choose pictures for this note. They're copied into Notes/attachments."
-        guard panel.runModal() == .OK else { return }
-        let names = panel.urls.compactMap { NotesAttachments.copy($0, notesFolder: library.notesFolder) }
-        guard !names.isEmpty else { error = "Couldn't copy the picture into the Notes folder."; return }
-        insertBlock(names.map { "![[\($0)]]" }.joined(separator: "\n"))
+        Task {
+            let urls = await Platform.pickFiles(types: [.image], multiple: true,
+                                                message: "Choose pictures for this note. They're copied into Notes/attachments.")
+            guard !urls.isEmpty else { return }
+            let names = urls.compactMap { NotesAttachments.copy($0, notesFolder: library.notesFolder) }
+            guard !names.isEmpty else { error = "Couldn't copy the picture into the Notes folder."; return }
+            insertBlock(names.map { "![[\($0)]]" }.joined(separator: "\n"))
+        }
     }
 
+    #if os(macOS)
     private var pageSize: CGSize {
         markup?.view?.document?.page(at: 0)?.bounds(for: .mediaBox).size ?? NSPrintInfo.shared.paperSize
     }
@@ -293,6 +312,7 @@ struct NotesPane: View {
         docking.detached.insert(paper.id)
         openWindow(id: "notes", value: paper.id)
     }
+    #endif
 
     private func insertQuote() {
         guard let sel = markup?.view?.currentSelection,
@@ -367,7 +387,7 @@ struct MarkdownView: View {
         switch block {
         case .image(let target, let width):
             if let folder = notesFolder, let url = NoteMarkdown.resolveImage(target, notesFolder: folder), let img = NoteMarkdown.loadImage(url) {
-                Image(nsImage: img)
+                Image(platformImage: img)
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: min(width ?? img.size.width, img.size.width), alignment: .leading)

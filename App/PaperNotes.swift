@@ -1,5 +1,9 @@
 import Foundation
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 
 /// Notes on papers: one Markdown file per paper in Notes/ (next to Papers/ and Collections/), named like the
 /// paper's PDF ("LastName_year_journal_title.md"). Plain .md with YAML properties at the top, so the
@@ -16,12 +20,12 @@ extension Library {
 
     /// The note's text, or nil if there's no note yet.
     func readNote(for p: Paper) -> String? {
-        try? String(contentsOf: noteFile(for: p), encoding: .utf8)
+        Coordinated.read(noteFile(for: p)).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     func writeNote(_ text: String, for p: Paper) throws {
         try FileManager.default.createDirectory(at: notesFolder, withIntermediateDirectories: true)
-        try text.write(to: noteFile(for: p), atomically: true, encoding: .utf8)
+        try Coordinated.write(Data(text.utf8), to: noteFile(for: p))
         NoteSummaries.shared.update(noteFile(for: p), text: text)
     }
 
@@ -58,7 +62,13 @@ extension Library {
     }
 
     /// Obsidian, if it's installed.
-    static var obsidianApp: URL? { NSWorkspace.shared.urlForApplication(toOpen: URL(string: "obsidian://open")!) }
+    static var obsidianApp: URL? {
+        #if os(macOS)
+        NSWorkspace.shared.urlForApplication(toOpen: URL(string: "obsidian://open")!)
+        #else
+        nil   // on iPad, the button stays hidden (Obsidian can open the folder on its own)
+        #endif
+    }
 
     /// Opens the note in Obsidian (works when the Notes folder is inside an Obsidian vault).
     func openNoteInObsidian(_ p: Paper) {
@@ -66,7 +76,7 @@ extension Library {
         c.scheme = "obsidian"
         c.host = "open"
         c.queryItems = [URLQueryItem(name: "path", value: noteFile(for: p).path)]
-        if let url = c.url { NSWorkspace.shared.open(url) }
+        if let url = c.url { Platform.open(url) }
     }
 }
 

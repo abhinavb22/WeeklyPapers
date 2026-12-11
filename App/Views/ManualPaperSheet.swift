@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct ManualPaperSheet: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     var initialPDF: URL? = nil
     var initialName: String? = nil
     var onAdded: () -> Void = {}
@@ -109,10 +110,9 @@ struct ManualPaperSheet: View {
     @State private var pdfName: String?
 
     private func choosePDF() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.pdf]
-        panel.message = "Choose the PDF of this paper"
-        if panel.runModal() == .OK, let url = panel.url { setPDF(url, staged: false) }
+        Task {
+            if let url = await Platform.pickFiles(types: [.pdf], message: "Choose the PDF of this paper").first { setPDF(url, staged: false) }
+        }
     }
 
     private func setPDF(_ url: URL, staged: Bool) {

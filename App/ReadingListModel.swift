@@ -22,7 +22,8 @@ extension Library {
     }
 
     private func currentLabels(_ id: String) -> [String] {
-        collected[id].map { labels(of: $0) } ?? []
+        // With the groups they are in, so picking a group in the widget shows everything inside it.
+        Self.sortedLabels(collected[id].map { labels(of: $0) } ?? [])
     }
 
     /// Labels changed in Collections: copy them to the reading list (and the widget) if anything differs.

@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -71,14 +75,12 @@ extension Library {
 
     /// Asks for files (several allowed, any type) and adds them.
     func chooseSupplements(for p: Paper) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Add"
-        panel.message = "Choose the supplementary files for “\(p.title)”. They're copied into Papers/\(supplementFolderName(for: p))/."
-        guard panel.runModal() == .OK else { return }
-        addSupplements(panel.urls, to: p)
+        Task {
+            let urls = await Platform.pickFiles(types: [.item], multiple: true, folders: true,
+                                                message: "Choose the supplementary files for “\(p.title)”. They're copied into Papers/\(supplementFolderName(for: p))/.",
+                                                prompt: "Add")
+            if !urls.isEmpty { addSupplements(urls, to: p) }
+        }
     }
 
     /// Moves the paper's supplementary folder to the Trash (recoverable).
@@ -92,7 +94,7 @@ extension Library {
     func showSupplements(of p: Paper) {
         let folder = supplementFolder(for: p)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(folder)
+        Platform.open(folder)
     }
 
     private static func freeName(for name: String, in folder: URL) -> URL {
@@ -119,12 +121,12 @@ struct SupplementTarget: Codable, Hashable {
 enum SupplementOpener {
     /// PDFs open in a reader window (same tools as the paper; its notes are the paper's notes);
     /// folders in Finder; anything else in its default app.
-    @MainActor static func open(_ url: URL, paper: Paper, openWindow: OpenWindowAction) {
+    @MainActor static func open(_ url: URL, paper: Paper, openPaper: OpenPaperAction) {
         let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
         if !isDir && url.pathExtension.lowercased() == "pdf" {
-            openWindow(id: "supplement", value: SupplementTarget(paperID: paper.id, path: url.path))
+            openPaper(ReaderTarget(paperID: paper.id, supplementPath: url.path))
         } else {
-            NSWorkspace.shared.open(url)
+            Platform.open(url)
         }
     }
 }
@@ -136,6 +138,7 @@ enum SupplementOpener {
 struct SupplementLink: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     let paper: Paper
     @State private var hovering = false
     @State private var choosing = false
@@ -146,8 +149,8 @@ struct SupplementLink: View {
             let primary = library.primarySupplement(for: paper)
             HStack(spacing: 6) {
             Button {
-                if let primary { SupplementOpener.open(primary, paper: paper, openWindow: openWindow) }
-                else if files.count == 1 { SupplementOpener.open(files[0], paper: paper, openWindow: openWindow) }
+                if let primary { SupplementOpener.open(primary, paper: paper, openPaper: openPaper) }
+                else if files.count == 1 { SupplementOpener.open(files[0], paper: paper, openPaper: openPaper) }
                 else { choosing = true }
             } label: {
                 HStack(spacing: 4) {
@@ -160,7 +163,7 @@ struct SupplementLink: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .pointerStyle(.link)
+            .linkPointer()
             .onHover { hovering = $0 }
             .help(primary != nil ? "Open the supplementary PDF (\(primary!.lastPathComponent))"
                   : files.count == 1 ? "Open \(files[0].lastPathComponent)" : "Choose a supplementary file to open")
@@ -193,6 +196,7 @@ struct SupplementLink: View {
 struct SupplementToolbarButton: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     let paper: Paper
     @State private var choosing = false
 
@@ -206,8 +210,8 @@ struct SupplementToolbarButton: View {
         } else {
             let primary = library.primarySupplement(for: paper)
             Button {
-                if let primary { SupplementOpener.open(primary, paper: paper, openWindow: openWindow) }
-                else if files.count == 1 { SupplementOpener.open(files[0], paper: paper, openWindow: openWindow) }
+                if let primary { SupplementOpener.open(primary, paper: paper, openPaper: openPaper) }
+                else if files.count == 1 { SupplementOpener.open(files[0], paper: paper, openPaper: openPaper) }
                 else { choosing = true }
             } label: {
                 Label(files.count == 1 ? "Supplementary" : "Supplementary (\(files.count))", systemImage: "paperclip")
@@ -230,6 +234,7 @@ struct SupplementToolbarButton: View {
 struct SupplementChooser: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     let paper: Paper
     let done: () -> Void
 
@@ -243,7 +248,7 @@ struct SupplementChooser: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(library.supplementFiles(for: paper), id: \.self) { url in
                         SupplementFileRow(url: url) {
-                            SupplementOpener.open(url, paper: paper, openWindow: openWindow)
+                            SupplementOpener.open(url, paper: paper, openPaper: openPaper)
                             done()
                         }
                     }
@@ -272,7 +277,7 @@ private struct SupplementFileRow: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 8) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                Platform.fileIcon(url)
                     .resizable().frame(width: 20, height: 20)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle)

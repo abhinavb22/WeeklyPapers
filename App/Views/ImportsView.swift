@@ -5,6 +5,7 @@ import SwiftUI
 struct ImportsView: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     // Kept while you move around the sidebar.
     @SceneStorage("import.title") private var title = ""
     @SceneStorage("import.author") private var author = ""
@@ -122,12 +123,11 @@ struct ImportsView: View {
     }
 
     private func choosePDFs() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.pdf]
-        panel.allowsMultipleSelection = true
-        panel.message = "Choose PDFs to import. Each is matched to its PubMed record."
-        panel.prompt = "Import"
-        if panel.runModal() == .OK { library.importPDFs(panel.urls) }
+        Task {
+            let urls = await Platform.pickFiles(types: [.pdf], multiple: true,
+                                                message: "Choose PDFs to import. Each is matched to its PubMed record.", prompt: "Import")
+            if !urls.isEmpty { library.importPDFs(urls) }
+        }
     }
 
     private func search() {
@@ -175,11 +175,10 @@ struct ImportsView: View {
             ForEach(list) { paper in
                 ImportRow(paper: paper)
                     .contextMenu {
-                        Button("Open") { openWindow(id: "reader", value: paper.id) }
-                        Button("Open on bioRxiv") { NSWorkspace.shared.open(paper.articleURL) }
+                        Button("Open") { openPaper(paper.id) }
+                        Button("Open on bioRxiv") { Platform.open(paper.articleURL) }
                         Button("Copy DOI") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(paper.doi, forType: .string)
+                            Platform.copy(paper.doi)
                         }
                     }
             }
@@ -196,11 +195,10 @@ struct ImportsView: View {
             ForEach(list) { paper in
                 ImportRow(paper: paper)
                     .contextMenu {
-                        Button("Open") { openWindow(id: "reader", value: paper.id) }
-                        Button("Open on arXiv") { NSWorkspace.shared.open(paper.articleURL) }
+                        Button("Open") { openPaper(paper.id) }
+                        Button("Open on arXiv") { Platform.open(paper.articleURL) }
                         Button("Copy arXiv ID") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(paper.arxivID ?? paper.id, forType: .string)
+                            Platform.copy(paper.arxivID ?? paper.id)
                         }
                     }
             }
@@ -221,8 +219,8 @@ struct ImportsView: View {
                 case .matched(let paper):
                     ImportRow(paper: paper, fromPDF: item.fileName)
                         .contextMenu {
-                            Button("Open") { openWindow(id: "reader", value: paper.id) }
-                            Button(paper.journal == .biorxiv ? "Open on bioRxiv" : paper.journal == .arxiv ? "Open on arXiv" : "Open on PubMed") { NSWorkspace.shared.open(paper.articleURL) }
+                            Button("Open") { openPaper(paper.id) }
+                            Button(paper.journal == .biorxiv ? "Open on bioRxiv" : paper.journal == .arxiv ? "Open on arXiv" : "Open on PubMed") { Platform.open(paper.articleURL) }
                             Divider()
                             Button("Remove from list") { library.dismissPDFImport(item.id) }
                         }
@@ -275,12 +273,11 @@ struct ImportsView: View {
                     ForEach(library.importResults) { paper in
                         ImportRow(paper: paper)
                             .contextMenu {
-                                Button("Open") { openWindow(id: "reader", value: paper.id) }
-                                Button("Open on PubMed") { NSWorkspace.shared.open(paper.articleURL) }
+                                Button("Open") { openPaper(paper.id) }
+                                Button("Open on PubMed") { Platform.open(paper.articleURL) }
                                 if let pmid = paper.knownPMID {
                                     Button("Copy PMID") {
-                                        NSPasteboard.general.clearContents()
-                                        NSPasteboard.general.setString(pmid, forType: .string)
+                                        Platform.copy(pmid)
                                     }
                                 }
                             }
@@ -301,6 +298,7 @@ struct ImportsView: View {
 private struct ImportRow: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     @State private var hoveringTitle = false
     @State private var adding = false
     @AppStorage(TitleFont.key) private var titleFontChoice = TitleFont.charter.rawValue   // redraws on change
@@ -327,10 +325,10 @@ private struct ImportRow: View {
                     .font(Palette.titleFont(16))
                     .foregroundStyle(hoveringTitle ? Color.accentColor : Palette.title)
                     .underline(hoveringTitle, color: .accentColor)
-                    .pointerStyle(.link)
+                    .linkPointer()
                     .onHover { hoveringTitle = $0 }
                     .textSelection(.enabled)
-                    .simultaneousGesture(TapGesture().onEnded { openWindow(id: "reader", value: paper.id) })
+                    .simultaneousGesture(TapGesture().onEnded { openPaper(paper.id) })
                     .help("Open the paper")
                 if !paper.authors.isEmpty {
                     Text(paper.authors.joined(separator: ", "))

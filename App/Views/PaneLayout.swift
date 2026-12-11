@@ -1,5 +1,9 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 
 /// How the reader window arranges two or three panes (the PDF, extra copies of it, the notes).
 enum PaneLayout: String, CaseIterable, Identifiable {
@@ -98,26 +102,32 @@ enum PaneLayout: String, CaseIterable, Identifiable {
     }
 
     /// A small picture of the layout for menus and the toolbar (a template image, so it follows the theme).
-    var icon: NSImage {
-        let size = NSSize(width: 18, height: 14)
-        let img = NSImage(size: size, flipped: true) { rect in
+    var icon: PlatformImage {
+        let size = CGSize(width: 18, height: 14)
+        let (f0, f1) = defaults
+        let draw: (CGRect, CGContext) -> Void = { rect, ctx in
             let box = rect.insetBy(dx: 1, dy: 1)
-            let (f0, f1) = defaults
-            NSColor.black.setStroke()
-            let outline = NSBezierPath(roundedRect: box, xRadius: 2, yRadius: 2)
-            outline.lineWidth = 1.2
-            outline.stroke()
+            ctx.setStrokeColor(CGColor(gray: 0, alpha: 1))
+            ctx.setLineWidth(1.2)
+            ctx.addPath(CGPath(roundedRect: box, cornerWidth: 2, cornerHeight: 2, transform: nil))
+            ctx.strokePath()
             for d in frames(in: box.size, f0, f1).dividers {
-                let p = NSBezierPath()
-                p.lineWidth = 1.2
-                p.move(to: CGPoint(x: box.minX + d.line.minX, y: box.minY + d.line.minY))
-                p.line(to: CGPoint(x: box.minX + d.line.maxX, y: box.minY + d.line.maxY))
-                p.stroke()
+                ctx.move(to: CGPoint(x: box.minX + d.line.minX, y: box.minY + d.line.minY))
+                ctx.addLine(to: CGPoint(x: box.minX + d.line.maxX, y: box.minY + d.line.maxY))
+                ctx.strokePath()
             }
+        }
+        #if os(macOS)
+        let img = NSImage(size: size, flipped: true) { rect in
+            if let ctx = NSGraphicsContext.current?.cgContext { draw(rect, ctx) }
             return true
         }
         img.isTemplate = true
         return img
+        #else
+        return UIGraphicsImageRenderer(size: size).image { r in draw(CGRect(origin: .zero, size: size), r.cgContext) }
+            .withRenderingMode(.alwaysTemplate)
+        #endif
     }
 }
 
@@ -232,12 +242,18 @@ private struct DividerHandle: View {
     @State private var hovering = false
     @State private var dragging = false
 
+    #if os(macOS)
     private var cursor: NSCursor { vertical ? .resizeLeftRight : .resizeUpDown }
+    #endif
 
     var body: some View {
         let active = hovering || dragging
         ZStack {
+            #if os(macOS)
             Color(nsColor: .windowBackgroundColor)
+            #else
+            Color(uiColor: .systemBackground)
+            #endif
             Rectangle()
                 .fill(active ? Color.accentColor.opacity(0.6) : Palette.divider)
                 .frame(width: vertical ? (active ? 2 : 1) : nil, height: vertical ? nil : (active ? 2 : 1))
@@ -250,18 +266,24 @@ private struct DividerHandle: View {
         .onHover { inside in
             hovering = inside
             guard !dragging else { return }   // the drag holds the pointer; it's put back when the drag ends
+            #if os(macOS)
             if inside { cursor.push() } else { NSCursor.pop() }
+            #endif
         }
         .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named(space))
             .onChanged { v in
                 if !dragging { dragging = true }
+                #if os(macOS)
                 cursor.set()
+                #endif
                 onDrag(vertical ? v.location.x - v.startLocation.x : v.location.y - v.startLocation.y)
             }
             .onEnded { _ in
                 dragging = false
                 onEnd()
+                #if os(macOS)
                 if !hovering { NSCursor.pop() }   // pushed on hover; left during the drag
+                #endif
             })
         .onTapGesture(count: 2) { onReset() }
         .help("Drag to resize. Double-click to reset.")
@@ -284,19 +306,19 @@ struct PaneLayoutMenu: View {
         Menu {
             if paneCount == 2 {
                 Picker("Two panes", selection: $layout2) {
-                    ForEach(PaneLayout.two) { l in Label { Text(l.title) } icon: { Image(nsImage: l.icon) }.tag(l) }
+                    ForEach(PaneLayout.two) { l in Label { Text(l.title) } icon: { Image(platformImage: l.icon) }.tag(l) }
                 }
                 .pickerStyle(.inline)
             } else if paneCount == 3 {
                 Picker("Three panes", selection: $layout3) {
-                    ForEach(PaneLayout.three) { l in Label { Text(l.title) } icon: { Image(nsImage: l.icon) }.tag(l) }
+                    ForEach(PaneLayout.three) { l in Label { Text(l.title) } icon: { Image(platformImage: l.icon) }.tag(l) }
                 }
                 .pickerStyle(.inline)
             }
             Divider()
             Button("Rotate Panes") { rotate() }
         } label: {
-            Label { Text("Layout") } icon: { Image(nsImage: (paneCount == 3 ? layout3 : layout2).icon) }
+            Label { Text("Layout") } icon: { Image(platformImage: (paneCount == 3 ? layout3 : layout2).icon) }
                 .labelStyle(.iconOnly)
         }
         .help("Arrange the panes: side by side, stacked, or one of the three-pane layouts. Rotate moves each pane to the next place. Drag a divider to resize; double-click it to reset.")

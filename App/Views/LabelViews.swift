@@ -7,14 +7,43 @@ struct LabelMenuItems: View {
     let onNewLabel: () -> Void
 
     var body: some View {
-        ForEach(library.labels, id: \.self) { label in
-            Toggle(label, isOn: Binding(
-                get: { library.hasLabel(paper, label) },
-                set: { library.setLabel(label, on: paper, $0) }))
-        }
+        LabelMenuLevel(paper: paper, group: nil)
         if !library.labels.isEmpty { Divider() }
         Button("Type a Label…", action: onNewLabel)
     }
+}
+
+/// One level of the label menu: a label with labels inside it is a submenu, starting with the group itself.
+private struct LabelMenuLevel: View {
+    @Environment(Library.self) private var library
+    let paper: Paper
+    let group: String?
+
+    var body: some View {
+        ForEach(library.sublabels(of: group), id: \.self) { label in
+            if library.hasSublabels(label) {
+                Menu(Library.labelLeaf(label)) {
+                    toggle(label, title: "All of \(Library.labelLeaf(label))")
+                    Divider()
+                    AnyView(LabelMenuLevel(paper: paper, group: label))
+                }
+            } else {
+                toggle(label, title: Library.labelLeaf(label))
+            }
+        }
+    }
+
+    private func toggle(_ label: String, title: String) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { library.hasLabel(paper, label) },
+            set: { library.setLabel(label, on: paper, $0) }))
+    }
+}
+
+/// A label's name with its groups dimmed: "People:" grey, "Vamsi Mootha" in full.
+func labelText(_ label: String) -> Text {
+    guard let parent = Library.labelParent(label) else { return Text(label) }
+    return Text("\(Text(parent + Library.labelSeparator).foregroundStyle(.secondary))\(Library.labelLeaf(label))")
 }
 
 /// Type to label: the list narrows as you type; click a label to tick or untick it. Return ticks the
@@ -27,7 +56,7 @@ struct LabelPicker: View {
     @State private var query = ""
     @FocusState private var focused: Bool
 
-    private var typed: String? { Library.cleanLabel(query) }
+    private var typed: String? { Library.cleanLabelPath(query) }
     private var exact: String? {
         guard let typed else { return nil }
         return library.labels.first { $0.caseInsensitiveCompare(typed) == .orderedSame }
@@ -54,18 +83,18 @@ struct LabelPicker: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
                     if let typed, exact == nil {
-                        row(icon: "plus.circle.fill", iconColor: .green, text: "Add “\(typed)”", bold: true) { add(typed) }
+                        row(icon: "plus.circle.fill", iconColor: .green, text: Text("Add “\(typed)”"), bold: true) { add(typed) }
                     }
                     ForEach(shown, id: \.self) { label in
                         let on = paper.map { library.hasLabel($0, label) } ?? false
                         row(icon: on ? "checkmark.circle.fill" : "circle", iconColor: on ? .green : .secondary,
-                            text: label, bold: label == exact) {
+                            text: labelText(label), bold: label == exact) {
                             if let paper { library.setLabel(label, on: paper, !on) }
                         }
                         .disabled(paper == nil)
                     }
                     if library.labels.isEmpty && typed == nil {
-                        Text("No labels yet. Type one and press Return.")
+                        Text("No labels yet. Type one and press Return. Use : for groups, like People:Vamsi Mootha.")
                             .font(.callout).foregroundStyle(.secondary).padding(10)
                     }
                 }
@@ -74,7 +103,7 @@ struct LabelPicker: View {
             .frame(maxHeight: 240)
             Divider()
             HStack {
-                Text(exact != nil ? "Return ticks “\(exact!)”" : typed != nil ? "Return adds “\(typed!)”" : "Click to tick or untick")
+                Text(exact != nil ? "Return ticks “\(exact!)”" : typed != nil ? "Return adds “\(typed!)”" : "Click to tick. Type Group:Label to group.")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 Button("Done", action: onDone).keyboardShortcut(.cancelAction)
@@ -85,11 +114,11 @@ struct LabelPicker: View {
         .onAppear { focused = true }
     }
 
-    private func row(icon: String, iconColor: Color, text: String, bold: Bool, action: @escaping () -> Void) -> some View {
+    private func row(icon: String, iconColor: Color, text: Text, bold: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: icon).foregroundStyle(iconColor)
-                Text(text).fontWeight(bold ? .semibold : .regular).lineLimit(1)
+                text.fontWeight(bold ? .semibold : .regular).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
@@ -143,8 +172,92 @@ struct RenameLabelAlert: ViewModifier {
                 label = nil
             }
             Button("Cancel", role: .cancel) { label = nil }
+        } message: {
+            Text("Use : to put it in a group, like People:Vamsi Mootha. Remove the group part to take it out. Labels inside it move with it; a name that already exists merges the two.")
         }
         .onChange(of: label) { _, new in name = new ?? "" }
+    }
+}
+
+/// Puts labels into a group: with “ETC”, OxPhos:Complex-I becomes ETC:OxPhos:Complex-I.
+struct GroupLabelsAlert: ViewModifier {
+    @Environment(Library.self) private var library
+    @Binding var labels: [String]?
+    @State private var name = ""
+
+    private var example: String {
+        guard let first = labels?.first else { return "" }
+        let more = (labels?.count ?? 0) > 1 ? ", and the others likewise" : ""
+        return "With the group ETC, \(first) becomes ETC:\(first)\(more)."
+    }
+
+    func body(content: Content) -> some View {
+        content.alert("Put in a group", isPresented: Binding(get: { labels != nil }, set: { if !$0 { labels = nil } })) {
+            TextField("Group name, like ETC", text: $name)
+            Button("Group") {
+                if let labels { library.groupLabels(labels, under: name) }
+                labels = nil
+            }
+            .disabled(Library.cleanLabelPath(name) == nil)
+            Button("Cancel", role: .cancel) { labels = nil }
+        } message: {
+            Text("\(example) Use an existing group's name to add to it. Labels inside them move too.")
+        }
+        .onChange(of: labels) { _, _ in name = "" }
+    }
+}
+
+/// Confirms deleting labels, saying how many labels inside them go too.
+struct DeleteLabelsDialog: ViewModifier {
+    @Environment(Library.self) private var library
+    @Binding var labels: [String]?
+    var onDelete: ([String]) -> Void = { _ in }
+
+    private var inside: Int {
+        guard let labels else { return 0 }
+        let chosen = Set(labels)
+        return Set(labels.flatMap { library.allSublabels(of: $0) }).subtracting(chosen).count
+    }
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(title, isPresented: Binding(get: { labels != nil }, set: { if !$0 { labels = nil } }),
+                                   titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                if let labels {
+                    for l in labels where library.labels.contains(l) { library.deleteLabel(l) }
+                    onDelete(labels)
+                }
+                labels = nil
+            }
+            Button("Cancel", role: .cancel) { labels = nil }
+        } message: {
+            Text((inside > 0 ? "The \(inside) label\(inside == 1 ? "" : "s") inside go\(inside == 1 ? "es" : "") too. " : "")
+                 + "Papers stay in Collections and PDFs stay in Papers; only the labels and their alias folders go.")
+        }
+    }
+
+    private var title: String {
+        guard let labels else { return "" }
+        return labels.count == 1 ? "Delete the label “\(labels[0])”?" : "Delete \(labels.count) labels?"
+    }
+}
+
+/// Adds a label, or a label inside a group (prefilled with “Group:”).
+struct NewLabelNameAlert: ViewModifier {
+    @Environment(Library.self) private var library
+    @Binding var prefill: String?
+    @State private var name = ""
+
+    func body(content: Content) -> some View {
+        content.alert("New label", isPresented: Binding(get: { prefill != nil }, set: { if !$0 { prefill = nil } })) {
+            TextField("Label name", text: $name)
+            Button("Add") { library.createLabel(name); prefill = nil }
+                .disabled(Library.cleanLabelPath(name) == nil)
+            Button("Cancel", role: .cancel) { prefill = nil }
+        } message: {
+            Text("Use : for groups, like People:Vamsi Mootha.")
+        }
+        .onChange(of: prefill) { _, new in name = new ?? "" }
     }
 }
 
@@ -154,6 +267,15 @@ extension View {
     }
     func renameLabelAlert(_ label: Binding<String?>) -> some View {
         modifier(RenameLabelAlert(label: label))
+    }
+    func groupLabelsAlert(_ labels: Binding<[String]?>) -> some View {
+        modifier(GroupLabelsAlert(labels: labels))
+    }
+    func deleteLabelsDialog(_ labels: Binding<[String]?>, onDelete: @escaping ([String]) -> Void = { _ in }) -> some View {
+        modifier(DeleteLabelsDialog(labels: labels, onDelete: onDelete))
+    }
+    func newLabelNameAlert(_ prefill: Binding<String?>) -> some View {
+        modifier(NewLabelNameAlert(prefill: prefill))
     }
 }
 
@@ -171,6 +293,9 @@ struct LabelFilterBar: View {
     let onRename: (String) -> Void
     @State private var exporter = Exporter()
     @State private var showPicker = false
+    @State private var showManager = false
+    @State private var grouping: [String]?
+    @State private var deleting: [String]?
 
     /// ZIP name for the current list, from the filters ("Heme + Mitochondria", "Saved").
     private var currentName: String {
@@ -194,7 +319,7 @@ struct LabelFilterBar: View {
                         .help("Papers without any label. Click ✕ to stop filtering.")
                 }
                 ForEach(library.labels.filter { selected.contains($0) }, id: \.self) { label in
-                    chip("\(label)  \(count(label))", symbol: "tag", color: .green) { selected.remove(label) }
+                    chip("\(label)  \(count(label))", symbol: library.hasSublabels(label) ? "folder" : "tag", color: .green) { selected.remove(label) }
                         .contextMenu { labelMenu(label) }
                 }
                 if selected.count >= 2 {
@@ -219,7 +344,8 @@ struct LabelFilterBar: View {
                 .help("Filter by a label, or show papers with no label")
                 .popover(isPresented: $showPicker, arrowEdge: .bottom) {
                     LabelFilterPicker(selected: $selected, noLabel: $noLabel, unlabeledCount: unlabeledCount,
-                                      count: count, labelMenu: { AnyView(labelMenu($0)) })
+                                      count: count, labelMenu: { AnyView(labelMenu($0)) },
+                                      onManage: openManager)
                 }
                 if !selected.isEmpty || savedOnly || noLabel {
                     Button("Clear") { selected = []; savedOnly = false; noLabel = false }.buttonStyle(.borderless)
@@ -231,14 +357,31 @@ struct LabelFilterBar: View {
             .padding(.vertical, 6)
         }
         .onAppear { exporter.library = library }
+        .sheet(isPresented: $showManager) { LabelManager { showManager = false } }
+        .groupLabelsAlert($grouping)
+        .deleteLabelsDialog($deleting) { gone in
+            selected = selected.filter { s in !gone.contains { Library.isLabel(s, inside: $0) } }
+        }
+    }
+
+    private func openManager() {
+        showPicker = false
+        DispatchQueue.main.async { showManager = true }   // after the popover has gone
     }
 
     @ViewBuilder private func labelMenu(_ label: String) -> some View {
-        Button("Rename…") { onRename(label) }
-        Button("Show in Finder") { NSWorkspace.shared.open(library.labelFolder(label)) }
+        Button("Rename or Move…") { onRename(label) }
+        Button("Put in a Group…") { showPicker = false; grouping = [label] }
+        if library.hasSublabels(label) {
+            Button("Ungroup") { library.ungroupLabel(label) }
+        }
+        #if os(macOS)
+        Button("Show in Finder") { Platform.open(library.labelFolder(label)) }
+        #endif
         Button("Export as ZIP…") { exporter.exportLabel(label) }
+        Button("Manage Labels…", action: openManager)
         Divider()
-        Button("Delete Label") { selected.remove(label); library.deleteLabel(label) }
+        Button(library.hasSublabels(label) ? "Delete Group…" : "Delete Label…") { showPicker = false; deleting = [label] }
     }
 
     /// An active filter: tinted capsule with a ✕ that removes it.
@@ -260,7 +403,7 @@ struct LabelFilterBar: View {
     private var unlabeledCount: Int { base.filter { library.labels(of: $0).isEmpty }.count }
 
     private func count(_ label: String) -> Int {
-        let list = library.papers(withLabel: label)
+        let list = library.papers(inLabel: label)
         return savedOnly ? list.filter { library.isSaved($0) }.count : list.count
     }
 }
@@ -274,11 +417,43 @@ private struct LabelFilterPicker: View {
     let unlabeledCount: Int
     let count: (String) -> Int
     let labelMenu: (String) -> AnyView
+    let onManage: () -> Void
     @State private var query = ""
     @FocusState private var focused: Bool
+    /// Open groups, kept between visits (one per line).
+    @AppStorage("labelFilterExpanded") private var expandedStore = ""
 
     private var q: String { query.trimmingCharacters(in: .whitespaces) }
-    private var labels: [String] { q.isEmpty ? library.labels : library.labels.filter { $0.localizedCaseInsensitiveContains(q) } }
+    private var expanded: Set<String> { Set(expandedStore.split(separator: "\n").map(String.init)) }
+    /// Searching shows every match by its full name; otherwise a tree where closed groups hide what's inside.
+    private var labels: [String] {
+        if !q.isEmpty { return library.labels.filter { $0.localizedCaseInsensitiveContains(q) } }
+        let open = expanded
+        return library.labels.filter { Library.labelAncestors($0).allSatisfy(open.contains) }
+    }
+    private var groups: [String] { library.labels.filter { library.hasSublabels($0) } }
+
+    private func setExpanded(_ set: Set<String>) {
+        expandedStore = set.filter { library.labels.contains($0) }.sorted().joined(separator: "\n")
+    }
+
+    /// Opens or closes a group. With Option, its groups inside open or close too (as in Finder).
+    private func toggleOpen(_ group: String) {
+        var set = expanded
+        let all = [group] + library.allSublabels(of: group).filter { library.hasSublabels($0) }
+        #if os(macOS)
+        let deep = NSEvent.modifierFlags.contains(.option)
+        #else
+        let deep = false
+        #endif
+        if set.contains(group) { set.subtract(deep ? all : [group]) } else { set.formUnion(deep ? all : [group]) }
+        setExpanded(set)
+    }
+
+    /// A closed group with a chosen filter inside it (so the choice isn't hidden).
+    private func hidesChosen(_ group: String) -> Bool {
+        !expanded.contains(group) && selected.contains { $0.hasPrefix(group + Library.labelSeparator) }
+    }
     private var showsNoLabel: Bool { q.isEmpty || "no label".localizedCaseInsensitiveContains(q) || "unlabeled".localizedCaseInsensitiveContains(q) }
 
     var body: some View {
@@ -300,12 +475,20 @@ private struct LabelFilterPicker: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
                     if showsNoLabel {
-                        row("No label", symbol: "tag.slash", n: unlabeledCount, on: noLabel, color: .orange, action: toggleNoLabel)
+                        row(Text("No label"), symbol: "tag.slash", n: unlabeledCount, on: noLabel, color: .orange, action: toggleNoLabel)
                             .help("Papers in Collections that don't have a label yet")
                         if !labels.isEmpty { Divider().padding(.vertical, 3) }
                     }
+                    // A tree (groups first, the labels inside indented); while searching, full names.
                     ForEach(labels, id: \.self) { label in
-                        row(label, symbol: "tag", n: count(label), on: selected.contains(label), color: .green) { toggle(label) }
+                        let group = library.hasSublabels(label)
+                        row(q.isEmpty ? Text(Library.labelLeaf(label)) : labelText(label),
+                            symbol: group ? (expanded.contains(label) && q.isEmpty ? "folder.fill" : "folder") : "tag", n: count(label),
+                            on: selected.contains(label), color: .green,
+                            indent: q.isEmpty ? Library.labelDepth(label) : 0,
+                            disclosure: q.isEmpty ? (group ? expanded.contains(label) : false) : nil,
+                            isGroup: group, marked: q.isEmpty && group && hidesChosen(label),
+                            onDisclose: { toggleOpen(label) }) { toggle(label) }
                             .contextMenu { labelMenu(label) }
                     }
                     if library.labels.isEmpty {
@@ -318,9 +501,25 @@ private struct LabelFilterPicker: View {
                 .padding(6)
             }
             .frame(maxHeight: 280)
+            Divider()
+            HStack {
+                Text("Groups show everything inside them").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                if !groups.isEmpty && q.isEmpty {
+                    let allOpen = groups.allSatisfy(expanded.contains)
+                    Button(allOpen ? "Collapse All" : "Expand All") { setExpanded(allOpen ? [] : Set(groups)) }
+                        .buttonStyle(.borderless).font(.caption)
+                }
+                Button("Manage…", action: onManage).buttonStyle(.borderless)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
         }
-        .frame(width: 270)
-        .onAppear { focused = true }
+        .frame(width: 290)
+        .onAppear {
+            #if os(macOS)
+            focused = true   // on iPad the keyboard would squeeze the popover
+            #endif
+        }
     }
 
     private func toggle(_ label: String) {
@@ -332,12 +531,36 @@ private struct LabelFilterPicker: View {
         if noLabel { selected = [] }
     }
 
-    private func row(_ text: String, symbol: String, n: Int, on: Bool, color: Color, action: @escaping () -> Void) -> some View {
+    /// `disclosure`: nil = no triangle column (search, No label); otherwise whether the group is open.
+    /// `marked`: a dot for a closed group that has a chosen filter inside.
+    private func row(_ text: Text, symbol: String, n: Int, on: Bool, color: Color, indent: Int = 0,
+                     disclosure: Bool? = nil, isGroup: Bool = false, marked: Bool = false,
+                     onDisclose: @escaping () -> Void = {}, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? color : .secondary)
+                if indent > 0 { Spacer().frame(width: CGFloat(indent) * 14) }
+                if let open = disclosure {
+                    // Disclosure triangle for groups; the same space for labels so names line up.
+                    if isGroup {
+                        Button(action: onDisclose) {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(open ? 90 : 0))
+                                .frame(width: 14, height: 14).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(open ? "Collapse (Option-click: everything inside too)" : "Expand (Option-click: everything inside too)")
+                    } else {
+                        Spacer().frame(width: 14)
+                    }
+                }
                 Image(systemName: symbol).font(.caption).foregroundStyle(.secondary)
-                Text(text).lineLimit(1)
+                text.lineLimit(1)
+                if marked {
+                    Circle().fill(color).frame(width: 6, height: 6)
+                        .help("A label inside this group is chosen as a filter")
+                }
                 Spacer(minLength: 8)
                 Text("\(n)").monospacedDigit().foregroundStyle(.secondary)
             }
@@ -360,7 +583,7 @@ final class Exporter {
     weak var library: Library?
 
     func exportLabel(_ label: String) {
-        guard let library, let dest = ask(name: label) else { return }
+        guard let library, let dest = ask(name: Library.labelParts(label).joined(separator: " - ")) else { return }
         run(reveal: dest) { try await library.exportLabel(label, to: dest) }
     }
 
@@ -375,12 +598,17 @@ final class Exporter {
     }
 
     private func ask(name: String) -> URL? {
+        #if os(iOS)
+        // iPad: made in a temporary place, then saved wherever you pick in the Files sheet.
+        return FileManager.default.temporaryDirectory.appendingPathComponent(name + ".zip")
+        #else
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.zip]
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = name + ".zip"
         panel.message = "Export as a ZIP file"
         return panel.runModal() == .OK ? panel.url : nil
+        #endif
     }
 
     /// `work` returns how many papers were left out for having no saved PDF.
@@ -390,7 +618,11 @@ final class Exporter {
             defer { busy = false }
             do {
                 let skipped = try await work()
-                NSWorkspace.shared.activateFileViewerSelecting([dest])
+                #if os(iOS)
+                await Platform.export(dest)
+                #else
+                Platform.reveal([dest])
+                #endif
                 if skipped > 0 {
                     note = "\(skipped) paper\(skipped == 1 ? " was" : "s were") left out because \(skipped == 1 ? "it has" : "they have") no saved PDF. Save \(skipped == 1 ? "it" : "them") first to include \(skipped == 1 ? "it" : "them")."
                 }
@@ -426,7 +658,7 @@ struct ExportMenu: View {
                     if !library.labels.isEmpty {
                         Section("One label (real PDFs)") {
                             ForEach(library.labels, id: \.self) { label in
-                                let n = library.savedFiles(withLabel: label).count
+                                let n = library.savedFiles(inLabel: label).count
                                 Button(n == 0 ? "\(label) (no saved PDFs)" : "\(label): \(n) PDF\(n == 1 ? "" : "s")…") {
                                     exporter.exportLabel(label)
                                 }
@@ -458,6 +690,174 @@ struct ExportMenu: View {
             Button("OK") {}
         } message: {
             Text(exporter.error ?? "")
+        }
+    }
+}
+
+/// Manage Labels: every label as a tree. Tick labels, then put them in a group (OxPhos:Complex-I and
+/// OxPhos:Complex-V into ETC make ETC:OxPhos:…), ungroup, rename or move one, add or delete labels.
+struct LabelManager: View {
+    @Environment(Library.self) private var library
+    var onDone: () -> Void
+    @State private var chosen: Set<String> = []
+    @State private var query = ""
+    @State private var renaming: String?
+    @State private var grouping: [String]?
+    @State private var deleting: [String]?
+    @State private var adding: String?
+    /// Open groups, kept between visits (one per line).
+    @AppStorage("labelManagerExpanded") private var expandedStore = ""
+
+    private var q: String { query.trimmingCharacters(in: .whitespaces) }
+    private var expanded: Set<String> { Set(expandedStore.split(separator: "\n").map(String.init)) }
+    /// Searching shows every match by its full name; otherwise a tree where closed groups hide what's inside.
+    private var shown: [String] {
+        if !q.isEmpty { return library.labels.filter { $0.localizedCaseInsensitiveContains(q) } }
+        let open = expanded
+        return library.labels.filter { Library.labelAncestors($0).allSatisfy(open.contains) }
+    }
+    private var groups: [String] { library.labels.filter { library.hasSublabels($0) } }
+
+    private func setExpanded(_ set: Set<String>) {
+        expandedStore = set.filter { library.labels.contains($0) }.sorted().joined(separator: "\n")
+    }
+
+    /// Opens or closes a group. With Option, its groups inside open or close too (as in Finder).
+    private func toggle(_ group: String) {
+        var set = expanded
+        let all = [group] + library.allSublabels(of: group).filter { library.hasSublabels($0) }
+        #if os(macOS)
+        let deep = NSEvent.modifierFlags.contains(.option)
+        #else
+        let deep = false
+        #endif
+        if set.contains(group) { set.subtract(deep ? all : [group]) } else { set.formUnion(deep ? all : [group]) }
+        setExpanded(set)
+    }
+    private var chosenInOrder: [String] { library.labels.filter(chosen.contains) }
+    private var single: String? { chosen.count == 1 ? chosen.first : nil }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Labels").font(.headline)
+                Spacer()
+                Text("Type Group:Label to group, like People:Vamsi Mootha")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if !groups.isEmpty && q.isEmpty {
+                    let allOpen = groups.allSatisfy(expanded.contains)
+                    Button(allOpen ? "Collapse All" : "Expand All") { setExpanded(allOpen ? [] : Set(groups)) }
+                        .buttonStyle(.borderless).font(.caption)
+                }
+            }
+            .padding([.horizontal, .top], 14).padding(.bottom, 8)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Find a label", text: $query).textFieldStyle(.plain)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+            .padding(.horizontal, 14).padding(.bottom, 8)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    ForEach(shown, id: \.self, content: row)
+                    if library.labels.isEmpty {
+                        Text("No labels yet. Click New Label to add one.")
+                            .font(.callout).foregroundStyle(.secondary).padding(10)
+                    }
+                }
+                .padding(6)
+            }
+            Divider()
+            HStack(spacing: 10) {
+                Button("New Label…") { adding = single.map { $0 + Library.labelSeparator } ?? "" }
+                    .help("Add a label. With one label ticked, the new one goes inside it.")
+                Button("Group…") { grouping = chosenInOrder }
+                    .disabled(chosen.isEmpty)
+                    .help("Put the ticked labels in a group")
+                Button("Ungroup") { if let single { library.ungroupLabel(single); chosen = [] } }
+                    .disabled(single.map { !library.hasSublabels($0) } ?? true)
+                    .help("Move the labels inside the ticked group up one level")
+                Button("Rename…") { renaming = single }
+                    .disabled(single == nil)
+                    .help("Rename the ticked label, or move it by changing its group part")
+                Button("Delete…", role: .destructive) { deleting = chosenInOrder }
+                    .disabled(chosen.isEmpty)
+                Spacer()
+                Button("Done", action: onDone).keyboardShortcut(.defaultAction)
+            }
+            .buttonStyle(.borderless)
+            .padding(12)
+        }
+        #if os(macOS)
+        .frame(width: 520, height: 500)
+        #else
+        .frame(minWidth: 520, minHeight: 500)
+        #endif
+        .renameLabelAlert($renaming)
+        .groupLabelsAlert($grouping)
+        .deleteLabelsDialog($deleting)
+        .newLabelNameAlert($adding)
+        .onChange(of: library.labels) { old, now in
+            chosen.formIntersection(now)
+            // Show where new or moved labels went: open the groups above them.
+            let added = Set(now).subtracting(old)
+            if !added.isEmpty { setExpanded(expanded.union(added.flatMap(Library.labelAncestors))) }
+            else { setExpanded(expanded) }   // forget groups that are gone
+        }
+        .onChange(of: renaming) { _, new in if new == nil { chosen = [] } }
+        .onChange(of: grouping) { _, new in if new == nil { chosen = [] } }
+    }
+
+    private func row(_ label: String) -> some View {
+        let on = chosen.contains(label)
+        let group = library.hasSublabels(label)
+        let direct = library.papers(withLabel: label).count, all = library.papers(inLabel: label).count
+        return Button {
+            if on { chosen.remove(label) } else { chosen.insert(label) }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? .green : .secondary)
+                if q.isEmpty {
+                    if Library.labelDepth(label) > 0 { Spacer().frame(width: CGFloat(Library.labelDepth(label)) * 16) }
+                    // Disclosure triangle for groups; the same space for labels so names line up.
+                    if group {
+                        Button { toggle(label) } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(expanded.contains(label) ? 90 : 0))
+                                .frame(width: 14, height: 14).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(expanded.contains(label) ? "Collapse (Option-click: everything inside too)" : "Expand (Option-click: everything inside too)")
+                    } else {
+                        Spacer().frame(width: 14)
+                    }
+                }
+                Image(systemName: group ? (expanded.contains(label) && q.isEmpty ? "folder.fill" : "folder") : "tag")
+                    .font(.caption).foregroundStyle(.secondary)
+                (q.isEmpty ? Text(Library.labelLeaf(label)) : labelText(label))
+                    .fontWeight(group ? .semibold : .regular).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(!group || direct == all ? "\(all)" : direct == 0 ? "\(all) in all" : "\(direct) · \(all) in all")
+                    .monospacedDigit().foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .background(on ? Color.green.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Rename or Move…") { renaming = label }
+            Button("Put in a Group…") { grouping = on ? chosenInOrder : [label] }
+            Button("New Label Inside…") { adding = label + Library.labelSeparator }
+            if group { Button("Ungroup") { library.ungroupLabel(label) } }
+            #if os(macOS)
+            Button("Show in Finder") { Platform.open(library.labelFolder(label)) }
+            #endif
+            Divider()
+            Button("Delete…", role: .destructive) { deleting = on ? chosenInOrder : [label] }
         }
     }
 }

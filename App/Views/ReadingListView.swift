@@ -5,6 +5,7 @@ import SwiftUI
 struct ReadingListView: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
 
     /// Show only papers with this label ("" = all).
     @AppStorage("readingListLabel") private var labelFilter = ""
@@ -51,7 +52,7 @@ struct ReadingListView: View {
                                 SectionHeader(title: "Read", count: read.count, symbol: "checkmark.circle.fill", color: .gray)
                                 Spacer()
                                 Button("Clear read") { library.clearFinishedReading() }
-                                    .buttonStyle(.link).font(.caption)
+                                    .linkButton().font(.caption)
                             }
                         }
                     }
@@ -85,11 +86,11 @@ struct ReadingListView: View {
     private func row(_ item: ReadingItem) -> some View {
         ReadingRow(item: item)
             .contextMenu {
-                Button("Open") { openWindow(id: "reader", value: item.id) }
+                Button("Open") { openPaper(item.id) }
                 if !item.read { Button("Move to Top") { library.moveToTop(item.id) } }
                 Button(item.read ? "Mark as Unread" : "Mark as Read") { library.toggleRead(item.id) }
                 if let p = library.paper(id: item.id), let file = library.readableFile(for: p) {
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                    Button("Show in Finder") { Platform.reveal([file]) }
                 }
                 Divider()
                 Button("Remove from Reading List") { library.removeFromReadingList(item.id) }
@@ -101,6 +102,7 @@ struct ReadingListView: View {
 private struct ReadingRow: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openPaper) private var openPaper
     @State private var hoveringTitle = false
     @State private var abstractExpanded = false
     @State private var showLabelPicker = false
@@ -124,9 +126,9 @@ private struct ReadingRow: View {
                     .strikethrough(item.read, color: .secondary)
                     .foregroundStyle(item.read ? Palette.authors : (hoveringTitle ? Color.accentColor : Palette.title))
                     .underline(hoveringTitle && !item.read, color: .accentColor)
-                    .pointerStyle(.link)
+                    .linkPointer()
                     .onHover { hoveringTitle = $0 }
-                    .onTapGesture { openWindow(id: "reader", value: item.id) }
+                    .onTapGesture { openPaper(item.id) }
                     .help("Open the PDF")
                 HStack(spacing: 6) {
                     Text(item.journal.uppercased())

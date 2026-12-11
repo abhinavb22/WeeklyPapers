@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import SwiftUI
 
 // Page tours: the ? at the top of a page dims the window and walks through it one spot at a time,
@@ -161,6 +165,7 @@ enum Tours {
 
 // MARK: - Anchors
 
+#if os(macOS)
 @MainActor
 final class TourAnchors {
     static let shared = TourAnchors()
@@ -201,11 +206,20 @@ extension View {
     }
 }
 
+#else
+extension View {
+    /// Page tours are Mac-only for now: nothing to mark on iPad.
+    func tourAnchor(_ id: String?) -> some View { self }
+}
+
+#endif
+
 extension EnvironmentValues {
     /// The paper row a page tour points at (the first one shown), if any.
     @Entry var tourRowID: String? = nil
 }
 
+#if os(macOS)
 // MARK: - Running a tour
 
 @MainActor @Observable
@@ -360,7 +374,7 @@ private struct TourCard: View {
             Text(step.text).font(.callout).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("End Tour") { controller.end() }
-                    .buttonStyle(.link)
+                    .linkButton()
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 if controller.index > 0 { Button("Back") { controller.back() } }
@@ -385,3 +399,10 @@ struct TourButton: View {
             .tourAnchor("\(tour.id).help")
     }
 }
+#else
+/// Page tours are Mac-only for now.
+struct TourButton: View {
+    let tour: Tour
+    var body: some View { EmptyView() }
+}
+#endif

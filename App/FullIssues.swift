@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import os
 
 private let log = Logger(subsystem: "com.weeklypapers.app", category: "FullIssues")
@@ -66,7 +70,7 @@ extension Library {
     /// Nothing is taken from Downloads at any other time.
     func getFullIssue() {
         // Through the library proxy when one is set, so the download includes subscriber-only papers.
-        NSWorkspace.shared.open(settings.proxied(cellIssuePage))
+        Platform.open(settings.proxied(cellIssuePage))
         startFullIssueWatch()
     }
 
@@ -213,6 +217,9 @@ extension Library {
     }
 
     private static func unzip(_ zip: URL, to dest: URL) -> Bool {
+        #if os(iOS)
+        return false   // Cell full issues are taken from Downloads on the Mac only
+        #else
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         p.arguments = ["-x", "-k", zip.path, dest.path]
@@ -223,5 +230,6 @@ extension Library {
         } catch {
             return false
         }
+        #endif
     }
 }
