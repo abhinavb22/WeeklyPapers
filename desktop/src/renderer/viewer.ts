@@ -30,7 +30,7 @@ export class Viewer {
   onChange = () => {}
   /** After a selection by mouse ends. */
   onSelected = () => {}
-  onMarkMenu = (_: Mark) => {}
+  onMarkMenu: (mark: Mark) => void = () => {}
 
   private pages: PageView[] = []
   private anchor?: Caret

@@ -1,9 +1,11 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { PdfFile, replaceFile, type OpenedPdf } from './files'
+import { createMenu } from './menu'
 
 const PDF_FILTER = [{ name: 'PDF', extensions: ['pdf'] }]
+const CONTENT_POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'"
 const rendererFolder = join(import.meta.dirname, '../renderer')
 let window: BrowserWindow
 let file: PdfFile | undefined
@@ -42,16 +44,21 @@ ipcMain.handle('pdf:save-copy', async (_, bytes: Uint8Array) => {
 })
 
 app.whenReady().then(() => {
-  protocol.handle('app', (request) => {
+  protocol.handle('app', async (request) => {
     // URL parsing resolves "..", so the path can't leave the folder.
     const path = decodeURIComponent(new URL(request.url).pathname)
-    return net.fetch(pathToFileURL(join(rendererFolder, path)).href)
+    const file = await net.fetch(pathToFileURL(join(rendererFolder, path)).href)
+    const headers = new Headers(file.headers)
+    headers.set('Content-Security-Policy', CONTENT_POLICY)
+    return new Response(file.body, { headers })
   })
+
+  Menu.setApplicationMenu(createMenu((command) => window.webContents.send('command', command)))
 
   window = new BrowserWindow({
     width: 1100,
     height: 900,
-    autoHideMenuBar: true,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1A1D24' : '#F7F8FA',
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

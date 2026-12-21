@@ -52,5 +52,6 @@ export function wordAt(text: PageText, caret: number): [number, number] {
 
 /** PDFium marks a line-end hyphen with U+FFFE or U+0002; the word is joined back together. */
 export function plainText(text: PageText, start: number, end: number): string {
+  // oxlint-disable-next-line no-control-regex
   return text.chars.slice(start, end).join('').replace(/[\uFFFE\u0002][\r\n]*/g, '').replace(/\0/g, '')
 }

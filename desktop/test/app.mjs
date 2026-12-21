@@ -1,11 +1,21 @@
-// Drives the built app: node test/app.mjs <marks|close|scroll> <pdf> <screenshot folder>. Changes the PDF.
-import { utimesSync } from 'node:fs'
+// Drives the built app: node test/app.mjs <marks|close|scroll> <pdf> <output folder>. Changes the PDF.
+// node test/app.mjs smoke [executable] makes its own PDF and can test the packaged app.
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { _electron } from 'playwright'
+import { makePdf } from './makePdf.ts'
 
-const [scenario, pdf, shots] = process.argv.slice(2)
+const scenario = process.argv[2]
+const smoke = scenario === 'smoke'
+const executablePath = smoke ? process.argv[3] : undefined
+const shots = smoke ? mkdtempSync(join(tmpdir(), 'weekly-papers-')) : process.argv[4]
+const pdf = smoke ? join(shots, 'smoke.pdf') : process.argv[3]
+if (smoke) writeFileSync(pdf, makePdf())
 const launch = async () => {
   const start = Date.now()
-  const app = await _electron.launch({ args: ['.', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${shots}/profile-${scenario}`, pdf] })
+  const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${shots}/profile-${scenario}`, pdf] })
   const page = await app.firstWindow()
   page.setDefaultTimeout(8000)
   page.on('console', (m) => console.log('  console:', m.text()))
@@ -66,7 +76,7 @@ if (scenario === 'marks') {
   utimesSync(pdf, new Date(), new Date())
   await drag(page, 0.4, 0.47, 0.7, 0.47)
   await page.keyboard.press('Control+Alt+h')
-  await page.waitForSelector('#error:not([hidden])', { timeout: 10000 })
+  await page.waitForSelector('#error', { timeout: 10000 })
   console.log('conflict:', await page.textContent('#error span'))
   await page.click('#error-discard')
   await app.waitForEvent('close', { timeout: 5000 }).catch(() => app.close())
@@ -106,4 +116,20 @@ if (scenario === 'scroll') {
   await page.screenshot({ path: `${shots}/4-zoomed.png` })
   console.log('after Ctrl+wheel:', await page.textContent('#zoom'), await page.textContent('#page'))
   await app.close()
+}
+if (smoke) {
+  const { app, page } = await launch()
+  await drag(page, 0.1, 0.31, 0.6, 0.31)
+  const before = await app.evaluate(({ clipboard }) => clipboard.readText())
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.copy())
+  await page.waitForTimeout(200)
+  assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), 'Hello brave world')
+  await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), before)
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items[2].submenu.items[0].click())
+  await page.waitForFunction(() => document.querySelector('#status').textContent === 'Edited')
+  const closed = app.waitForEvent('close', { timeout: 10000 })
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+  await closed
+  assert.match(readFileSync(pdf, 'latin1'), /\(wp-[0-9a-f]{8}-0\)/)
+  console.log('opened, copied, marked, saved and closed')
 }

@@ -3,7 +3,8 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import type { PdfEngine } from '../src/pdf/engine'
 import { caretAt, lineRects, plainText, wordAt } from '../src/pdf/selection'
 import type { RGB } from '../src/pdf/types'
-import { makePdf, newEngine } from './fixture'
+import { newEngine } from './fixture'
+import { makePdf } from './makePdf'
 
 const yellow: RGB = [255, 219, 51]
 let engine: PdfEngine

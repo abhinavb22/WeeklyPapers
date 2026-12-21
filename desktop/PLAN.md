@@ -83,7 +83,7 @@ is passed: the check in Preview, the Mac app and Zotero, and a run on a real Win
 **If it fails:** try the PDF fallback above before going further.
 
 ### Step 2. App skeleton and automatic builds
-- [ ] Project in `desktop/` with main, preload and renderer parts, strict TypeScript, linting and tests.
+- [x] Project in `desktop/` with main, preload and renderer parts, strict TypeScript, linting and tests.
 - [ ] Security defaults: context isolation and sandbox on, no Node in pages, a narrow typed bridge between
       page and system, publisher sites in their own isolated session.
 - [ ] Window, menus, keyboard shortcuts (Ctrl instead of ⌘), light and dark colours from `Palette.swift`.
