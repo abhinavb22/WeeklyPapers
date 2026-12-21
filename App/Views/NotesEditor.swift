@@ -56,8 +56,8 @@ enum NotesMode: String, CaseIterable, Identifiable {
     var help: String {
         switch self {
         case .source: "Source: plain Markdown"
-        case .live: "Live preview: formatted as you type (like Obsidian)"
-        case .reading: "Reading view: the finished note"
+        case .live: "Live preview"
+        case .reading: "Reading view"
         }
     }
 }

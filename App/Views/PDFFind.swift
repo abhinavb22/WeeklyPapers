@@ -34,6 +34,14 @@ final class PDFFind {
         }
     }
 
+    /// Points Find at another pane: the old pane's tints go, the new one is searched.
+    func moveTo(_ newView: PDFView?) {
+        guard newView !== view else { if !query.isEmpty { search() }; return }
+        view?.highlightedSelections = nil
+        view = newView
+        search()
+    }
+
     /// Runs the search now (also when the PDF changes underneath, e.g. after a reload).
     func search() {
         searching = false
@@ -129,13 +137,13 @@ struct PDFFindBar: View {
                     Image(systemName: "chevron.up").frame(width: 28, height: 24).contentShape(Rectangle())
                 }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
-                .help("Previous match (⇧⌘G)")
+                .help("Previous (⇧⌘G)")
                 .accessibilityLabel("Previous match")
                 Button { find.next() } label: {
                     Image(systemName: "chevron.down").frame(width: 28, height: 24).contentShape(Rectangle())
                 }
                 .keyboardShortcut("g", modifiers: .command)
-                .help("Next match (Return or ⌘G)")
+                .help("Next (⌘G)")
                 .accessibilityLabel("Next match")
             }
             .buttonStyle(.borderless)

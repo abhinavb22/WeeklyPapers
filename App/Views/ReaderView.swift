@@ -57,6 +57,10 @@ struct ReaderView: View {
     @State private var docking = NotesDocking.shared
     /// Extra panes showing the same PDF (up to three panes in all, notes included).
     @State private var pdfCopies: [UUID] = []
+    #if os(macOS)
+    /// Copies moved to windows of their own.
+    @State private var popOuts = PDFPopOuts()
+    #endif
     /// Moves each pane to the next place in the layout.
     @State private var paneRotation = 0
     private var notesInPanes: Bool { showPaperNotes && paper != nil && !notesDetached }
@@ -92,13 +96,8 @@ struct ReaderView: View {
             MarksPane(markup: markup).presentationDetents([.medium, .large])
         }
         #endif
-        .alert(commentTitle, isPresented: Binding(get: { markup.commentTarget != nil }, set: { if !$0 { markup.commentTarget = nil } })) {
-            TextField("Comment", text: $markup.commentDraft, axis: .vertical)
-            Button("Save") { markup.finishComment() }
-            Button("Cancel", role: .cancel) { markup.commentTarget = nil }
-        } message: {
-            Text("Saved in the PDF as a note on the highlighted text. Hover over the highlight to read it.")
-        }
+        // A comment started in a popped-out copy is asked for in that window instead.
+        .modifier(CommentAlert(markup: markup) { markup.commentView == nil || markup.commentView?.window === markup.view?.window })
         .navigationTitle(supplementURL?.lastPathComponent ?? paper?.title ?? "Paper")
         .platformSubtitle(supplementURL != nil ? "Supplementary · \(paper?.title ?? "")"
                             : paper.map { "\($0.displayJournal) · \(library.typeLabel($0))" } ?? "")
@@ -115,28 +114,36 @@ struct ReaderView: View {
             ToolbarItem(placement: .primaryAction) {
                 if canExport {
                     Toggle(isOn: $drawing) { Label("Pencil", systemImage: "pencil.tip.crop.circle") }
-                        .help("Write on the pages with the Apple Pencil. Saved into the PDF, so it shows on your Mac too.")
+                        .help("Draw with Apple Pencil")
                 }
+            }
+            #endif
+            // On the Mac these sit with the rest of the toolbar, not at the leading edge, so the
+            // groups read as one run of buttons. On iPad they stay in the overflow menu.
+            #if os(macOS)
+            ToolbarItemGroup(placement: .primaryAction) {
+                if canExport { markupControls }
+            }
+            #else
+            ToolbarItemGroup(placement: .secondaryAction) {
+                if canExport { markupControls }
             }
             #endif
             ToolbarItem(placement: .primaryAction) {
                 if canExport {
                     Button { openFind() } label: { Label("Find", systemImage: "magnifyingglass") }
                         .keyboardShortcut("f", modifiers: .command)
-                        .help("Find a word or phrase in this PDF (⌘F)")
+                        .help("Find (⌘F)")
                 }
-            }
-            ToolbarItemGroup(placement: .secondaryAction) {
-                if canExport { markupControls }
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 #if os(macOS)
-                if canExport { viewModeControls; zoomControls }
+                if canExport { viewModeControl; zoomControls }
                 #endif
                 if canExport && Platform.isMac {
                     Button { pdfCopies.append(UUID()) } label: { Label("Add PDF Pane", systemImage: "plus.rectangle.on.rectangle") }
                         .disabled(paneCount >= 3)
-                        .help(paneCount >= 3 ? "Three panes are open (the most). Close one to add another." : "Open another pane with this PDF, to look at two places at once")
+                        .help(paneCount >= 3 ? "Max three panes" : "Split pane")
                     if paneCount >= 2 {
                         PaneLayoutMenu(paneCount: paneCount) { paneRotation += 1 }
                     }
@@ -151,11 +158,11 @@ struct ReaderView: View {
                         Label("Notes", systemImage: "square.and.pencil")
                     }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
-                    .help("Notes (⇧⌘N): write Markdown notes beside or below the PDF (switch in the Notes header). Saved as a .md file in the Notes folder, ready for Obsidian.")
+                    .help("Notes (⇧⌘N)")
                 }
                 if supplementPath != nil {
                     Button { openPaper(paperID) } label: { Label("Main paper", systemImage: "doc.text") }
-                        .help("Open the paper this supplementary file belongs to")
+                        .help("Open main paper")
                 }
                 if supplementPath == nil, let p = paper, !library.isSaved(p) {
                     let on = library.isCollected(p)
@@ -163,29 +170,35 @@ struct ReaderView: View {
                         Label(on ? "In Collections" : "Add to Collections", systemImage: on ? "bookmark.fill" : "bookmark")
                             .foregroundStyle(on ? Color.orange : Color.primary)
                     }
-                    .help(on ? "In Collections. Click to remove." : "Add to Collections")
+                    .help(on ? "Remove from Collections" : "Add to Collections")
                 }
                 if supplementPath == nil { downloadControl }
                 if let p = paper { SupplementToolbarButton(paper: p) }
-                Button { saveElsewhere() } label: { Label("Save elsewhere…", systemImage: "square.and.arrow.down.on.square") }
-                    .help("Save a copy of this PDF to another folder")
-                    .disabled(!canExport || busy)
                 Button { Platform.open(paper?.articleURL ?? fallbackURL) } label: { Label("Open in browser", systemImage: "safari") }
-                    .help("Open on the publisher's site")
+                    .help("Open on publisher's site")
+                #if os(macOS)
+                if canExport { marksPaneToggle }
+                #endif
                 if let p = paper, !library.isSaved(p), !canExport {
                     Button { choosePDF() } label: { Label("Use downloaded PDF…", systemImage: "doc.badge.plus") }
-                        .help("Add a PDF of this paper you downloaded in your browser")
+                        .help("Add downloaded PDF")
                 }
             }
         }
         .task(id: paperID) { await load() }
         .onChange(of: mode) { if showFind { closeFind() } }   // a different PDF: old matches don't apply
+        // Another pane was used: Find follows it, so ⌘G and the match count stay with what you're reading.
+        .onChange(of: markup.focusVersion) { if showFind { find.moveTo(markup.activeView) } }
         #if os(macOS)
         // Detached notes dock back to the paper's own reader, so only that one registers.
         .overlay { if supplementPath == nil, docking.hoverTarget == paperID { NotesDropHint() } }
         .background(WindowAccessor { if supplementPath == nil { docking.registerReader($0, paperID: paperID) } })
         #endif
         .onAppear { if supplementPath == nil { docking.markups[paperID] = markup } }
+        #if os(macOS)
+        // File ▸ Save As acts on the reader in front.
+        .focusedSceneValue(\.savePDFAs, canExport && !busy ? saveElsewhere : nil)
+        #endif
     }
 
     /// Closes PDF copies until `extra` more panes fit (three at most).
@@ -194,19 +207,13 @@ struct ReaderView: View {
     }
 
     private func openFind() {
-        find.view = markup.view
+        find.moveTo(markup.activeView)   // the pane in use, and the PDF may have changed since
         if showFind { findFocus += 1 } else { showFind = true }
-        if !find.query.isEmpty { find.search() }   // the PDF may have changed since
     }
 
     private func closeFind() {
         find.clear()
         showFind = false
-    }
-
-    private var commentTitle: String {
-        if case .existing(let m) = markup.commentTarget, !m.comment.isEmpty { return "Edit comment" }
-        return "Add comment"
     }
 
     /// Colour, Highlight, Underline, Comment and the Notes panel (only while a PDF is shown).
@@ -221,72 +228,79 @@ struct ReaderView: View {
         } label: {
             Label { Text("Colour") } icon: { Image(platformImage: markup.color.swatch) }
         }
-        .help("Colour for new highlights and underlines")
+        .help("Mark colour")
         // Either order works: select text then click, or click (stays on) then select text.
         Toggle(isOn: Binding(get: { markup.activeTool == .highlight }, set: { _ in markup.toolTapped(.highlight) })) {
-            Label("Highlight", systemImage: "highlighter")
+            Label { Text("Highlight") } icon: { Image(platformImage: MarkIcon.highlight) }
         }
         .keyboardShortcut("h", modifiers: [.command, .control])
-        .help("Highlight (⌃⌘H): marks the selected text, or with nothing selected stays on so every selection is highlighted. Esc to stop.")
+        .help("Highlight (⌃⌘H)")
         Toggle(isOn: Binding(get: { markup.activeTool == .underline }, set: { _ in markup.toolTapped(.underline) })) {
-            Label("Underline", systemImage: "underline")
+            Label { Text("Underline") } icon: { Image(platformImage: MarkIcon.underline) }
         }
         .keyboardShortcut("u", modifiers: [.command, .control])
-        .help("Underline (⌃⌘U): marks the selected text, or with nothing selected stays on so every selection is underlined. Esc to stop.")
+        .help("Underline (⌃⌘U)")
         Toggle(isOn: Binding(get: { markup.activeTool == .erase }, set: { _ in markup.toolTapped(.erase) })) {
             Label("Erase", systemImage: "eraser")
         }
         .keyboardShortcut("e", modifiers: [.command, .control])
-        .help("Erase (⌃⌘E): removes highlights and underlines under the selected text, or with nothing selected stays on so you can click marks (or select over them) to remove them. Esc to stop.")
+        .help("Erase (⌃⌘E)")
         Button { markup.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
-            .help("Undo the last highlight, underline, comment or erase (⌘Z). Redo with ⇧⌘Z.")
+            .help("Undo (⌘Z)")
         Button { markup.beginComment() } label: { Label("Comment", systemImage: "text.bubble") }
             .keyboardShortcut("m", modifiers: [.command, .control])
-            .help("Highlight the selected text and add a comment (⌃⌘M)")
+            .help("Comment (⌃⌘M)")
+        #if !os(macOS)
+        marksPaneToggle
+        #endif
+    }
+
+    /// Opens the pane of comments and highlights. On the Mac it sits at the right-hand end of the
+    /// toolbar, the side the pane itself opens on; on iPad it stays with the markup tools.
+    private var marksPaneToggle: some View {
         Toggle(isOn: $showComments) {
             Label("Comments & Highlights (\(markup.marks.count))", systemImage: "sidebar.right")
         }
-        .help("Show or hide the comments and highlights pane: comments beside their text, or a list of every mark (drag its edge to resize)")
+        .help("Comments & highlights")
     }
 
-    /// − / zoom % (click to fit) / +. Pinch and ⌘-scroll zoom too.
-    /// Page / Column. Clicking Column again refits the column.
-    private var viewModeControls: some View {
-        ControlGroup {
-            Button { setViewMode(.page) } label: {
-                Label("Single page continuous", systemImage: viewMode == .page ? "doc.text.fill" : "doc.text")
-            }
-            .help("Page view: whole pages, one after another")
-            Button { setViewMode(.column) } label: {
-                Label("Single column continuous", systemImage: viewMode == .column ? "rectangle.portrait.lefthalf.inset.filled" : "rectangle.portrait.split.2x1")
-            }
-            .help("Column view: one text column fills the pane, starting with the left one. Click again to refit the column after zooming.")
+    /// One button switching whichever PDF pane was last used between whole pages and single
+    /// columns. The icon is a page with two columns: both lit in page view, the left one only in
+    /// column view. (Refitting the column after a zoom is ⌘0, or the zoom label.)
+    private var viewModeControl: some View {
+        let column = markup.columnActive
+        return Button { setViewMode(column ? .page : .column) } label: {
+            Label { Text(column ? "Page view" : "Column view") }
+                icon: { Image(platformImage: column ? ViewModeIcon.column : ViewModeIcon.page) }
         }
+        .help(column ? "Page view" : "Column view")
     }
 
     private func setViewMode(_ m: PDFViewMode) {
-        viewMode = m
-        guard let v = markup.pdfView else { return }
+        viewMode = m   // remembered, and the mode a new pane opens in
+        guard let v = markup.activeView else { return }
         if m == .column {
             if v.columnMode { v.fitColumn() } else { v.columnMode = true }
         } else {
             v.columnMode = false
         }
+        markup.zoomChanged()
     }
 
+    /// − / zoom % (click to fit) / +. Pinch and ⌘-scroll zoom too.
     private var zoomControls: some View {
         ControlGroup {
-            Button { markup.pdfView?.zoom(by: 1 / 1.2) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
+            Button { markup.activeView?.zoom(by: 1 / 1.2) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
                 .keyboardShortcut("-", modifiers: .command)
                 .help("Zoom out (⌘−)")
-            Button { markup.pdfView?.fitWidth() } label: {
+            Button { markup.activeView?.fitWidth() } label: {
                 Text(markup.fitting ? "Fit" : markup.columnFitted ? "Column" : "\(Int((markup.zoom * 100).rounded()))%")
                     .monospacedDigit()
-                    .frame(minWidth: 38)
+                    .frame(width: 50)   // fits the longest of these ("Column"), so nothing shifts
             }
             .keyboardShortcut("0", modifiers: .command)
-            .help(viewMode == .column ? "Fit the column to the pane (⌘0). Pinch or ⌘-scroll to zoom." : "Fit the page to the window (⌘0). Pinch or ⌘-scroll to zoom.")
-            Button { markup.pdfView?.zoom(by: 1.2) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
+            .help(markup.columnActive ? "Fit column (⌘0)" : "Fit page (⌘0)")
+            Button { markup.activeView?.zoom(by: 1.2) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
                 .keyboardShortcut("=", modifiers: .command)
                 .help("Zoom in (⌘+)")
         }
@@ -322,7 +336,11 @@ struct ReaderView: View {
         #if os(macOS)
         for (i, id) in pdfCopies.enumerated() {
             items.append(PaneItem(id: id.uuidString, view: AnyView(
-                PDFCopyPane(markup: markup, number: i + 1) { pdfCopies.removeAll { $0 == id } })))
+                PDFCopyPane(markup: markup, number: i + 1, onPopOut: { state, size in
+                    popOuts.open(markup: markup, state: state,
+                                 title: supplementURL?.lastPathComponent ?? paper?.title ?? "Paper", size: size)
+                    pdfCopies.removeAll { $0 == id }
+                }, onClose: { pdfCopies.removeAll { $0 == id } }))))
         }
         #endif
         if notesInPanes, let paper {
@@ -523,13 +541,13 @@ struct ReaderView: View {
                     Label("Saved", systemImage: "checkmark.circle.fill")
                 }
                 .labelStyle(.titleAndIcon)
-                .help("In your Papers folder as \(p.suggestedFileName). Click for labels or to remove it.")
+                .help("Saved. Labels or remove")
             } else if busy || library.status[p.id] == .downloading {
                 ProgressView().controlSize(.small)
             } else {
                 Button { Task { await save(p) } } label: { Label("Save file", systemImage: "square.and.arrow.down") }
                     .labelStyle(.titleAndIcon)
-                    .help("Copy to your Papers folder as \(p.suggestedFileName)")
+                    .help("Save to Papers")
                     .disabled(!canExport)
             }
         }
@@ -643,3 +661,29 @@ struct ReaderView: View {
         #endif
     }
 }
+
+
+#if os(macOS)
+/// The frontmost reader's "save a copy of this PDF" action, for File ▸ Save As.
+struct SavePDFAsKey: FocusedValueKey { typealias Value = () -> Void }
+
+extension FocusedValues {
+    var savePDFAs: (() -> Void)? {
+        get { self[SavePDFAsKey.self] }
+        set { self[SavePDFAsKey.self] = newValue }
+    }
+}
+
+/// File ▸ Save As, in place of the Save the reader has no use for.
+struct ReaderCommands: Commands {
+    @FocusedValue(\.savePDFAs) private var savePDFAs
+
+    var body: some Commands {
+        CommandGroup(replacing: .saveItem) {
+            Button("Save As…") { savePDFAs?() }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(savePDFAs == nil)
+        }
+    }
+}
+#endif

@@ -192,7 +192,7 @@ extension Library {
     /// Papers saved before Collections existed: pick them up from the current issues and PubMed results.
     func adoptSavedFromCurrent() {
         var changed = false
-        for p in papers + allPubmedPapers + allBioRxivPapers where collected[p.id] == nil && isSaved(p) {
+        for p in papers + allPubmedPapers + allBioRxivPapers + allMedRxivPapers + allArXivPapers where collected[p.id] == nil && isSaved(p) {
             collected[p.id] = p
             changed = true
         }
@@ -213,13 +213,17 @@ extension Library {
     /// "Remove from Saved": moves the PDF to the Trash (recoverable) and removes its aliases.
     /// The paper stays in Collections with its labels.
     func unsave(_ p: Paper) {
-        let fm = FileManager.default
+        removeLabelAliases(of: p)
+        if let file = savedFile(for: p) { try? FileManager.default.trashItem(at: file, resultingItemURL: nil) }
+    }
+
+    /// Removes the aliases to the paper's PDF from every label folder in Collections/.
+    func removeLabelAliases(of p: Paper) {
         let name = p.suggestedFileName
         for label in labels {
             let link = labelFolder(label).appendingPathComponent(name)
-            if isShortcut(link) { try? fm.removeItem(at: link) }
+            if isShortcut(link) { try? FileManager.default.removeItem(at: link) }
         }
-        if let file = savedFile(for: p) { try? fm.trashItem(at: file, resultingItemURL: nil) }
     }
 
     /// Called after a PDF lands in Papers/: the paper joins Collections and gets aliases for its labels.

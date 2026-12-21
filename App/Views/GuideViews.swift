@@ -109,6 +109,6 @@ struct ChooseFolderSheet: View {
 
 /// Which Settings tab is showing (remembered, and set by the quick start's links).
 enum SettingsTab: String {
-    case data, downloads, filters, pubmed, people, widget, appearance, sync, guide
+    case data, downloads, filters, pubmed, people, email, widget, appearance, sync, guide
     static let key = "settingsTab"
 }

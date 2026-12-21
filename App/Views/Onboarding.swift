@@ -62,7 +62,7 @@ struct OnboardingView: View {
             .padding(.vertical, 14)
         }
         #if os(macOS)
-        .frame(width: 640, height: 500)
+        .frame(width: 640, height: 540)
         #else
         .frame(minWidth: 540, idealWidth: 640, minHeight: 500, idealHeight: 560)
         .sheet(isPresented: $showSettings) { SettingsSheet() }
@@ -133,7 +133,7 @@ private struct WelcomePage: View {
                       subtitle: "Keep up with the literature without the noise.")
             HStack(spacing: 14) {
                 FeatureTile(symbol: "newspaper.fill", colors: [.blue, .indigo], title: "Every week",
-                            text: "Nature, Science and Cell, plus PubMed and bioRxiv on your topics.")
+                            text: "Nature, Science and Cell (more fields in Settings), plus PubMed, bioRxiv, medRxiv and arXiv on your topics.")
                 FeatureTile(symbol: "bookmark.fill", colors: [.orange, .pink], title: "Your collection",
                             text: "Keep the papers that matter, with labels.")
                 FeatureTile(symbol: "highlighter", colors: [.green, .teal], title: "Read & annotate",
@@ -187,19 +187,37 @@ private struct FolderPage: View {
 private struct FollowPage: View {
     @Environment(Library.self) private var library
     @State private var draft = ""
+    /// The field picked here (remembered, so Quick Start shows it again). Empty until chosen.
+    @AppStorage("researchField") private var field = ""
+
+    private var chosen: JournalField? { JournalField(rawValue: field) }
+    /// Cards: the field's starter journals, or Nature, Science and Cell before a field is chosen.
+    private var cards: [JournalID] { chosen?.starterJournals ?? JournalID.flagship }
 
     var body: some View {
         @Bindable var settings = library.settings
-        VStack(spacing: 20) {
+        VStack(spacing: 16) {
             PageTitle(title: "What do you want to follow?",
-                      subtitle: "Pick journals and add a few topics. You can change these any time.")
-            HStack(spacing: 12) {
-                ForEach(JournalID.issueJournals, id: \.self) { j in
+                      subtitle: "Pick your field for a few go-to journals, and add some topics. You can change these any time.")
+            HStack {
+                Text("Your field").font(.headline)
+                Picker("Your field", selection: Binding(get: { field }, set: { pick($0) })) {
+                    if chosen == nil { Text("Choose…").tag("") }
+                    ForEach(JournalField.questionOrder) { f in Text(f.question).tag(f.rawValue) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                Spacer()
+            }
+            HStack(spacing: 10) {
+                ForEach(cards, id: \.self) { j in
                     JournalCard(journal: j, on: Binding(
                         get: { settings.enabledJournals.contains(j) },
                         set: { if $0 { settings.enabledJournals.insert(j) } else { settings.enabledJournals.remove(j) } }))
                 }
             }
+            Text("Journals from every field are in Settings → Data → Weekly Journals.")
+                .font(.caption).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 10) {
                 Text("Topics").font(.headline)
                 FlowChips(topics: settings.topics) { t in settings.topics.removeAll { $0.id == t.id } }
@@ -209,7 +227,7 @@ private struct FollowPage: View {
                         .onSubmit(add)
                     Button("Add", action: add).disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                Text("Topics find matching papers in PubMed and bioRxiv every week. Add more keywords to a topic later in Settings → Filters.")
+                Text("Topics find matching papers in PubMed, bioRxiv, medRxiv and arXiv every week. Add more keywords to a topic later in Settings → Filters.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding(14)
@@ -224,18 +242,34 @@ private struct FollowPage: View {
         library.settings.topics.append(TopicGroup(name: name, keywords: name))
         draft = ""
     }
+
+    /// Choosing a field ticks its starter journals (and only those).
+    private func pick(_ raw: String) {
+        guard let f = JournalField(rawValue: raw) else { return }
+        field = raw
+        library.settings.enabledJournals = Set(f.starterJournals)
+    }
 }
 
 private struct JournalCard: View {
     let journal: JournalID
     @Binding var on: Bool
+    private var schedule: String {
+        switch journal {
+        case .science: "Thursdays"
+        case .nature, .cell: "Wednesdays"
+        default: journal.isWeekly ? "Weekly" : "Monthly"
+        }
+    }
+
     var body: some View {
         Button { on.toggle() } label: {
             VStack(spacing: 8) {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
                     .font(.title2).foregroundStyle(on ? Color.accentColor : .secondary)
-                Text(journal.name).font(Palette.titleFont(17))
-                Text(journal == .science ? "Thursdays" : "Wednesdays").font(.caption).foregroundStyle(.secondary)
+                Text(journal.name).font(Palette.titleFont(15))
+                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.85)
+                Text(schedule).font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
@@ -272,28 +306,46 @@ private struct FlowChips: View {
     }
 }
 
-/// Lays children out left to right, wrapping to a new line when the row is full.
+/// Lays children out left to right at their natural size, wrapping to a new line when the row is
+/// full (rather than squeezing them). Items in a line are centred on each other; one wider than the
+/// whole width is shrunk to fit.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 6
+    var lineSpacing: CGFloat? = nil
+
+    private struct Line { var items: [(index: Int, size: CGSize)] = []; var height: CGFloat = 0 }
+
+    private func lines(_ subviews: Subviews, width: CGFloat) -> [Line] {
+        var out = [Line()], x: CGFloat = 0
+        for (i, s) in subviews.enumerated() {
+            var size = s.sizeThatFits(.unspecified)
+            if size.width > width { size = s.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+            if x > 0, x + size.width > width { out.append(Line()); x = 0 }
+            out[out.count - 1].items.append((i, size))
+            out[out.count - 1].height = max(out[out.count - 1].height, size.height)
+            x += size.width + spacing
+        }
+        return out
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 500
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
-        for s in subviews {
-            let size = s.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width { x = 0; y += rowHeight + spacing; rowHeight = 0 }
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        return CGSize(width: width, height: y + rowHeight)
+        let ls = lines(subviews, width: width)
+        let height = ls.map(\.height).reduce(0, +) + CGFloat(max(ls.count - 1, 0)) * (lineSpacing ?? spacing)
+        let used = ls.map { l in l.items.map(\.size.width).reduce(0, +) + CGFloat(max(l.items.count - 1, 0)) * spacing }.max() ?? 0
+        return CGSize(width: proposal.width == nil ? used : width, height: height)
     }
+
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
-        for s in subviews {
-            let size = s.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX { x = bounds.minX; y += rowHeight + spacing; rowHeight = 0 }
-            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
+        var y = bounds.minY
+        for line in lines(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for item in line.items {
+                subviews[item.index].place(at: CGPoint(x: x, y: y + (line.height - item.size.height) / 2),
+                                           proposal: ProposedViewSize(item.size))
+                x += item.size.width + spacing
+            }
+            y += line.height + (lineSpacing ?? spacing)
         }
     }
 }

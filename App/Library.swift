@@ -24,6 +24,8 @@ private struct Cache: Codable {
     var pubmed: [UUID: [Paper]] = [:]           // topic id → this week's PubMed papers
     var peoplePapers: [Paper] = []              // followed people's PubMed papers (People range in Settings)
     var biorxiv: [UUID: [Paper]]? = nil         // topic id → this week's bioRxiv preprints (optional: older caches lack it)
+    var arxiv: [UUID: [Paper]]? = nil           // topic id → this week's arXiv preprints (optional: older caches lack it)
+    var medrxiv: [UUID: [Paper]]? = nil         // topic id → this week's medRxiv preprints (optional: older caches lack it)
     var peopleLinks: [UUID: Set<String>]? = nil  // person id → paper keys their ORCID search returned
 }
 
@@ -43,6 +45,12 @@ final class Library {
     /// This week's bioRxiv preprints for each topic.
     private(set) var biorxiv: [UUID: [Paper]] = [:]
     private(set) var biorxivError: String?
+    /// This week's medRxiv preprints for each topic.
+    private(set) var medrxiv: [UUID: [Paper]] = [:]
+    private(set) var medrxivError: String?
+    /// This week's arXiv preprints for each topic.
+    private(set) var arxiv: [UUID: [Paper]] = [:]
+    private(set) var arxivError: String?
     /// Followed people's PubMed papers (as far back as Settings → People says, verified against the author lists).
     private(set) var peoplePapers: [Paper] = [] { didSet { personMatches = [:] } }
 
@@ -168,6 +176,9 @@ final class Library {
     var papers: [Paper] { enabledJournals.flatMap { issues[$0]?.papers ?? [] } }
 
     var hasIssues: Bool { enabledJournals.contains { issues[$0] != nil } }
+    /// Journals are ticked but none of their issues has loaded yet. With no journals ticked there's
+    /// nothing to wait for: PubMed, bioRxiv, arXiv and People still fill Weekly.
+    var awaitingIssues: Bool { !enabledJournals.isEmpty && !hasIssues }
 
     func issue(of p: Paper) -> Issue? { issues[p.journal] }
 
@@ -175,6 +186,8 @@ final class Library {
         for j in JournalID.issueJournals { if let p = issues[j]?.papers.first(where: { $0.id == id }) { return p } }
         for list in pubmed.values { if let p = list.first(where: { $0.id == id }) { return p } }
         for list in biorxiv.values { if let p = list.first(where: { $0.id == id }) { return p } }
+        for list in medrxiv.values { if let p = list.first(where: { $0.id == id }) { return p } }
+        for list in arxiv.values { if let p = list.first(where: { $0.id == id }) { return p } }
         if let p = peoplePapers.first(where: { $0.id == id }) { return p }
         return collected[id] ?? laterPapers[id] ?? importResults.first { $0.id == id } ?? importPreprints.first { $0.id == id } ?? importArxiv.first { $0.id == id }
             ?? pdfImports.lazy.compactMap(\.paper).first { $0.id == id }
@@ -209,10 +222,26 @@ final class Library {
     /// People's PubMed papers that still match someone (removing a person hides theirs right away).
     var visiblePeoplePapers: [Paper] { peoplePapers.filter { !matchedPeople($0).isEmpty } }
 
-    /// People's papers from the last 30 days: the only ones that show in Weekly (and its PubMed row).
-    var recentPeoplePapers: [Paper] {
-        let iso = Self.isoDay(Calendar.current.date(byAdding: .day, value: -30, to: .now)!)
-        return visiblePeoplePapers.filter { $0.date >= iso }
+    /// Everything in Weekly: this week's issues, then PubMed, bioRxiv, arXiv and People, once each
+    /// (a paper by someone you follow that's also in an issue or a topic list shows only there).
+    var allWeeklyPapers: [Paper] {
+        var seenIDs = Set<String>(), seenDOIs = Set<String>()
+        return (papers + allPubmedPapers + allBioRxivPapers + allMedRxivPapers + allArXivPapers + weeklyPeoplePapers).filter { p in
+            guard seenIDs.insert(p.id).inserted else { return false }
+            return p.doi.isEmpty || seenDOIs.insert(p.doi.lowercased()).inserted
+        }
+    }
+
+    /// Weekly ▸ People: papers by the people you follow that Europe PMC first listed last week
+    /// (Sunday–Saturday, the same week as PubMed's topics). Taken from the People list, so the same
+    /// ORCID / name checks apply; a paper listed late shows in the week it's listed.
+    var weeklyPeoplePapers: [Paper] {
+        guard !settings.people.isEmpty else { return [] }
+        let week = UpdateSchedule.lastWeek().strings("yyyy-MM-dd")
+        return visiblePeoplePapers.filter { p in
+            guard let day = p.indexed?.prefix(10) else { return false }
+            return day >= week.from && day <= week.to
+        }
     }
 
     private static let isoFormatter: DateFormatter = {
@@ -236,7 +265,7 @@ final class Library {
     /// (plus a version for changes to how people are searched). Any difference means a full fetch.
     var peopleQueryKey: String {
         let who = settings.people.map { [$0.id.uuidString, $0.lastName, $0.firstName, $0.initials, $0.affiliation, $0.orcid ?? ""].joined(separator: "|") }
-        return (["v3", settings.peopleRange.rawValue, String(settings.peopleChosenJournalsOnly), String(settings.peopleOpenAlex)] + who).joined(separator: ";")
+        return (["v4", settings.peopleRange.rawValue, String(settings.peopleChosenJournalsOnly), String(settings.peopleOpenAlex)] + who).joined(separator: ";")
     }
     private static let peopleFetchedForKey = "peopleFetchedFor"
     /// People's list was fetched for different settings than the current ones.
@@ -262,7 +291,8 @@ final class Library {
             var have = window == nil ? Set<String>() : Set(peoplePapers.flatMap { Self.paperKeys($0) })
             var found: [Paper] = []
             var links = window == nil ? [UUID: Set<String>]() : peopleLinks
-            var openAlexFailed = false
+            /// People whose OpenAlex lookup didn't work this time, with the reason.
+            var openAlexMissed: [(name: String, reason: String)] = []
 
             // People without an ORCID iD: PubMed search by name, checked against the author lists.
             let named = people.filter { $0.orcid == nil }
@@ -281,20 +311,36 @@ final class Library {
                 guard let orcid = person.orcid else { continue }
                 var mine = try await client.papers(orcid: orcid, publishedSince: window == nil ? oldest : nil, indexed: window)
                 if settings.peopleOpenAlex {
-                    // The weekly check looks a few months back (OpenAlex can't filter by date added).
+                    // One person at a time (this loop), each OpenAlex request spaced out. A failure only
+                    // affects this person: their papers from earlier fetches are kept.
                     let since = window.map { Self.isoDay(Calendar.current.date(byAdding: .day, value: -120, to: $0.from)!) } ?? oldest
                     do {
-                        if let works = try await OpenAlexClient().authorWorks(orcid: orcid, since: since) {
+                        let works: (pmids: [String], dois: [String])?
+                        do {
+                            works = try await OpenAlexClient().authorWorks(orcid: orcid, since: since)
+                        } catch {
+                            throw PeopleLookupError(reason: Self.openAlexReason(error, service: "OpenAlex"))
+                        }
+                        if let works {
                             let got = Set(mine.flatMap { Self.paperKeys($0) }).union(have)
                             let pmids = Array(Set(works.pmids.filter { !got.contains("pmid:" + $0) }))
                             let dois = Array(Set(works.dois.filter { !got.contains("doi:" + $0) }))
-                            mine += try await client.details(pmids: pmids)
-                            mine += try await client.papers(dois: dois)
+                            do {
+                                mine += try await client.details(pmids: pmids)
+                                mine += try await client.papers(dois: dois)
+                            } catch {
+                                throw PeopleLookupError(reason: Self.openAlexReason(error, service: "Europe PMC"))
+                            }
                             // Already in the list: still theirs.
                             links[person.id, default: []].formUnion(works.pmids.map { "pmid:" + $0 } + works.dois.map { "doi:" + $0 })
                         }
                     } catch {
-                        openAlexFailed = true
+                        openAlexMissed.append((person.displayName, (error as? PeopleLookupError)?.reason ?? error.localizedDescription))
+                        // A full fetch starts the list afresh: carry over what was found for them before.
+                        if window == nil, let before = peopleLinks[person.id] {
+                            links[person.id, default: []].formUnion(before)
+                            mine += peoplePapers.filter { !Self.paperKeys($0).isDisjoint(with: before) }
+                        }
                     }
                 }
                 if let journals {
@@ -308,7 +354,9 @@ final class Library {
             // A newer search (settings changed meanwhile) owns the list now.
             guard generation == peopleLoadGeneration else { return }
             peopleLinks = links
-            peopleOpenAlexNote = openAlexFailed ? "OpenAlex didn't answer, so People shows Europe PMC papers only this time." : nil
+            peopleOpenAlexNote = openAlexMissed.isEmpty ? nil
+                : "OpenAlex papers couldn't be updated for " + openAlexMissed.map { "\($0.name) (\($0.reason))" }.joined(separator: ", ")
+                    + ". Their papers found before are kept; Refresh to try again."
             let matched = found.filter { !matchedPeople($0).isEmpty }
             var merged = window == nil ? matched : peoplePapers + matched
             var seen = Set<String>()
@@ -328,6 +376,25 @@ final class Library {
         saveCache()
     }
 
+    /// One person's OpenAlex step failed (the reason is shown under People).
+    private struct PeopleLookupError: Error { let reason: String }
+
+    /// A short reason for the People note: "OpenAlex: daily limit reached", "Europe PMC: timed out"…
+    private static func openAlexReason(_ error: Error, service: String) -> String {
+        if case SourceError.badResponse(_, 429) = error {
+            return service == "OpenAlex" ? "OpenAlex's free daily limit is used up; it resets at midnight UTC" : "\(service) is busy"
+        }
+        if case SourceError.badResponse(_, let code) = error { return "\(service) answered with error \(code)" }
+        if let e = error as? URLError {
+            switch e.code {
+            case .timedOut: return "\(service) timed out"
+            case .notConnectedToInternet, .networkConnectionLost: return "no connection"
+            default: break
+            }
+        }
+        return "\(service): " + error.localizedDescription
+    }
+
     /// "2026-11-25" → "25 Nov 2026".
     static func shortDate(_ iso: String) -> String? {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
@@ -344,10 +411,11 @@ final class Library {
         return pubmed[topic.id] ?? []
     }
 
-    /// Every PubMed paper currently shown (all topics), without duplicates.
+    /// Every PubMed paper currently shown (all topics), without duplicates. People's papers have
+    /// their own row (Weekly ▸ People).
     var allPubmedPapers: [Paper] {
         var seen = Set<String>()
-        return (settings.topics.flatMap { pubmedPapers(for: $0) } + recentPeoplePapers).filter { seen.insert($0.id).inserted }
+        return settings.topics.flatMap { pubmedPapers(for: $0) }.filter { seen.insert($0.id).inserted }
     }
 
     // MARK: - bioRxiv (Weekly ▸ bioRxiv)
@@ -386,22 +454,90 @@ final class Library {
         saveCache()
     }
 
+    // MARK: - medRxiv (Weekly ▸ medRxiv)
+
+    /// A topic's medRxiv preprints, unless medRxiv is off globally or for this topic.
+    func medrxivPapers(for topic: TopicGroup) -> [Paper] {
+        guard settings.medrxivEnabled, topic.usesMedRxiv else { return [] }
+        return medrxiv[topic.id] ?? []
+    }
+
+    /// Every medRxiv preprint shown (all topics), newest first, without duplicates.
+    var allMedRxivPapers: [Paper] {
+        var seen = Set<String>()
+        return settings.topics.flatMap { medrxivPapers(for: $0) }.filter { seen.insert($0.id).inserted }.sorted { $0.date > $1.date }
+    }
+
+    /// Searches medRxiv (via Europe PMC, like bioRxiv) for each topic's keywords, posted last week.
+    func loadMedRxiv() async {
+        guard settings.medrxivEnabled else { medrxivError = nil; return }
+        let client = PubMedClient()
+        let week = UpdateSchedule.lastWeek()
+        var failures: [String] = []
+        for topic in settings.topics where topic.usesMedRxiv {
+            do {
+                let found = try await client.searchBioRxiv(keywords: topic.terms, window: week, server: .medrxiv)
+                medrxiv[topic.id] = found.filter { matches(topic, $0) }
+            } catch {
+                failures.append(topic.name)
+            }
+        }
+        let ids = Set(settings.topics.map(\.id))
+        medrxiv = medrxiv.filter { ids.contains($0.key) }
+        medrxivError = failures.isEmpty ? nil : "Couldn't update medRxiv for " + failures.joined(separator: ", ") + "."
+        failures.isEmpty ? UpdateSchedule.markFetched(JournalID.medrxiv.rawValue) : UpdateSchedule.markAttempted(JournalID.medrxiv.rawValue)
+        saveCache()
+    }
+
+    // MARK: - arXiv (Weekly ▸ arXiv)
+
+    /// A topic's arXiv preprints, unless arXiv is off globally or for this topic.
+    func arxivPapers(for topic: TopicGroup) -> [Paper] {
+        guard settings.arxivEnabled, topic.usesArXiv else { return [] }
+        return arxiv[topic.id] ?? []
+    }
+
+    /// Every arXiv preprint shown (all topics), newest first, without duplicates.
+    var allArXivPapers: [Paper] {
+        var seen = Set<String>()
+        return settings.topics.flatMap { arxivPapers(for: $0) }.filter { seen.insert($0.id).inserted }.sorted { $0.date > $1.date }
+    }
+
+    /// Searches arXiv for each topic's keywords, submitted last week (Sunday–Saturday). arXiv asks API
+    /// users for one request every three seconds, so topics are searched one after another with a pause.
+    /// Results are also checked with the app's own keyword matching, like everywhere else.
+    func loadArXiv() async {
+        guard settings.arxivEnabled else { arxivError = nil; return }
+        let client = ArXivClient()
+        let week = UpdateSchedule.lastWeek()
+        var failures: [String] = []
+        var first = true
+        for topic in settings.topics where topic.usesArXiv && !topic.terms.isEmpty {
+            if !first { try? await Task.sleep(for: .seconds(3)) }
+            first = false
+            do {
+                let found = try await client.searchTopic(keywords: topic.terms, window: week)
+                arxiv[topic.id] = found.filter { matches(topic, $0) }
+            } catch {
+                failures.append(topic.name)
+            }
+        }
+        let ids = Set(settings.topics.map(\.id))
+        arxiv = arxiv.filter { ids.contains($0.key) }
+        arxivError = failures.isEmpty ? nil : "Couldn't update arXiv for " + failures.joined(separator: ", ") + "."
+        failures.isEmpty ? UpdateSchedule.markFetched(JournalID.arxiv.rawValue) : UpdateSchedule.markAttempted(JournalID.arxiv.rawValue)
+        saveCache()
+    }
+
     /// Searches PubMed for each topic's keywords in the chosen journals, added last week (Sunday–Saturday).
     /// Papers already in this week's Nature/Science/Cell issues are left out.
     func loadPubMed() async {
         guard settings.pubmedEnabled else { pubmedError = nil; return }
-        let journals = settings.activePubmedJournals
-        let issueDOIs = Set(papers.map { $0.doi.lowercased() })
-        let client = PubMedClient()
         let week = UpdateSchedule.lastWeek()
         var failures: [String] = []
         for topic in settings.topics where topic.usesPubMed && !topic.terms.isEmpty {
             do {
-                let ids = try await client.search(keywords: topic.terms, journals: journals, window: week)
-                let found = try await client.details(pmids: ids)
-                pubmed[topic.id] = found
-                    .filter { !issueDOIs.contains($0.doi.lowercased()) }
-                    .sorted { $0.date > $1.date }
+                pubmed[topic.id] = try await fetchPubMed(for: topic, window: week)
             } catch {
                 failures.append("\(topic.name) (\(error.localizedDescription))")
             }
@@ -412,6 +548,93 @@ final class Library {
         pubmedError = failures.isEmpty ? nil : "Couldn't update PubMed for " + failures.joined(separator: ", ") + "."
         failures.isEmpty ? UpdateSchedule.markFetched(JournalID.pubmed.rawValue) : UpdateSchedule.markAttempted(JournalID.pubmed.rawValue)
         saveCache()
+    }
+
+    /// One topic's PubMed papers: in the select journals, or in every journal (the newest 100) when
+    /// the topic isn't restricted. Papers already in this week's journal issues are left out.
+    private func fetchPubMed(for topic: TopicGroup, window: DateWindow) async throws -> [Paper] {
+        let client = PubMedClient()
+        let journals = topic.restrictsPubMed ? settings.activePubmedJournals : nil
+        let ids = try await client.search(keywords: topic.terms, journals: journals, window: window)
+        let issueDOIs = Set(papers.map { $0.doi.lowercased() })
+        return try await client.details(pmids: ids)
+            .filter { !issueDOIs.contains($0.doi.lowercased()) }
+            .sorted { $0.date > $1.date }
+    }
+
+    /// A topic was added or changed in Settings: fetch its PubMed, bioRxiv and arXiv papers again now,
+    /// rather than waiting for Sunday.
+    func reloadTopic(_ id: UUID) async {
+        guard let topic = settings.topic(id) else { return }
+        let week = UpdateSchedule.lastWeek()
+        let searchable = !topic.terms.isEmpty
+        if settings.pubmedEnabled, topic.usesPubMed, searchable {
+            if let found = try? await fetchPubMed(for: topic, window: week) { pubmed[id] = found }
+        } else { pubmed[id] = nil }
+        if settings.biorxivEnabled, topic.usesBioRxiv, searchable {
+            if let found = try? await PubMedClient().searchBioRxiv(keywords: topic.terms, window: week) {
+                biorxiv[id] = found.filter { matches(topic, $0) }
+            }
+        } else { biorxiv[id] = nil }
+        if settings.medrxivEnabled, topic.usesMedRxiv, searchable {
+            if let found = try? await PubMedClient().searchBioRxiv(keywords: topic.terms, window: week, server: .medrxiv) {
+                medrxiv[id] = found.filter { matches(topic, $0) }
+            }
+        } else { medrxiv[id] = nil }
+        if settings.arxivEnabled, topic.usesArXiv, searchable {
+            if let found = try? await ArXivClient().searchTopic(keywords: topic.terms, window: week) {
+                arxiv[id] = found.filter { matches(topic, $0) }
+            }
+        } else { arxiv[id] = nil }
+        saveCache()
+        publishWidget()
+    }
+
+    /// The topic test in Settings → Filters: how many papers this filter's own searches bring in for last
+    /// week (bioRxiv and arXiv after the app's keyword check, as listed). nil: that search failed.
+    struct TopicCounts: Equatable {
+        enum Source: CaseIterable { case pubmedSelect, pubmedAll, biorxiv, medrxiv, arxiv }
+        var values: [Source: Int] = [:]
+        /// Still waiting for these (Europe PMC, behind bioRxiv, can take 5–20 seconds).
+        var pending: Set<Source> = Set(Source.allCases)
+        subscript(_ s: Source) -> Int? { values[s] }
+    }
+
+    /// Runs the four counts at once and reports after each one, so fast sources show straight away.
+    private func countMatching(_ topic: TopicGroup, _ papers: [Paper]) -> Int {
+        papers.filter { matches(topic, $0) }.count
+    }
+
+    func testCounts(for topic: TopicGroup, update: @MainActor (TopicCounts) -> Void) async {
+        let week = UpdateSchedule.lastWeek()
+        let terms = topic.terms
+        let journals = settings.activePubmedJournals
+        var counts = TopicCounts()
+        update(counts)
+        await withTaskGroup(of: (TopicCounts.Source, Int?).self) { group in
+            let pm = PubMedClient()
+            group.addTask { (.pubmedSelect, try? await pm.count(keywords: terms, journals: journals, window: week)) }
+            group.addTask { (.pubmedAll, try? await pm.count(keywords: terms, journals: nil, window: week)) }
+            // bioRxiv and arXiv: the same search as the weekly fetch, then the app's own keyword check,
+            // so the number is what this filter adds to the list.
+            group.addTask {
+                guard let found = try? await pm.searchBioRxiv(keywords: terms, window: week) else { return (.biorxiv, nil) }
+                return (.biorxiv, await self.countMatching(topic, found))
+            }
+            group.addTask {
+                guard let found = try? await pm.searchBioRxiv(keywords: terms, window: week, server: .medrxiv) else { return (.medrxiv, nil) }
+                return (.medrxiv, await self.countMatching(topic, found))
+            }
+            group.addTask {
+                guard let found = try? await ArXivClient().searchTopic(keywords: terms, window: week) else { return (.arxiv, nil) }
+                return (.arxiv, await self.countMatching(topic, found))
+            }
+            for await (source, value) in group {
+                counts.pending.remove(source)
+                counts.values[source] = value
+                update(counts)
+            }
+        }
     }
 
     // MARK: - Refresh
@@ -436,8 +659,10 @@ final class Library {
         let journals = enabledJournals.filter { issues[$0] == nil || due($0.rawValue) }
         let doPubMed = settings.pubmedEnabled && (pubmed.isEmpty || UpdateSchedule.isDue(JournalID.pubmed.rawValue))
         let doBioRxiv = settings.biorxivEnabled && (biorxiv.isEmpty || UpdateSchedule.isDue(JournalID.biorxiv.rawValue))
+        let doMedRxiv = settings.medrxivEnabled && (medrxiv.isEmpty || UpdateSchedule.isDue(JournalID.medrxiv.rawValue))
+        let doArXiv = settings.arxivEnabled && (arxiv.isEmpty || UpdateSchedule.isDue(JournalID.arxiv.rawValue))
         let doPeople = !settings.people.isEmpty && (peoplePapers.isEmpty || peopleNeedFullFetch || UpdateSchedule.isDue(UpdateSchedule.people))
-        guard !journals.isEmpty || doPubMed || doBioRxiv || doPeople else {
+        guard !journals.isEmpty || doPubMed || doBioRxiv || doMedRxiv || doArXiv || doPeople else {
             publishWidget()
             startAutoDownloads()
             await generateAISummariesIfNeeded()
@@ -474,13 +699,15 @@ final class Library {
         // Nature abstracts from the Springer Nature API (~3 requests per issue).
         await loadAbstracts()
 
-        // Sunday: last week's PubMed and bioRxiv papers for each topic, and new papers by followed people.
+        // Sunday: last week's PubMed, bioRxiv and arXiv papers for each topic, and new papers by followed people.
         if doPubMed { await loadPubMed() }
         if doBioRxiv { await loadBioRxiv() }
+        if doMedRxiv { await loadMedRxiv() }
+        if doArXiv { await loadArXiv() }
         if doPeople { await loadPeople(full: peoplePapers.isEmpty) }
 
         // Types, subject areas and open abstracts from OpenAlex (it can lag a few days, so retry gaps).
-        let missing = (papers + allPubmedPapers).filter { openAlex[$0.id]?.type == nil || openAlex[$0.id]?.fields.isEmpty == true }
+        let missing = (papers + allPubmedPapers + weeklyPeoplePapers).filter { openAlex[$0.id]?.type == nil || openAlex[$0.id]?.fields.isEmpty == true }
         if !missing.isEmpty, let info = try? await OpenAlexClient().fetchInfo(dois: missing.map(\.doi)) {
             for p in missing { if let i = info[p.doi.lowercased()] { openAlex[p.id] = i } }
         }
@@ -535,15 +762,33 @@ final class Library {
 
     /// The journal's own label when known (e.g. "Research Article", "In Depth"), otherwise our category.
     func typeLabel(_ p: Paper) -> String {
+        if let t = typeOverride(p) { return t.singular }
         if p.journal == .pubmed { return contentType(p).singular }   // PubMed's own types read like "Journal Article"
         if let t = details[p.id]?.articleType, !t.isEmpty { return t }
         if let t = p.feedType, !t.isEmpty { return t }
         return contentType(p).singular
     }
 
+    /// The key a reassigned type is kept under: the DOI, so it holds wherever the paper shows up
+    /// (Weekly, PubMed, Collections) and after every refresh; the app's id for papers without one.
+    private func overrideKey(_ p: Paper) -> String { p.doi.isEmpty ? p.id : p.doi.lowercased() }
+
+    /// The type you chose with Reassign, if any.
+    func typeOverride(_ p: Paper) -> ContentType? { settings.typeOverrides[overrideKey(p)] }
+
+    /// Right-click ▸ Reassign: file the paper under another type (nil: back to the automatic one).
+    func reassign(_ p: Paper, to type: ContentType?) {
+        let key = overrideKey(p)
+        settings.typeOverrides[key] = nil
+        // Only keep a choice that differs from what the app works out by itself.
+        if let type, type != contentType(p) { settings.typeOverrides[key] = type }
+        publishWidget()
+    }
+
     /// News, research article, review or other.
     func contentType(_ p: Paper) -> ContentType {
-        ContentType.classify(p, springerType: details[p.id]?.articleType, openAlexType: openAlex[p.id]?.type)
+        if let t = typeOverride(p) { return t }
+        return ContentType.classify(p, springerType: details[p.id]?.articleType, openAlexType: openAlex[p.id]?.type)
     }
 
     /// Best available abstract: Springer Nature API, Crossref, then OpenAlex.
@@ -606,7 +851,7 @@ final class Library {
     }
 
     func generateAISummariesIfNeeded() async {
-        guard settings.summarySource == .ai, Summarizer.isAvailable, !isSummarizing, hasIssues else { return }
+        guard settings.summarySource == .ai, Summarizer.isAvailable, !isSummarizing, !awaitingIssues else { return }
         isSummarizing = true
         defer { isSummarizing = false }
         // Widget papers first, then the rest of the issue.
@@ -630,24 +875,41 @@ final class Library {
 
     // MARK: - Widget
 
+    /// What the widget can carry: news from any source, plus everything else the week's issues print
+    /// outside their research sections — Nature's Opinion, Books & Arts, Work and News & Views,
+    /// Science's editorials, Policy Forum, Books et al. and Working Life, Cell's previews and
+    /// commentaries. Research articles and reviews never appear, nor do letter replies ("Reply to
+    /// Sonmez: ..."), and "other" from the topic sources (PubMed's errata and editorials, preprints)
+    /// stays out: those are searches, not an issue.
+    func isWidgetItem(_ p: Paper) -> Bool {
+        switch contentType(p) {
+        case .news: true
+        case .other: JournalID.issueJournals.contains(p.journal) && !p.isLetterReply
+        case .research, .review: false
+        }
+    }
+
     func widgetPapers() -> [Paper] {
-        // News only: research articles, reviews and everything else are left out of the widget.
-        // PubMed papers are included only when the widget shows specific topics.
-        var list = papers.filter { inScope(settings.widgetSelection, $0) }
+        // Every news item in the issues ticked in Settings -> Widget, with no filters at all: the
+        // field filters and the
+        // widget's topic selection both judge research subjects, and news is short and general, so
+        // neither applies here. The selection still decides whether PubMed, bioRxiv, medRxiv, arXiv
+        // and People add anything of their own. Only items dismissed by hand are left out.
+        var list = papers.filter { settings.widgetJournals.contains($0.journal) && isWidgetItem($0) }
         if !settings.widgetSelection.allThisWeek {
-            let known = Set(list.map(\.id))
+            var seen = Set(list.map(\.id))
             var extra = settings.topics(in: settings.widgetSelection).flatMap { pubmedPapers(for: $0) }
             extra += settings.topics(in: settings.widgetSelection).flatMap { biorxivPapers(for: $0) }
-            if settings.widgetSelection.people == true { extra += recentPeoplePapers }
-            var seen = known
-            list += extra.filter { seen.insert($0.id).inserted }
+            extra += settings.topics(in: settings.widgetSelection).flatMap { medrxivPapers(for: $0) }
+            extra += settings.topics(in: settings.widgetSelection).flatMap { arxivPapers(for: $0) }
+            if settings.widgetSelection.people == true { extra += weeklyPeoplePapers }
+            list += extra.filter { seen.insert($0.id).inserted && isWidgetItem($0) }
         }
-        list = list.filter { !isDismissed($0) }
-        return list.filter { contentType($0) == .news }
+        return list.filter { !isDismissed($0) }
     }
 
     func publishWidget() {
-        guard hasIssues else { return }
+        guard !awaitingIssues else { return }
         let cards = widgetPapers().map { p -> WidgetPaper in
             let s = summary(for: p)
             return WidgetPaper(id: p.id, title: p.title, typeLabel: typeLabel(p), summary: s.text, isAISummary: s.isAI,
@@ -935,7 +1197,7 @@ final class Library {
     /// licensed), one at a time. Paywalled papers are only fetched when the user opens or saves them.
     func startAutoDownloads() {
         autoDownloadTask?.cancel()
-        guard settings.downloadLevel == .openAccess, hasIssues else { autoDownloadNote = nil; return }
+        guard settings.downloadLevel == .openAccess, !awaitingIssues else { autoDownloadNote = nil; return }
         let wanted = papers.filter { p in
             p.journal.allowsBackgroundDownload && [.research, .review].contains(contentType(p))
                 && isOpenAccess(p) && readableFile(for: p) == nil
@@ -964,11 +1226,11 @@ final class Library {
         guard let data = try? Data(contentsOf: cacheURL), let c = try? JSONDecoder().decode(Cache.self, from: data) else { return }
         issues = c.issues; details = c.details; fieldMembers = c.fieldMembers
         aiSummaries = c.aiSummaries; openAlex = c.openAlex; pubmed = c.pubmed; peoplePapers = c.peoplePapers
-        biorxiv = c.biorxiv ?? [:]; peopleLinks = c.peopleLinks ?? [:]
+        biorxiv = c.biorxiv ?? [:]; medrxiv = c.medrxiv ?? [:]; arxiv = c.arxiv ?? [:]; peopleLinks = c.peopleLinks ?? [:]
     }
 
     func saveCache() {
-        let c = Cache(issues: issues, details: details, fieldMembers: fieldMembers, aiSummaries: aiSummaries, openAlex: openAlex, pubmed: pubmed, peoplePapers: peoplePapers, biorxiv: biorxiv, peopleLinks: peopleLinks)
+        let c = Cache(issues: issues, details: details, fieldMembers: fieldMembers, aiSummaries: aiSummaries, openAlex: openAlex, pubmed: pubmed, peoplePapers: peoplePapers, biorxiv: biorxiv, arxiv: arxiv, medrxiv: medrxiv, peopleLinks: peopleLinks)
         try? JSONEncoder().encode(c).write(to: cacheURL, options: .atomic)
     }
 

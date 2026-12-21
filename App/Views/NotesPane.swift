@@ -110,7 +110,7 @@ struct NotesPane: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                .help("Source: plain Markdown · Live: formatted as you type · Reading: the finished note")
+                .help("Notes view")
                     Spacer(minLength: 0)
                 }
                 .opacity(hints.text == nil ? 1 : 0)
@@ -125,16 +125,16 @@ struct NotesPane: View {
             }
             .frame(maxWidth: .infinity)
             Button { themeChoice = theme.toggled.rawValue } label: {
-                Image(systemName: theme == .night ? "moon.fill" : "sun.max.fill")
+                Image(systemName: theme == .night ? "moon" : "sun.max")
                     .foregroundStyle(theme == .night ? Color(platformColor: theme.nsAccent) : .orange)
             }
             .hoverHint(theme == .night ? "Night theme. Click for day." : "Day theme. Click for night.")
             if detached {
-                Button { docking.requestDock(paper.id) } label: { Image(systemName: "pip.enter") }
+                Button { docking.requestDock(paper.id) } label: { Image(systemName: "arrow.down.left.square") }
                     .hoverHint("Put the notes back into the paper's window (or drag this window onto it)")
             } else if canDetach {
                 #if os(macOS)
-                Button { detach() } label: { Image(systemName: "pip.exit") }
+                Button { detach() } label: { Image(systemName: "arrow.up.right.square") }
                     .hoverHint("Detach the notes into their own window (drag it back onto the paper to put it back)")
                 #endif
             }
@@ -146,7 +146,7 @@ struct NotesPane: View {
                 Button("Table") { insertBlock("| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |") }
                 Divider()
                 Text("You can also paste a screenshot or drop a picture into the note.")
-            } label: { Image(systemName: "plus") }
+            } label: { Image(systemName: "plus.circle") }
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .hoverHint("Insert a picture or a table")
@@ -158,12 +158,12 @@ struct NotesPane: View {
                     .disabled(!canAttach)
                 Button("Remove Notes from Paper") { attachToPaper(remove: true) }
                     .disabled(!canAttach)
-            } label: { Image(systemName: "doc.richtext") }
+            } label: { Image(systemName: "square.and.arrow.up") }
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .hoverHint("Export the note as a PDF, or add it as pages at the end of the paper's PDF")
             #endif
-            Button { insertQuote() } label: { Image(systemName: "text.quote") }
+            Button { insertQuote() } label: { Image(systemName: "quote.opening") }
                 .hoverHint("Add the text selected in the PDF to the note as a quote, with its page number")
                 .disabled(mode == .reading || markup == nil)
             Button { revealInFinder() } label: { Image(systemName: "folder") }
@@ -463,6 +463,9 @@ struct MarkdownView: View {
                 .background(theme.codeBG, in: RoundedRectangle(cornerRadius: 6))
         case .rule:
             Divider().padding(.vertical, 4)
+        case .blank(let n):
+            // About one line of text per empty line (less the block spacing already there).
+            Color.clear.frame(height: CGFloat(n) * 20 - 8)
         case .paragraph(let s):
             Text(inline(s)).font(.system(size: 14)).lineSpacing(3).foregroundStyle(theme.text)
         }

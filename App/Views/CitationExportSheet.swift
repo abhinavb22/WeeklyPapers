@@ -66,7 +66,7 @@ struct CitationExportSheet: View {
                     ForEach([CitationFormat.ris, .bibtex, .csl]) { Text($0.title).tag($0) }
                 }
                 Section("Reference list") {
-                    ForEach([CitationFormat.nature, .cell, .science, .apa, .nlm]) { Text($0.title).tag($0) }
+                    ForEach([CitationFormat.nature, .hhmi, .cell, .science, .apa, .nlm]) { Text($0.title).tag($0) }
                 }
             }
             Text(format.isStyle

@@ -70,9 +70,19 @@ Intended to be shared for free, non-commercially.
   OpenAlex's coarse type (free, no key) as a fallback.
 - News = News, News Feature, News Explainer. Other = editorials, comments, correspondence, News & Views,
   Research Highlights, Perspectives, book reviews, career features, etc.
-- Widget: only News, Research articles and Reviews.
-- App list: toggle bar at the top — News, Research articles, Reviews (all on by default) plus Other
-  (off by default); the list is sectioned by type.
+- Widget: everything the week's issues print outside their research sections — news, and the
+  non-research rest (Nature's Opinion, Books & Arts, Work and News & Views; Science's Editorial,
+  Policy Forum, Books et al., Working Life; Cell's Previews and Commentaries). Research articles and
+  reviews are left out, and so is "other" from the topic sources (PubMed's errata and editorials,
+  preprints), which are searches rather than an issue.
+- Widget journals: Settings -> Widget lists the journals ticked in the Data tab; only the ones ticked
+  there reach the widget. Default: Nature and Science (the two with a newsroom). Letter replies
+  ("Reply to Sonmez: ...") are left out wherever they come from.
+- Widget filters: none. The field filters (Settings → Filters) and the widget's own topic selection
+  don't apply; only items dismissed by hand are left out. The selection still decides whether PubMed,
+  bioRxiv, arXiv and People add anything of their own.
+- App list: toggle bar at the top — News, Research articles, Reviews and Other, all on by default;
+  the list is sectioned by type.
 
 ## Refreshing
 - Fixed weekly schedule (App/UpdateSchedule.swift): Nature and Cell Wednesday 12:00 and 18:00;
@@ -103,7 +113,8 @@ Intended to be shared for free, non-commercially.
   sign-in in a web view and open as a PDF once access is granted.
 - News: Nature's own PDF (same `<id>.pdf` address), which needs a Nature account or institutional
   sign-in; the sign-in page is shown and the PDF opens once it arrives. Download saves that PDF.
-- Toolbar: **Download** / disabled **Downloaded**, **Save elsewhere…**, **Open in browser**.
+- Toolbar: **Download** / disabled **Downloaded**, **Open in browser**. Saving a copy of the PDF to
+  another folder is File ▸ Save As (⇧⌘S), which acts on the reader in front.
 
 ## My reading list
 - Unread rows show your summary (if any) and the first 3 lines of the abstract (click for all).
@@ -179,7 +190,7 @@ Intended to be shared for free, non-commercially.
   PDF with page, quoted text and comment; click to jump; ⋯ to edit or remove. Also lists notes made
   in other apps.
 - Stored as standard PDF annotations inside the PDF file itself (one per line, grouped by the name
-  "wp-<id>-<n>"). Written ~1.5 s after each change, before Save file / Save elsewhere, and when the
+  "wp-<id>-<n>"). Written ~1.5 s after each change, before Save file / File ▸ Save As, and when the
   reader closes. The PDF is loaded from memory so the file can be safely replaced.
 - Markups go into whichever copy is open (Papers/, tmp/ or a Cell full issue). Save file copies the
   tmp copy with its markups, and the reader then switches to the saved copy. tmp copies (and their
@@ -226,16 +237,18 @@ Intended to be shared for free, non-commercially.
 - View (toolbar, remembered): Page = single page continuous (fit the page); Column = single column
   continuous: one text column fills the main pane, starting with the left column of the page you're
   on. Columns are found per page from the text lines (gutters = x positions almost no narrow line
-  crosses; 2–4 columns; otherwise the page's text width, e.g. mixed first pages). Page / Column are one
-  fixed button group; clicking Column again, ⌘0 or the zoom label ("Column") refits the column; resizing the pane refits it unless you zoomed
-  by hand. Extra PDF panes stay in page view.
+  crosses; 2–4 columns; otherwise the page's text width, e.g. mixed first pages). One toolbar button
+  switches between them, drawn as a page with two columns (both filled = page view, left only =
+  column view); ⌘0 or the zoom label ("Column") refits the column; resizing the pane refits it
+  unless you zoomed by hand. The button acts on the pane last used, and an extra pane opens in the
+  mode the reader is in.
 - Toolbar "Notes" (⇧⌘N, remembered) adds the Markdown note as a pane beside the PDF.
 - Note editor headers (paper and standalone): hovering a button shows what it does at once, in the
   header in place of the title and modes (HoverHints / .hoverHint), plus the usual tooltip.
 - Panes (App/Views/PaneLayout.swift): the reader shows one to three panes: the PDF (with its
   comments pane), extra PDF panes ("Add PDF Pane" in the toolbar: the same document, so highlights
-  show in all of them, each with its own page and zoom, opening at the main pane's page; ✕ in its
-  header closes it) and the notes. Three at most; turning on Notes with three PDF panes closes the
+  show in all of them, each with its own page and zoom, opening at the main pane's page; hovering
+  shows two corner buttons: pop out and ✕ to close) and the notes. Three at most; turning on Notes with three PDF panes closes the
   last copy. Toolbar layout menu (shown with two or more panes; its icon is the current layout):
   two panes: side by side, top and bottom; three panes: one left + two stacked right, two stacked
   left + one right, two side by side + one below, one on top + two below, three columns, three rows
@@ -247,11 +260,16 @@ Intended to be shared for free, non-commercially.
   frame only, so switching layouts never rebuilds a PDF (keeps page and zoom). The first two-pane
   layout follows the old notes right/bottom choice.
   Reader windows open 1200 pt wide.
-- Detach (pip.exit button in the Notes header) moves the note into its own "Notes" window
+- Pop out a PDF copy (App/Views/PDFPopOut.swift, Mac only): the corner button moves the copy to its own
+  window at the same place, zoom and view mode (on another display if there is one, else beside the
+  reader), which frees its pane. Same document and markup as the reader, with highlight, underline, erase,
+  comment, page/column and zoom in its toolbar; the tools act on whichever window is in front. Any number
+  can be open. They close with the reader window (markup saves through it) and aren't restored at launch.
+- Detach (arrow.up.right.square button in the Notes header) moves the note into its own "Notes" window
   (App/Views/DetachedNotes.swift), placed on another display when there is one, otherwise beside the
   reader; the reader shows the PDF full width meanwhile. Put it back by dragging that window onto the
   paper's reader window (a "Release to put the notes back" outline shows while over it; only drags that
-  start outside the reader count), with the pip.enter button, by closing the window, or by turning
+  start outside the reader count), with the arrow.down.left.square button, by closing the window, or by turning
   Notes off in the reader. The detached editor saves before the reader's editor takes over. The quote
   button keeps working while the reader is open.
 - One note per paper: <Save to folder>/Notes/<same name as the PDF>.md, next to Papers/ and Collections/.
@@ -281,7 +299,7 @@ Intended to be shared for free, non-commercially.
 - Tables: "+" → Table inserts a 3-column Markdown table at the cursor. Live mode shows a real grid
   (TextKit text table drawn as a picture) while the cursor is elsewhere; on the table the Markdown
   shows, monospaced, pipes faint, header bold. Reading mode and the PDF show a grid.
-- PDF (doc.richtext menu in the Notes header), App/NotesPDF.swift: white pages the size of the
+- PDF (square.and.arrow.up menu in the Notes header), App/NotesPDF.swift: white pages the size of the
   paper's pages (or the default paper size), the paper's authors/journal/date/DOI in small grey, then
   the note with headings, lists, tasks, quotes (rose bar), code, rules, pictures and tables; footer
   "Weekly Papers notes · title · page n of N".

@@ -102,8 +102,8 @@ extension Library {
 
         if let id = arxivWrongTitle { return .rejected("Found arXiv \(id), but that paper's title isn't on this PDF's first page.") }
         if let doi = wrongTitle { return .rejected("Found DOI \(doi), but that paper's title isn't on this PDF's first page.") }
-        if let doi = notInPubMed { return .rejected("DOI \(doi) isn't in PubMed, bioRxiv or arXiv (another preprint server, or a journal PubMed doesn't cover?).") }
-        return .rejected("Couldn't find a DOI, an arXiv id or a title that matches a PubMed, bioRxiv or arXiv paper.")
+        if let doi = notInPubMed { return .rejected("DOI \(doi) isn't in PubMed, bioRxiv, medRxiv or arXiv (another preprint server, or a journal PubMed doesn't cover?).") }
+        return .rejected("Couldn't find a DOI, an arXiv id or a title that matches a PubMed, bioRxiv, medRxiv or arXiv paper.")
     }
 
     /// Keeps the PDF (in tmp/ under the paper's name) so it opens in the reader and can be saved.

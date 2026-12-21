@@ -113,7 +113,18 @@ struct PDFKitView: NSViewRepresentable {
 /// PDFView with Highlight / Underline / Comment on the right-click menu, and Edit / Remove when
 /// right-clicking an existing mark.
 final class MarkupPDFView: PDFView {
+    /// Set on the reader's own pane only, so a pane can tell whether it is the main one.
     weak var markup: PDFMarkup?
+    /// Set on extra PDF panes (which have no `markup`): the reader's markup.
+    weak var copyOf: PDFMarkup?
+    /// The reader's markup, whichever kind of pane this is: every tool goes through it, so highlight,
+    /// underline, erase, comment and column view work in the pane being used, not only the first one.
+    var owner: PDFMarkup? { markup ?? copyOf }
+
+    /// This pane was clicked or zoomed: point the toolbar at it.
+    private func takeFocus() {
+        if let markup { markup.focus(copy: nil) } else { copyOf?.focus(copy: self) }
+    }
 
     // MARK: Zoom
     // Handled here rather than left to PDFView: with autoScales on, the SwiftUI layout kept refitting
@@ -139,7 +150,7 @@ final class MarkupPDFView: PDFView {
         didSet {
             guard columnMode != oldValue else { return }
             if columnMode { fitColumn(side: 0) } else { columnFitted = false; autoScales = true }
-            markup?.zoomChanged()
+            owner?.zoomChanged()
         }
     }
     /// Zoom still set by column view (refits when the pane is resized); a manual zoom turns it off.
@@ -230,7 +241,7 @@ final class MarkupPDFView: PDFView {
         let top = min(col.maxY + pad, page.bounds(for: displayBox).maxY)
         scrollTopLeft(to: CGPoint(x: col.minX - pad, y: target == nil && page == current ? point.y : top), on: page)
         columnFitted = true
-        markup?.zoomChanged()
+        owner?.zoomChanged()
     }
 
     /// Next / previous column: left → right on the same page, then the left column of the next page.
@@ -259,11 +270,13 @@ final class MarkupPDFView: PDFView {
     }
 
     override func magnify(with event: NSEvent) {   // trackpad pinch
+        takeFocus()
         zoom(by: 1 + event.magnification)
     }
 
     override func scrollWheel(with event: NSEvent) {   // ⌘ + scroll / mouse wheel
         if event.modifierFlags.contains(.command) {
+            takeFocus()
             let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 200 : event.scrollingDeltaY / 20
             zoom(by: 1 + delta)
         } else {
@@ -272,6 +285,7 @@ final class MarkupPDFView: PDFView {
     }
 
     override func smartMagnify(with event: NSEvent) {   // two-finger double tap
+        takeFocus()
         if autoScales || columnFitted { setZoom(scaleFactor * 1.6) } else { fitWidth() }
     }
 
@@ -279,39 +293,42 @@ final class MarkupPDFView: PDFView {
     // PDFView may track the drag inside mouseDown, so check after both; the second call finds
     // nothing selected and does nothing.
     override func mouseDown(with event: NSEvent) {
+        takeFocus()
         // Eraser: a click on a mark removes it (instead of starting a selection).
-        if markup?.activeTool == .erase {
+        if owner?.activeTool == .erase {
             let point = convert(event.locationInWindow, from: nil)
             if let page = page(for: point, nearest: false),
                let hit = page.annotation(at: convert(point, to: page)),
-               markup?.eraseMark(at: hit) == true { return }
+               owner?.eraseMark(at: hit) == true { return }
         }
         super.mouseDown(with: event)
-        DispatchQueue.main.async { [weak self] in self?.markup?.selectionFinished() }
+        DispatchQueue.main.async { [weak self] in self?.owner?.selectionFinished() }
     }
 
     override func mouseUp(with event: NSEvent) {
         super.mouseUp(with: event)
-        DispatchQueue.main.async { [weak self] in self?.markup?.selectionFinished() }
+        DispatchQueue.main.async { [weak self] in self?.owner?.selectionFinished() }
     }
 
     override func cancelOperation(_ sender: Any?) {
-        if markup?.activeTool != nil { markup?.activeTool = nil } else { super.cancelOperation(sender) }
+        if owner?.activeTool != nil { owner?.activeTool = nil } else { super.cancelOperation(sender) }
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53, markup?.activeTool != nil { markup?.activeTool = nil; return }   // Esc
+        if event.keyCode == 53, owner?.activeTool != nil { owner?.activeTool = nil; return }   // Esc
         super.keyDown(with: event)
     }
 
     override func keyUp(with event: NSEvent) {
         super.keyUp(with: event)
-        markup?.selectionChanged()
+        takeFocus()
+        owner?.selectionChanged()
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event) ?? NSMenu()
-        guard let markup else { return menu }
+        takeFocus()
+        guard let markup = owner else { return menu }
         var items: [NSMenuItem] = []
         let point = convert(event.locationInWindow, from: nil)
         if let page = page(for: point, nearest: false),
@@ -348,43 +365,83 @@ final class ClosureMenuItem: NSMenuItem {
 struct PDFCopyPane: View {
     let markup: PDFMarkup
     let number: Int
+    /// Moves this copy to a window of its own, at the same place and zoom.
+    let onPopOut: (PDFCopyState?, CGSize) -> Void
     let onClose: () -> Void
 
     var body: some View {
-        // No header bar, so the copy lines up with the main pane; a small close button floats in the
-        // corner while the pointer is over the pane.
-        PDFCopyView(document: markup.document, startPage: markup.view?.currentPage, marksVersion: markup.marksVersion)
+        // No header bar, so the copy lines up with the main pane; small pop-out and close buttons float in
+        // the corner while the pointer is over the pane.
+        PDFCopyView(markup: markup, document: markup.document, startPage: markup.activeView?.currentPage, marksVersion: markup.marksVersion, ref: ref)
             .overlay(alignment: .topTrailing) {
                 if hovering {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
-                            .frame(width: 22, height: 22)
-                            .background(.regularMaterial, in: Circle())
+                    HStack(spacing: 6) {
+                        corner("pip.exit", help: "Open in new window") {
+                            onPopOut(ref.view.map { PDFCopyState($0) }, ref.view?.bounds.size ?? .zero)
+                        }
+                        corner("xmark", help: "Close pane", action: onClose)
                     }
-                    .buttonStyle(.plain)
                     .padding(8)
-                    .help("Close this PDF pane")
                 }
             }
             .onHover { hovering = $0 }
     }
 
+    private func corner(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+                .frame(width: 22, height: 22)
+                .background(.regularMaterial, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
     @State private var hovering = false
+    @State private var ref = PDFCopyRef()
 }
 
-private struct PDFCopyView: NSViewRepresentable {
+struct PDFCopyView: NSViewRepresentable {
+    let markup: PDFMarkup
     let document: PDFDocument?
     let startPage: PDFPage?
     let marksVersion: Int
+    let ref: PDFCopyRef
+    /// Set in a popped-out window: open where the pane was.
+    var state: PDFCopyState? = nil
 
     func makeNSView(context: Context) -> MarkupPDFView {
         let view = MarkupPDFView()
+        view.copyOf = markup
+        ref.view = view
+        // Keep the toolbar's zoom % and tool state in step while this pane is the one being used.
+        context.coordinator.observe(view, markup: markup)
         view.autoScales = true
         view.displayMode = .singlePageContinuous
         view.displaysPageBreaks = true
         view.document = document
         if let startPage {
             DispatchQueue.main.async { view.go(to: startPage) }
+        }
+        if let state {
+            if let scale = state.scale { view.setZoom(scale) }
+            // Again once the new window's layout has settled (PDFView keeps its middle point on resize).
+            for delay in [0, 0.15] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    if let d = state.destination { view.go(to: d) }
+                }
+            }
+            if state.column {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    view.columnMode = true
+                    if let scale = state.scale { view.setZoom(scale) }   // zoomed by hand in column view
+                }
+            }
+            return view
+        }
+        // Open in the view mode the reader is in (column view is remembered), once the pane has its size.
+        if UserDefaults.standard.string(forKey: PDFViewMode.key) == PDFViewMode.column.rawValue {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { view.columnMode = true }
         }
         return view
     }
@@ -393,6 +450,35 @@ private struct PDFCopyView: NSViewRepresentable {
         if view.document !== document { view.document = document }
         _ = marksVersion
         view.documentView?.needsDisplay = true   // highlights added in another pane
+    }
+
+    /// Closing the pane hands the zoom controls back to the main PDF.
+    static func dismantleNSView(_ view: MarkupPDFView, coordinator: Coordinator) {
+        coordinator.stop()
+        if view.copyOf?.focusedCopy === view { view.copyOf?.focus(copy: nil) }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        private var observers: [NSObjectProtocol] = []
+
+        func observe(_ view: MarkupPDFView, markup: PDFMarkup) {
+            let center = NotificationCenter.default
+            observers.append(center.addObserver(forName: .PDFViewScaleChanged, object: view, queue: .main) { [weak markup] _ in
+                MainActor.assumeIsolated { markup?.zoomChanged() }
+            })
+            observers.append(center.addObserver(forName: .PDFViewSelectionChanged, object: view, queue: .main) { [weak markup] _ in
+                MainActor.assumeIsolated { markup?.selectionChanged() }
+            })
+        }
+
+        func stop() {
+            for o in observers { NotificationCenter.default.removeObserver(o) }
+            observers = []
+        }
+
+        deinit { stop() }
     }
 }
 #endif

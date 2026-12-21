@@ -173,7 +173,7 @@ struct NotesDropHint: View {
             .strokeBorder(Color.accentColor, lineWidth: 3)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.08)))
             .overlay {
-                Label("Release to put the notes back", systemImage: "pip.enter")
+                Label("Release to put the notes back", systemImage: "arrow.down.left.square")
                     .font(.headline)
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .background(.regularMaterial, in: Capsule())

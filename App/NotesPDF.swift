@@ -154,6 +154,8 @@ enum NotesPDF {
                 b.setWidth(8, type: .absoluteValueType, for: .margin, edge: .maxY)
                 add(NSAttributedString(string: s, attributes: [.font: NSFont.monospacedSystemFont(ofSize: 9, weight: .regular), .foregroundColor: st.text]),
                     para(after: 8, line: 1.5, blocks: [b]))
+            case .blank(let n):
+                add(NSAttributedString(string: String(repeating: "\n", count: n - 1), attributes: [.font: st.font]), para())
             case .rule:
                 let b = NSTextBlock()
                 b.setWidth(0.75, type: .absoluteValueType, for: .border, edge: .maxY)

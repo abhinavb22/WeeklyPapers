@@ -73,7 +73,7 @@ extension Library {
             return .added(collectedVersion(of: paper) ?? paper, existed: false)
         }
 
-        // Not in PubMed, bioRxiv or arXiv (conference paper, a journal PubMed doesn't cover…): the DOI's
+        // Not in PubMed, bioRxiv, medRxiv or arXiv (conference paper, a journal PubMed doesn't cover…): the DOI's
         // own record from doi.org (Crossref or DataCite), added like a hand-entered paper.
         if let doi = dois.first, let record = await CitationStore.fetch(doi: doi), !record.title.isEmpty {
             var d = ManualPaperDraft()
@@ -91,7 +91,7 @@ extension Library {
             if let result = try? await addManualPaper(d) { return .added(result.paper, existed: result.existed) }
         }
 
-        if let doi = dois.first { return .failed("Couldn't find DOI \(doi) in PubMed, bioRxiv, arXiv or at doi.org.") }
+        if let doi = dois.first { return .failed("Couldn't find DOI \(doi) in PubMed, bioRxiv, medRxiv, arXiv or at doi.org.") }
         if pmid != nil { return .failed("Couldn't find PMID \(pmid!) in PubMed.") }
         return .failed("This page doesn't say which paper it is (no DOI, PMID or arXiv id). Open the paper's article page, not a search or PDF viewer, and try again.")
     }
@@ -208,7 +208,7 @@ enum Bookmarklet {
         <ol>
           <li>Show the favourites bar: <kbd>⇧⌘B</kbd> in Safari (in Chrome: <kbd>⇧⌘B</kbd>, the bookmarks bar).</li>
           <li><b>Drag the red button above onto the bar.</b></li>
-          <li>On a paper's page (Nature, Cell, Science, PubMed, bioRxiv, arXiv…), click <b>\(name)</b>.
+          <li>On a paper's page (Nature, Cell, Science, PubMed, bioRxiv, medRxiv, arXiv…), click <b>\(name)</b>.
               The first time on each site, your browser asks whether it may open Weekly Papers: click <b>Allow</b>.</li>
         </ol>
         <p>Dragging doesn't work? Add any page as a bookmark, choose <b>Edit Address</b> on it, and paste this as its address:</p>

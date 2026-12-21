@@ -286,7 +286,7 @@ private struct DividerHandle: View {
                 #endif
             })
         .onTapGesture(count: 2) { onReset() }
-        .help("Drag to resize. Double-click to reset.")
+        .help("Resize")
     }
 }
 
@@ -321,6 +321,6 @@ struct PaneLayoutMenu: View {
             Label { Text("Layout") } icon: { Image(platformImage: (paneCount == 3 ? layout3 : layout2).icon) }
                 .labelStyle(.iconOnly)
         }
-        .help("Arrange the panes: side by side, stacked, or one of the three-pane layouts. Rotate moves each pane to the next place. Drag a divider to resize; double-click it to reset.")
+        .help("Pane layout")
     }
 }
