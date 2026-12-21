@@ -1,0 +1,182 @@
+# Weekly Papers for Windows and Linux: porting plan
+
+An Electron + TypeScript version of Weekly Papers for Windows and Linux. The Mac and iPad app stays in
+Swift. `SPEC.md` in the repo root remains the source of truth for how features behave; this file says
+what gets built, in what order, and when each step counts as done.
+
+## Ground rules
+
+- All new code lives in `desktop/`. Nothing in `App/`, `Shared/` or `Widget/` changes on this branch, so
+  merging `main` into it stays easy.
+- **The user's folder is shared with the Mac app.** PDFs, notes, citations and sync files must stay
+  readable and writable by both. This matters more than any single feature.
+- Same data rules as the Mac app: public APIs and feeds only, no scraping, no getting around bot checks,
+  paywalled PDFs only when the user asks for them.
+- Steps are done in order. Step 1 is a gate: if it fails, the approach changes before more is built.
+
+## Choices
+
+| Area | Choice | Why |
+|---|---|---|
+| Shell | Electron, electron-vite, electron-builder | Same Chromium on both systems |
+| Interface | React + TypeScript | Large ecosystem, good fit for lists and panes |
+| PDF | PDFium compiled to WebAssembly (`@embedpdf/pdfium`, MIT) | One engine can draw pages and write annotations |
+| PDF fallback | PDF.js to draw, a separate library to write | Only if PDFium fails step 1. `pdf-lib` has had no release since 2022 |
+| Notes editor | CodeMirror 6 | Can hide Markdown markers away from the cursor, like the Mac's Live mode |
+| Storage | JSON files, as on the Mac | Matches the Mac's data model; no database needed |
+| Tests | Vitest; Playwright for a few whole-app checks | |
+
+Avoid because of licensing (the app is MIT): `mupdf` (AGPL) and `citeproc` (CPAL/AGPL). Citation styles are
+ported from `App/Citations.swift` instead.
+
+## Not in the desktop version
+
+Widgets, Apple Intelligence summaries, and *drawing* with Apple Pencil. Existing Pencil drawings in PDFs
+and handwriting pictures in notes must still display and must survive saving.
+
+## Risks to design around
+
+1. **Sync could delete Mac settings.** In `SyncMerge.stamp`, a key missing from a device's state is recorded
+   as a deletion. The desktop app must carry every key it doesn't understand (for example
+   `s|widgetSelection`) through unchanged, or a Mac would lose those settings.
+2. **Dates.** `collection.json`, `triage.json` and `reading-list.json` use Swift's default date encoding
+   (seconds since 1 January 2001). Sync times use seconds since 1970. `citations.json` uses ISO 8601.
+3. **Label folders.** Macs fill `Collections/<Label>/` with Finder aliases and rewrite those folders. The spec
+   notes that Google Drive rejects symlinks. The desktop app leaves these folders alone at first; labels
+   work inside the app.
+4. **File names.** Windows forbids characters such as `: ? * |`, names such as `CON`, trailing dots, and
+   by default long paths. Notes and attachments made on a Mac may contain some of these.
+5. **Files in use.** Windows refuses to replace a file another program has open. Saving needs a retry and
+   a clear message, never a lost markup.
+6. **Passwords and sessions on Linux.** Electron's `safeStorage` has no strong protection when no keyring is
+   available. In that case the API key and school session are kept for the current run only.
+7. **Simultaneous edits.** The same PDF or note edited on two computers before the cloud service catches up
+   gives a conflict copy. The desktop app must save only when something changed and check the file's
+   modification date first.
+
+---
+
+## Part A: first usable version
+
+### Step 0. Baseline
+- [ ] Bring the latest Mac code and `SPEC.md` onto `main`, then merge `main` into this branch, so the port
+      follows the current behaviour.
+- [ ] Make a sample "Weekly Papers" folder from a Mac (a few open-access papers with markups, notes, labels
+      and sync files) to test against. Kept out of the public repo unless every file may be shared.
+
+**Done when:** the branch has the current spec and there is a sample folder to test with.
+
+### Step 1. PDF prototype (gate)
+- [ ] Bare Electron window that opens a PDF, scrolls smoothly, zooms and selects text.
+- [ ] Highlight, underline and comment, saved into the PDF the way `PDFMarkup` in
+      `App/Views/WebAndPDF.swift` does it: standard annotations, one per line, grouped as `wp-<id>-<n>`,
+      comment text on the first line.
+- [ ] Open the result in Preview, the Mac app and Zotero; edit it there; open it again here.
+- [ ] Try a long paper, a scanned one, a password-protected one, and one with Pencil drawings.
+- [ ] Run it on Windows and Linux.
+
+**Done when:** markups survive the round trip in both directions and scrolling feels smooth on both systems.
+**If it fails:** try the PDF fallback above before going further.
+
+### Step 2. App skeleton and automatic builds
+- [ ] Project in `desktop/` with main, preload and renderer parts, strict TypeScript, linting and tests.
+- [ ] Security defaults: context isolation and sandbox on, no Node in pages, a narrow typed bridge between
+      page and system, publisher sites in their own isolated session.
+- [ ] Window, menus, keyboard shortcuts (Ctrl instead of ⌘), light and dark colours from `Palette.swift`.
+- [ ] GitHub Actions builds and tests on Windows and Linux for every push to this branch.
+
+**Done when:** every push produces an app that opens on both systems.
+
+### Step 3. Data sources
+- [ ] Port the models and ids from `App/Models.swift`. Paper ids must be identical to the Mac's.
+- [ ] Port Crossref, Springer Nature, journal RSS, OpenAlex, PubMed, Europe PMC and bioRxiv from
+      `App/Sources.swift` and `App/PubMedXML.swift`.
+- [ ] Content types, topic matching, field filters, duplicate removal by DOI and PMID.
+- [ ] The weekly refresh schedule, retry limits and offline behaviour from `App/UpdateSchedule.swift`.
+- [ ] Tests on saved API responses, so they run without the network.
+
+**Done when:** the same settings give the same week's papers, ids and types as the Mac app.
+
+### Step 4. Storage and folder
+- [ ] First-launch folder choice; `Papers/`, `Notes/`, `Citations/`, `tmp/` as in the spec; 30-day `tmp` clean-up.
+- [ ] Collections, labels (including nested ones), dismissed, come back later, reading list.
+- [ ] Safe writes (write to a temporary file, then replace), Trash / Recycle Bin instead of deleting.
+- [ ] PDF file naming identical to the Mac's, checked against Windows' rules.
+
+**Done when:** the app opens the sample folder, and restarting or a crash loses nothing.
+
+### Step 5. Main window
+- [ ] Sidebar, Weekly and per-journal lists, paper rows, type and topic filters, search.
+- [ ] Collections with label picker and filters, My reading list, Dismissed and Come back later piles.
+- [ ] Settings: Data, Downloads, Filters, Appearance.
+- [ ] Keyboard use, screen-reader names and 100–200% display scaling.
+
+**Done when:** a week's triage can be done from start to finish without the Mac app.
+
+### Step 6. Reader
+- [ ] Turn the prototype into the full reader: zoom, fit, last page, find, page and column view.
+- [ ] Highlight, underline, comment, erase, colours, undo and redo, comments pane, all-marks panel.
+- [ ] Save file, Save As, drop a PDF on the window.
+- [ ] Nature sign-in and library proxy in the built-in browser, with the session kept securely.
+- [ ] Science, Cell, PubMed and bioRxiv in the user's own browser, with the 5-minute Downloads watch.
+
+**Done when:** a Nature paper and a Science paper can each be opened, marked up and saved.
+
+### Step 7. Notes
+- [ ] Notes pane beside the PDF and the Notes page, with Source, Live and Reading modes.
+- [ ] Properties block, summaries, quotes from the PDF, pictures, tables, task boxes.
+- [ ] Linked and standalone notes; the same note open in two places stays in step.
+- [ ] Opening an existing note without editing it must not change a single byte.
+
+**Done when:** notes made on a Mac or in Obsidian open, edit and save correctly here, and the reverse.
+
+### Step 8. Sync with Macs
+- [ ] Port `App/SyncMerge.swift` and `App/FolderSync.swift` with the same file format and tie-break rule.
+- [ ] Pass unknown keys through unchanged (risk 1). Test this first.
+- [ ] Joining an existing folder: the Macs' values win, as when a second Mac joins.
+- [ ] Shared test cases run against both the Swift and TypeScript merge code.
+- [ ] Sync settings page. Test with Dropbox and Google Drive on Windows, and a synced folder on Linux.
+
+**Done when:** a Mac and a PC converge after edits on both, including offline edits, with no settings lost.
+Test on a **copy** of a real folder first.
+
+### Step 9. First beta
+- [ ] Windows installer; AppImage and `.deb` for Linux.
+- [ ] `weeklypapers://` links registered on both systems.
+- [ ] Updates through GitHub Releases, licence notices, privacy page checked against what the app sends.
+- [ ] Try it on clean Windows 11, Ubuntu and Fedora machines.
+
+**Done when:** someone else can install it, choose a folder and read this week's papers unaided.
+
+---
+
+## Part B: catching up with the Mac app
+
+Ordered by how much they are likely to be missed.
+
+10. [ ] **People**: following researchers, ORCID search, weekly merge.
+11. [ ] **Imports**: PubMed, bioRxiv and arXiv search, import from PDFs, add manually.
+12. [ ] **Citations**: `citations.json`, copy citation, export to RIS, BibTeX, CSL-JSON and styles.
+13. [ ] **Browser button** and handling of `weeklypapers://add`.
+14. [ ] **Supplementary files** and the dropped-files sheet.
+15. [ ] **Several PDF panes**, layouts, pop-out PDF and detached notes.
+16. [ ] **Export**: ZIP exports, notes as PDF, Add Notes to Paper.
+17. [ ] **Cell full issues**, email a paper (link only; mail links can't carry attachments).
+18. [ ] **Backup and restore**. The Mac's `backup.plist` is a binary property list: read it, but don't overwrite it.
+19. [ ] **Quick start, page tours and Guide**, reworded for Windows and Linux.
+20. [ ] **Label folders** as Windows shortcuts or Linux links, only if risk 3 has a safe answer.
+
+## Part C: 1.0
+
+21. [ ] Fix beta feedback; check speed and memory with a large library.
+22. [ ] Decide on Windows code signing (unsigned installers show a SmartScreen warning), Microsoft Store and Flathub.
+23. [ ] Update `README.md`, `SPEC.md` (a Windows and Linux section) and `SYNC.md`, then merge into `main`.
+
+## Decisions for the owner
+
+| Decision | Needed by | Suggestion |
+|---|---|---|
+| Does the PDF prototype feel good enough? | End of step 1 | Try it on a real Windows or Linux machine |
+| Which computers are available for testing? | Step 1 | One Windows 11, one Ubuntu; virtual machines are fine early on |
+| Pay for Windows signing, or use the Microsoft Store? | Step 9 | Unsigned for the beta, decide before 1.0 |
+| Which Linux formats? | Step 9 | AppImage and `.deb` first, Flathub at 1.0 |
