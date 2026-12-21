@@ -59,9 +59,9 @@ and handwriting pictures in notes must still display and must survive saving.
 ## Part A: first usable version
 
 ### Step 0. Baseline
-- [ ] Bring the latest Mac code and `SPEC.md` onto `main`, then merge `main` into this branch, so the port
+- [x] Bring the latest Mac code and `SPEC.md` onto `main`, then merge `main` into this branch, so the port
       follows the current behaviour.
-- [ ] Make a sample "Weekly Papers" folder from a Mac (a few open-access papers with markups, notes, labels
+- [x] Make a sample "Weekly Papers" folder from a Mac (a few open-access papers with markups, notes, labels
       and sync files) to test against. Kept out of the public repo unless every file may be shared.
 
 **Done when:** the branch has the current spec and there is a sample folder to test with.
