@@ -67,13 +67,17 @@ and handwriting pictures in notes must still display and must survive saving.
 **Done when:** the branch has the current spec and there is a sample folder to test with.
 
 ### Step 1. PDF prototype (gate)
-- [ ] Bare Electron window that opens a PDF, scrolls smoothly, zooms and selects text.
-- [ ] Highlight, underline and comment, saved into the PDF the way `PDFMarkup` in
+- [x] Bare Electron window that opens a PDF, scrolls smoothly, zooms and selects text.
+- [x] Highlight, underline and comment, saved into the PDF the way `PDFMarkup` in
       `App/Views/WebAndPDF.swift` does it: standard annotations, one per line, grouped as `wp-<id>-<n>`,
       comment text on the first line.
 - [ ] Open the result in Preview, the Mac app and Zotero; edit it there; open it again here.
 - [ ] Try a long paper, a scanned one, a password-protected one, and one with Pencil drawings.
 - [ ] Run it on Windows and Linux.
+
+Findings: PDFium is good enough to continue on. Its incremental save appends every object it has read and
+nearly doubles large papers, so the whole file is rewritten instead, as on the Mac. Still open before the gate
+is passed: the check in Preview, the Mac app and Zotero, and a run on a real Windows machine.
 
 **Done when:** markups survive the round trip in both directions and scrolling feels smooth on both systems.
 **If it fails:** try the PDF fallback above before going further.

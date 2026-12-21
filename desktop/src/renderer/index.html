@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws:" />
+    <title>Weekly Papers</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <button id="open" title="Open a PDF (Ctrl+O)">Open…</button>
+      <button id="copy" title="Save a copy with your marks (Ctrl+Shift+S)" disabled>Save a Copy…</button>
+      <span class="gap"></span>
+      <button id="highlight" title="Highlight (Ctrl+Alt+H). With nothing selected it stays on; Esc turns it off" disabled>Highlight</button>
+      <button id="underline" title="Underline (Ctrl+Alt+U). With nothing selected it stays on; Esc turns it off" disabled>Underline</button>
+      <button id="comment" title="Comment on the selected text (Ctrl+Alt+M)" disabled>Comment…</button>
+      <select id="color" aria-label="Mark colour"></select>
+      <span class="gap"></span>
+      <button id="out" title="Zoom out (Ctrl+−)" aria-label="Zoom out" disabled>−</button>
+      <button id="fit" title="Fit the page width (Ctrl+0)" disabled>Fit</button>
+      <button id="in" title="Zoom in (Ctrl++)" aria-label="Zoom in" disabled>+</button>
+      <output id="zoom"></output>
+      <span class="spring"></span>
+      <output id="page"></output>
+      <output id="status" aria-live="polite"></output>
+    </header>
+    <div id="error" role="alert" hidden><span></span><button id="error-copy">Save a Copy…</button><button id="error-discard">Discard Marks and Close</button></div>
+    <main id="scroller" tabindex="0"><div id="pages"></div><p id="empty">Open a PDF to begin.</p></main>
+    <dialog id="comment-dialog">
+      <form method="dialog">
+        <label for="comment-text">Comment</label>
+        <textarea id="comment-text" rows="5"></textarea>
+        <menu><button id="remove-mark" value="remove">Remove Mark</button><span class="spring"></span><button value="cancel" formnovalidate>Cancel</button><button value="ok">OK</button></menu>
+      </form>
+    </dialog>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
