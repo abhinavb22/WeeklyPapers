@@ -113,6 +113,130 @@ enum MarkColor: String, CaseIterable, Identifiable {
     }
 }
 
+/// The toolbar icons for Highlight and Underline: "Ab" under a highlighter shade, and "Ab" with a
+/// wavy line under it. Drawn here because SF Symbols has no pair that says "mark this text" at a
+/// glance. Template images, so they take the toolbar's own colour in light and dark mode.
+enum MarkIcon {
+    @MainActor static let highlight = render(shaded: true)
+    @MainActor static let underline = render(shaded: false)
+
+    /// Sized so the ink stands as tall as the eraser and undo symbols beside it in the toolbar.
+    private static let fontSize: CGFloat = 14
+
+    /// Both icons work out the same canvas and put the letters in the same place, so the two "Ab"s
+    /// line up with each other; the canvas reaches as far as whichever icon reaches furthest, which
+    /// keeps each of them within about a point of the centre the toolbar lines everything up on.
+    /// The layout is written from the top of the canvas down, like a drawing on paper; `y` turns
+    /// that into the coordinates the platform draws in.
+    private static func render(shaded: Bool) -> PlatformImage {
+        let font = PlatformFont.systemFont(ofSize: fontSize, weight: .semibold)
+        let text = NSAttributedString(string: "Ab", attributes: [.font: font, .foregroundColor: PlatformColor.black])
+        let textSize = text.size()
+        let half = font.capHeight / 2                   // half the height of the capital A
+        // The wave: how far below the baseline it runs, how far it swings, how thick it is. It sits
+        // close under the letters, so this icon takes up much the same space as the shaded one.
+        let drop = fontSize * 0.20, amp = fontSize * 0.10, width = fontSize * 0.10
+        let pad: CGFloat = 3                            // the shade's reach past the letters
+        // How far the ink reaches above and below the middle of the letters, over both icons.
+        let rise = max(half + pad, half + fontSize * 0.04)   // the b overshoots the capital A
+        let fall = max(half + pad, half + drop + amp + width / 2)
+        let size = CGSize(width: (textSize.width + 4).rounded(), height: (rise + fall).rounded())
+        let middle = rise + (size.height - rise - fall) / 2  // the letters' centre, from the top
+        let baseline = middle + half
+        let left = ((size.width - textSize.width) / 2).rounded()
+
+        let draw: (CGContext) -> Void = { ctx in
+            #if os(macOS)
+            func y(_ fromTop: CGFloat) -> CGFloat { size.height - fromTop }
+            text.draw(at: CGPoint(x: left, y: y(baseline) + font.descender))
+            #else
+            func y(_ fromTop: CGFloat) -> CGFloat { fromTop }
+            text.draw(at: CGPoint(x: left, y: baseline - font.ascender))   // UIKit: the text box's top left
+            #endif
+            let x0 = left - 1.5, x1 = left + textSize.width + 0.5
+            if shaded {
+                // A highlighter stroke laid over the letters.
+                let top = y(middle - half - pad), bottom = y(middle + half + pad)
+                ctx.setFillColor(CGColor(gray: 0, alpha: 0.42))
+                ctx.addPath(CGPath(roundedRect: CGRect(x: x0, y: min(top, bottom), width: x1 - x0, height: abs(top - bottom)),
+                                   cornerWidth: 3, cornerHeight: 3, transform: nil))
+                ctx.fillPath()
+            } else {
+                // A wavy line: four half-waves under the letters.
+                let mid = y(baseline + drop), step = (x1 - x0) / 4
+                ctx.setStrokeColor(CGColor(gray: 0, alpha: 1))
+                ctx.setLineWidth(width)
+                ctx.setLineCap(.round)
+                ctx.move(to: CGPoint(x: x0, y: mid))
+                for i in 0..<4 {
+                    let sx = x0 + CGFloat(i) * step
+                    ctx.addQuadCurve(to: CGPoint(x: sx + step, y: mid),
+                                     control: CGPoint(x: sx + step / 2, y: mid + (i % 2 == 0 ? amp : -amp)))
+                }
+                ctx.strokePath()
+            }
+        }
+
+        #if os(macOS)
+        let image = NSImage(size: size, flipped: false) { _ in
+            if let ctx = NSGraphicsContext.current?.cgContext { draw(ctx) }
+            return true
+        }
+        image.isTemplate = true
+        return image
+        #else
+        return UIGraphicsImageRenderer(size: size).image { draw($0.cgContext) }
+            .withRenderingMode(.alwaysTemplate)
+        #endif
+    }
+}
+
+/// The toolbar icon for the page / column switch: a page with two text columns. Both columns are
+/// lit in page view; in column view only the left one is, the column that fills the pane. Drawn
+/// here, like MarkIcon, and sized to the same ink height as the symbols beside it.
+enum ViewModeIcon {
+    @MainActor static let page = render(columnOnly: false)
+    @MainActor static let column = render(columnOnly: true)
+
+    private static func render(columnOnly: Bool) -> PlatformImage {
+        let size = CGSize(width: 17.5, height: 20)
+        let pageSize = CGSize(width: 15.5, height: 18)
+        let stroke: CGFloat = 1.5
+
+        let draw: (CGContext) -> Void = { ctx in
+            let origin = CGPoint(x: ((size.width - pageSize.width) / 2).rounded(),
+                                 y: ((size.height - pageSize.height) / 2).rounded())
+            // The page itself. Stroked on the inside, so the ink keeps to `pageSize`.
+            let page = CGRect(origin: origin, size: pageSize).insetBy(dx: stroke / 2, dy: stroke / 2)
+            ctx.setStrokeColor(CGColor(gray: 0, alpha: 1))
+            ctx.setLineWidth(stroke)
+            ctx.addPath(CGPath(roundedRect: page, cornerWidth: 2.4, cornerHeight: 2.4, transform: nil))
+            ctx.strokePath()
+            // Its two columns of text. The one the pane would show is solid, the other faint.
+            let area = page.insetBy(dx: 2.3, dy: 2.6)
+            let gutter: CGFloat = 1.6, columnWidth = (area.width - gutter) / 2
+            for (i, x) in [area.minX, area.maxX - columnWidth].enumerated() {
+                ctx.setFillColor(CGColor(gray: 0, alpha: !columnOnly || i == 0 ? 1 : 0.25))
+                ctx.addPath(CGPath(roundedRect: CGRect(x: x, y: area.minY, width: columnWidth, height: area.height),
+                                   cornerWidth: 0.8, cornerHeight: 0.8, transform: nil))
+                ctx.fillPath()
+            }
+        }
+
+        #if os(macOS)
+        let image = NSImage(size: size, flipped: false) { _ in
+            if let ctx = NSGraphicsContext.current?.cgContext { draw(ctx) }
+            return true
+        }
+        image.isTemplate = true
+        return image
+        #else
+        return UIGraphicsImageRenderer(size: size).image { draw($0.cgContext) }
+            .withRenderingMode(.alwaysTemplate)
+        #endif
+    }
+}
+
 /// The markups in the open PDF and the actions on them. Each highlight/underline is one PDF
 /// annotation per line, tied together by a shared name ("wp-<id>-<n>"); a comment is the text of a
 /// highlight (shown on hover, in the Notes panel, and in Preview/Acrobat). Changes are written back
@@ -159,15 +283,33 @@ final class PDFMarkup {
     var fitting = true
     /// Column view is on and still fitting the column (for the toolbar).
     var columnFitted = false
+    /// The active pane is in column view (for the toolbar's Page / Column buttons).
+    var columnActive = false
 
     var pdfView: MarkupPDFView? { view as? MarkupPDFView }
 
+    /// The extra PDF pane last used (clicked, pinched or scrolled), if any.
+    @ObservationIgnored weak var focusedCopy: MarkupPDFView?
+    /// The pane the toolbar acts on: the extra pane last used, else the main one. Highlight,
+    /// underline, erase, comment, find, page/column view and zoom all go to this pane.
+    var activeView: MarkupPDFView? { focusedCopy ?? pdfView }
+    /// Bumped whenever the active pane changes, so views can follow it (Find re-points at it).
+    var focusVersion = 0
+
+    /// A pane was used: from now on the toolbar acts on it (nil = the main pane).
+    func focus(copy: MarkupPDFView?) {
+        guard focusedCopy !== copy else { return }
+        focusedCopy = copy
+        focusVersion += 1
+        zoomChanged()
+    }
+
     func zoomChanged() {
-        guard let view else { return }
+        guard let view = activeView else { return }
         if abs(view.scaleFactor - zoom) > 0.001 { zoom = view.scaleFactor }
         if view.autoScales != fitting { fitting = view.autoScales }
-        let col = pdfView?.columnFitted ?? false
-        if col != columnFitted { columnFitted = col }
+        if view.columnFitted != columnFitted { columnFitted = view.columnFitted }
+        if view.columnMode != columnActive { columnActive = view.columnMode }
     }
     /// Highlight or underline "mode": while on, every text selection gets marked as soon as the
     /// mouse is released. Turned off by clicking the button again or pressing Esc.
@@ -178,6 +320,8 @@ final class PDFMarkup {
     @ObservationIgnored private var hintTask: Task<Void, Never>?
     var marks: [Mark] = []
     var commentTarget: CommentTarget?
+    /// The PDF view the comment was started in, so the alert opens in that window.
+    @ObservationIgnored weak var commentView: MarkupPDFView?
     var commentDraft = ""
     var saveError: String?
     var color: MarkColor = MarkColor(rawValue: UserDefaults.standard.string(forKey: "markColor") ?? "") ?? .yellow {
@@ -188,6 +332,7 @@ final class PDFMarkup {
         self.view = view
         self.url = url
         document = view.document
+        focus(copy: nil)   // another PDF: the tools go back to the main pane
         dirty = false
         hasSelection = false
         activeTool = nil
@@ -241,7 +386,7 @@ final class PDFMarkup {
 
     /// The text selected in the PDF right now, read straight from the view.
     private func selectionNow() -> PDFSelection? {
-        guard let sel = view?.currentSelection,
+        guard let sel = activeView?.currentSelection,
               !(sel.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return sel
     }
@@ -281,11 +426,13 @@ final class PDFMarkup {
     func beginComment() {
         guard let sel = selectionNow()?.copy() as? PDFSelection else { needSelection(); return }
         commentDraft = ""
+        commentView = activeView
         commentTarget = .new(sel)
     }
 
     func beginEditing(_ mark: Mark) {
         commentDraft = mark.comment
+        commentView = activeView
         commentTarget = .existing(mark)
     }
 
@@ -302,7 +449,7 @@ final class PDFMarkup {
     }
 
     private func add(_ kind: Kind, comment: String?, selection: PDFSelection? = nil) {
-        guard let view, let sel = selection ?? selectionNow() else { needSelection(); return }
+        guard let view = activeView, let sel = selection ?? selectionNow() else { needSelection(); return }
         let group = "wp-" + UUID().uuidString.prefix(8).lowercased()
         var n = 0
         var created: [(PDFAnnotation, PDFPage)] = []
@@ -353,7 +500,7 @@ final class PDFMarkup {
             }
             if overlaps { hit += mark.annotations }
         }
-        view?.clearSelection()
+        activeView?.clearSelection()
         hasSelection = false
         guard !hit.isEmpty else { return }
         removeAnnotations(hit, action: "Erase")
@@ -368,7 +515,7 @@ final class PDFMarkup {
 
     // MARK: Changes with undo (⌘Z / Edit ▸ Undo, and the toolbar's Undo)
 
-    private var undoManager: UndoManager? { view?.undoManager }
+    private var undoManager: UndoManager? { activeView?.undoManager ?? view?.undoManager }
 
     func undo() { undoManager?.undo() }
     func redo() { undoManager?.redo() }
@@ -464,6 +611,10 @@ final class PDFMarkup {
     private func changed() {
         reloadMarks()
         updateAnchors()
+        #if os(macOS)
+        // A mark made in one pane shows in the others (they share the document).
+        view?.documentView?.needsDisplay = true
+        #endif
         dirty = true
         saveTask?.cancel()
         saveTask = Task { [weak self] in
@@ -545,7 +696,7 @@ struct MarksPane: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .padding(8)
-            .help("Comments: comment cards beside their text, following the PDF as you scroll. All Marks: every highlight, underline, comment and drawing; click one to jump to it.")
+            .help("Comments or all marks")
             Divider()
             switch style {
             case .margin: CommentsPane(markup: markup)
@@ -698,3 +849,24 @@ enum PDFViewMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// The "Add comment" / "Edit comment" alert. `here` tells whether it belongs to this window (a PDF copy
+/// can be in a window of its own).
+struct CommentAlert: ViewModifier {
+    @Bindable var markup: PDFMarkup
+    let here: () -> Bool
+
+    private var title: String {
+        if case .existing(let m) = markup.commentTarget, !m.comment.isEmpty { return "Edit comment" }
+        return "Add comment"
+    }
+
+    func body(content: Content) -> some View {
+        content.alert(title, isPresented: Binding(get: { markup.commentTarget != nil && here() }, set: { if !$0 { markup.commentTarget = nil } })) {
+            TextField("Comment", text: $markup.commentDraft, axis: .vertical)
+            Button("Save") { markup.finishComment() }
+            Button("Cancel", role: .cancel) { markup.commentTarget = nil }
+        } message: {
+            Text("Saved in the PDF as a note on the highlighted text. Hover over the highlight to read it.")
+        }
+    }
+}

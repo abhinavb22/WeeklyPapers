@@ -271,20 +271,20 @@ struct StandaloneNoteEditor: View {
             }
             .frame(maxWidth: .infinity)
             Button { themeChoice = theme.toggled.rawValue } label: {
-                Image(systemName: theme == .night ? "moon.fill" : "sun.max.fill")
+                Image(systemName: theme == .night ? "moon" : "sun.max")
                     .foregroundStyle(theme == .night ? Color(platformColor: theme.nsAccent) : .orange)
             }
             .hoverHint(theme == .night ? "Night theme. Click for day." : "Day theme. Click for night.")
             if let p = readerPaper {
                 if detached {
-                    Button { docking.requestDock(p.id) } label: { Image(systemName: "pip.enter") }
+                    Button { docking.requestDock(p.id) } label: { Image(systemName: "arrow.down.left.square") }
                         .hoverHint("Put the notes back into the paper's window")
                 } else if canDetach && Platform.isMac {
-                    Button { saveNow(); docking.detached.insert(p.id); openWindow(id: "notes", value: p.id) } label: { Image(systemName: "pip.exit") }
+                    Button { saveNow(); docking.detached.insert(p.id); openWindow(id: "notes", value: p.id) } label: { Image(systemName: "arrow.up.right.square") }
                         .hoverHint("Detach the notes into their own window")
                 }
             }
-            Button { showPaperPicker.toggle() } label: { Image(systemName: "doc.badge.plus") }
+            Button { showPaperPicker.toggle() } label: { AddPaperIcon() }
                 .hoverHint(readerPaper == nil ? "Add a paper from Collections to this note"
                                          : "Add this paper (or another from Collections) to the note")
                 .popover(isPresented: $showPaperPicker, arrowEdge: .bottom) {
@@ -301,15 +301,15 @@ struct StandaloneNoteEditor: View {
                 Button("Table") { insertBlock("| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |") }
                 Divider()
                 Text("You can also paste a screenshot or drop a picture into the note.")
-            } label: { Image(systemName: "plus") }
+            } label: { Image(systemName: "plus.circle") }
                 .menuIndicator(.hidden).fixedSize()
                 .hoverHint("Insert a picture or a table")
             #if os(macOS)
-            Button { exportPDF() } label: { Image(systemName: "doc.richtext") }
+            Button { exportPDF() } label: { Image(systemName: "square.and.arrow.up") }
                 .hoverHint("Export the note as a PDF")
             #endif
             if readerPaper != nil {
-                Button { insertQuote() } label: { Image(systemName: "text.quote") }
+                Button { insertQuote() } label: { Image(systemName: "quote.opening") }
                     .hoverHint("Add the text selected in the PDF as a quote, with the paper's name and page")
                     .disabled(mode == .reading || markup == nil)
             }
@@ -506,7 +506,7 @@ private struct PaperReferencePicker: View {
         }
         VStack(alignment: .leading, spacing: 8) {
             if let current {
-                Button { pick(current) } label: { Label("Add this paper", systemImage: "doc.badge.plus") }
+                Button { pick(current) } label: { Label { Text("Add this paper") } icon: { AddPaperIcon() } }
                 Divider()
             }
             TextField("Search Collections", text: $query, prompt: Text("Title, author or journal"))

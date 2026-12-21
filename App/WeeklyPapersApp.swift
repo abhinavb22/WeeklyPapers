@@ -38,6 +38,7 @@ struct WeeklyPapersApp: App {
                 Button("Refresh Issue") { Task { await library.refresh() } }
                     .keyboardShortcut("r")
             }
+            ReaderCommands()
             CitationCommands()
             HelpCommands()
         }
@@ -97,7 +98,7 @@ struct CitationCommands: Commands {
     var body: some Commands {
         CommandMenu("Citations") {
             Picker("Copy Citations As", selection: $style) {
-                ForEach([CitationFormat.nature, .cell, .science, .apa, .nlm]) { Text($0.title).tag($0) }
+                ForEach([CitationFormat.nature, .hhmi, .cell, .science, .apa, .nlm]) { Text($0.title).tag($0) }
                 Divider()
                 ForEach([CitationFormat.ris, .bibtex]) { Text($0.title).tag($0) }
             }

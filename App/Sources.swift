@@ -46,7 +46,15 @@ func send(_ request: URLRequest, source: String, limiter: RateLimiter? = nil, re
     var attempt = 0
     while true {
         await limiter?.wait()
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let data: Data, resp: URLResponse
+        do {
+            (data, resp) = try await URLSession.shared.data(for: req)
+        } catch let error as URLError where [.timedOut, .networkConnectionLost].contains(error.code) && attempt < 2 {
+            // A slow or dropped answer (Europe PMC can take 20+ seconds): try again shortly.
+            attempt += 1
+            try await Task.sleep(for: .seconds(2))
+            continue
+        }
         guard let http = resp as? HTTPURLResponse else { throw SourceError.badResponse(source, 0) }
         let temporary = [500, 502, 503, 504].contains(http.statusCode) || (retry429 && http.statusCode == 429)
         if temporary && attempt < 3 {
@@ -59,10 +67,10 @@ func send(_ request: URLRequest, source: String, limiter: RateLimiter? = nil, re
 }
 
 /// Like `getData`, but a 404 gives nil when `allowMissing` (e.g. no OpenAlex profile for an ORCID iD).
-private func getData(_ url: URL, source: String, allowMissing: Bool) async throws -> Data? {
+private func getData(_ url: URL, source: String, allowMissing: Bool, limiter: RateLimiter? = nil) async throws -> Data? {
     var req = URLRequest(url: url)
     req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-    let (data, http) = try await send(req, source: source)
+    let (data, http) = try await send(req, source: source, limiter: limiter)
     if allowMissing && http.statusCode == 404 { return nil }
     if http.statusCode != 200 { throw SourceError.badResponse(source, http.statusCode) }
     return data
@@ -92,21 +100,31 @@ struct CrossrefClient {
 
     func fetchCurrentIssue(today: Date = .now) async throws -> Issue {
         let day = DateFormatter(); day.locale = Locale(identifier: "en_US_POSIX"); day.dateFormat = "yyyy-MM-dd"
-        let from = day.string(from: today.addingTimeInterval(-35 * 86400))
+        // Monthly journals often list only the month ("2026-11" counts as 1 November), so look further back.
+        let from = day.string(from: today.addingTimeInterval(-(journal.isWeekly ? 35 : 100) * 86400))
         // Issues carry the date they go on sale (Nature: Thursday), but the scheduled checks run the day
         // before (Wednesday), when the issue is already in Crossref. Look 2 days ahead so those checks
         // find it; next week's issue is 7 days later, so it never shows up early.
         let until = day.string(from: today.addingTimeInterval(2 * 86400))
 
-        var c = URLComponents(string: "https://api.crossref.org/journals/\(journal.issn)/works")!
-        c.queryItems = [
-            URLQueryItem(name: "filter", value: "from-print-pub-date:\(from),until-print-pub-date:\(until)"),
-            URLQueryItem(name: "rows", value: "1000"),
-            URLQueryItem(name: "select", value: "DOI,title,volume,issue,author,license,published-print,published-online,page,abstract,alternative-id"),
-        ]
-        let data = try await getData(c.url!, source: "Crossref")
-        let items = try JSONDecoder().decode(CrossrefResponse.self, from: data).message.items
-        var issue = try Self.makeIssue(from: items, journal: journal)
+        func items(by kind: String) async throws -> [CrossrefResponse.Item] {
+            var c = URLComponents(string: "https://api.crossref.org/journals/\(journal.issn)/works")!
+            c.queryItems = [
+                URLQueryItem(name: "filter", value: "from-\(kind)-pub-date:\(from),until-\(kind)-pub-date:\(until)"),
+                URLQueryItem(name: "rows", value: "1000"),
+                URLQueryItem(name: "select", value: "DOI,title,volume,issue,author,license,published-print,published-online,page,abstract,alternative-id"),
+            ]
+            let data = try await getData(c.url!, source: "Crossref")
+            return try JSONDecoder().decode(CrossrefResponse.self, from: data).message.items
+        }
+        // By print date first. Online-only journals and some publishers (APS) have no print dates:
+        // then the latest issue among papers published online.
+        var issue: Issue
+        do {
+            issue = try Self.makeIssue(from: try await items(by: "print"), journal: journal)
+        } catch SourceError.noIssue where !JournalID.flagship.contains(journal) {
+            issue = try Self.makeIssue(from: try await items(by: "online"), journal: journal)
+        }
 
         // The journal's own labels (types, short summaries, PDF ids), when it publishes a TOC feed.
         if let feedURL = journal.tocFeed, let feed = try? await TOCFeed.fetch(feedURL) {
@@ -140,9 +158,14 @@ struct CrossrefClient {
     }
 
     static func makeIssue(from items: [CrossrefResponse.Item], journal: JournalID) throws -> Issue {
-        // Latest issue number among items already in print.
-        guard let latest = items.compactMap({ Int($0.issue ?? "") }).max() else { throw SourceError.noIssue }
-        let inIssue = items.filter { $0.issue == String(latest) }
+        // Latest issue among the items: by volume, then issue number. Issue numbers start again each
+        // year (or volume) in many journals, so in January issue 1 must beat last year's issue 52.
+        func key(_ i: CrossrefResponse.Item) -> [Int]? {
+            guard let n = Int(i.issue ?? "") else { return nil }
+            return [Int(i.volume ?? "") ?? -1, n]
+        }
+        guard let latest = items.compactMap(key).max(by: { $0.lexicographicallyPrecedes($1) }) else { throw SourceError.noIssue }
+        let inIssue = items.filter { key($0) == latest }
 
         let papers: [Paper] = inIssue.compactMap { item in
             let title = HTML.text(item.title?.first ?? "")
@@ -176,7 +199,7 @@ struct CrossrefClient {
         let latestOnline = papers.map(\.date).filter { !$0.isEmpty }.max().flatMap(CrossrefResponse.DateParts.longDate(fromISO:))
         return Issue(journal: journal,
                      volume: inIssue.first { $0.volume != nil }?.volume ?? "",
-                     number: String(latest),
+                     number: String(latest[1]),
                      dateText: printed ?? latestOnline ?? "",
                      papers: papers)
     }
@@ -405,20 +428,41 @@ struct OpenAlexClient {
 /// matching (keywords in title/abstract, journals by their NLM abbreviation); Europe PMC, which
 /// mirrors PubMed, then returns the details as JSON in one request per 50 papers.
 struct PubMedClient {
-    /// PMIDs of papers added to PubMed in the last `days` days for a topic's keywords in the chosen journals.
-    func search(keywords: [String], journals: [String], days: Int = 7, window: DateWindow? = nil) async throws -> [String] {
-        guard !keywords.isEmpty, !journals.isEmpty else { return [] }
+    /// A topic searched in every PubMed journal keeps at most this many papers a week (the newest).
+    static let allJournalsLimit = 100
+
+    /// PMIDs of papers added to PubMed in the last `days` days for a topic's keywords in the chosen
+    /// journals (nil: any journal; only the newest `PubMedClient.allJournalsLimit` are kept).
+    func search(keywords: [String], journals: [String]?, days: Int = 7, window: DateWindow? = nil) async throws -> [String] {
+        guard let term = Self.topicTerm(keywords: keywords, journals: journals) else { return [] }
+        return try await search(term: term, days: days, max: journals == nil ? Self.allJournalsLimit : 200, window: window)
+    }
+
+    /// How many papers that search finds (without fetching them), for the topic test in Filters.
+    func count(keywords: [String], journals: [String]?, window: DateWindow) async throws -> Int {
+        guard let term = Self.topicTerm(keywords: keywords, journals: journals) else { return 0 }
+        return try await esearch(term: term, max: 0, sort: nil, days: nil, window: window).count
+    }
+
+    private static func topicTerm(keywords: [String], journals: [String]?) -> String? {
+        guard !keywords.isEmpty, journals?.isEmpty != true else { return nil }
         let kw = keywords.map { t -> String in
             let quoted = t.contains(" ") && !t.hasPrefix("\"") ? "\"\(t)\"" : t
             return "\(quoted)[tiab]"
         }.joined(separator: " OR ")
+        guard let journals else { return "(\(kw))" }
         let js = journals.map { "\"\($0)\"[ta]" }.joined(separator: " OR ")
-        return try await search(term: "(\(kw)) AND (\(js))", days: days, window: window)
+        return "(\(kw)) AND (\(js))"
     }
 
     /// Runs any PubMed query, limited to papers added in the last `days` days (nil = any time).
     /// A `window` (exact days, inclusive) takes precedence over `days`.
     func search(term: String, days: Int?, max: Int = 200, sort: String? = nil, window: DateWindow? = nil) async throws -> [String] {
+        try await esearch(term: term, max: max, sort: sort, days: days, window: window).ids
+    }
+
+    /// PubMed's esearch: the PMIDs (up to `max`) and the total number found.
+    private func esearch(term: String, max: Int, sort: String?, days: Int?, window: DateWindow?) async throws -> (ids: [String], count: Int) {
         var form = URLComponents()
         var items = [
             URLQueryItem(name: "db", value: "pubmed"),
@@ -445,7 +489,8 @@ struct PubMedClient {
         let (data, http) = try await send(req, source: "PubMed", limiter: .ncbi)
         if http.statusCode != 200 { throw SourceError.badResponse("PubMed", http.statusCode) }
         let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        return ((obj?["esearchresult"] as? [String: Any])?["idlist"] as? [String]) ?? []
+        let result = obj?["esearchresult"] as? [String: Any]
+        return ((result?["idlist"] as? [String]) ?? [], Int(result?["count"] as? String ?? "") ?? 0)
     }
 
     /// Paper details from Europe PMC. Errata and retraction notices are dropped.
@@ -484,9 +529,12 @@ struct PubMedClient {
         }
         let journal = (r["journalInfo"] as? [String: Any])?["journal"] as? [String: Any]
         let abstract = (r["abstractText"] as? String).map(HTML.text)
+        // Preprint server, from Europe PMC's publisher field: medRxiv, otherwise bioRxiv (as before).
+        let publisher = ((r["bookOrReportDetails"] as? [String: Any])?["publisher"] as? String)?.lowercased() ?? ""
+        let server: JournalID = publisher.contains("medrxiv") ? .medrxiv : .biorxiv
         return Paper(
-            id: pmid.map { "pmid-\($0)" } ?? "biorxiv-" + (preprintDOI!.split(separator: "/", maxSplits: 1).last.map(String.init) ?? preprintDOI!),
-            journal: pmid == nil ? .biorxiv : .pubmed,
+            id: pmid.map { "pmid-\($0)" } ?? server.rawValue + "-" + (preprintDOI!.split(separator: "/", maxSplits: 1).last.map(String.init) ?? preprintDOI!),
+            journal: pmid == nil ? server : .pubmed,
             title: title,
             authors: authors,
             firstAuthorFamily: authorList.first?["lastName"] as? String,
@@ -502,9 +550,10 @@ struct PubMedClient {
             feedType: types.joined(separator: "|"),
             feedSummary: nil,
             pii: nil,
-            journalName: pmid == nil ? "bioRxiv" : (journal?["medlineAbbreviation"] as? String) ?? (journal?["isoabbreviation"] as? String),
+            journalName: pmid == nil ? server.name : (journal?["medlineAbbreviation"] as? String) ?? (journal?["isoabbreviation"] as? String),
             storedDOI: (r["doi"] as? String)?.lowercased(),
-            pmcid: r["pmcid"] as? String)
+            pmcid: r["pmcid"] as? String,
+            indexed: r["firstIndexDate"] as? String)
     }
 }
 
@@ -560,12 +609,17 @@ extension PubMedClient {
 }
 
 extension OpenAlexClient {
+    /// People's OpenAlex requests go one at a time, spaced out (OpenAlex allows a few a second and,
+    /// without an API key, a small shared daily budget).
+    static let peopleLimiter = RateLimiter(gap: 0.3)
+
     /// Works on the OpenAlex author profile for an ORCID iD (OpenAlex groups papers by author even
     /// when the iD isn't on the paper): PMIDs where known, otherwise DOIs. Research papers only
     /// (articles, reviews, letters, preprints), published on or after `since` ("yyyy-MM-dd").
     /// Nil if OpenAlex has no profile for the iD.
     func authorWorks(orcid: String, since: String?) async throws -> (pmids: [String], dois: [String])? {
-        let author = try await getData(URL(string: "https://api.openalex.org/authors/orcid:\(orcid)?select=id,orcid")!, source: "OpenAlex", allowMissing: true)
+        let author = try await getData(URL(string: "https://api.openalex.org/authors/orcid:\(orcid)?select=id,orcid")!,
+                                       source: "OpenAlex", allowMissing: true, limiter: Self.peopleLimiter)
         // OpenAlex can answer with some other profile for an iD it doesn't know, so check the iD.
         guard let author, let obj = try? JSONSerialization.jsonObject(with: author) as? [String: Any],
               let theirs = obj["orcid"] as? String, Person.normOrcid(theirs) == Person.normOrcid(orcid),
@@ -582,7 +636,7 @@ extension OpenAlexClient {
                 URLQueryItem(name: "per_page", value: "200"),
                 URLQueryItem(name: "cursor", value: cursor),
             ]
-            guard let data = try await getData(c.url!, source: "OpenAlex", allowMissing: false),
+            guard let data = try await getData(c.url!, source: "OpenAlex", allowMissing: false, limiter: Self.peopleLimiter),
                   let page = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let works = page["results"] as? [[String: Any]] else { break }
             for w in works {
@@ -736,19 +790,13 @@ extension PubMedClient {
         return found.sorted { (order[$0.knownPMID ?? ""] ?? .max) < (order[$1.knownPMID ?? ""] ?? .max) }
     }
 
-    /// bioRxiv preprints posted in the last `days` days whose title or abstract has any of the keywords
-    /// (Europe PMC's preprint index; a trailing * works as in PubMed).
-    func searchBioRxiv(keywords: [String], days: Int = 7, window: DateWindow? = nil) async throws -> [Paper] {
+    /// bioRxiv (or medRxiv) preprints posted in the last `days` days whose title or abstract has any of
+    /// the keywords (Europe PMC's preprint index; a trailing * works as in PubMed).
+    func searchBioRxiv(keywords: [String], days: Int = 7, window: DateWindow? = nil, server: JournalID = .biorxiv) async throws -> [Paper] {
         guard !keywords.isEmpty else { return [] }
-        let kw = keywords.map { t -> String in
-            let t = t.replacingOccurrences(of: "\"", with: "")
-            return t.contains(" ") ? "\"\(t)\"" : t
-        }.joined(separator: " OR ")
-        let (from, to) = (window ?? DateWindow(from: Calendar.current.date(byAdding: .day, value: -days, to: .now)!, to: .now))
-            .strings("yyyy-MM-dd")
         var c = URLComponents(string: "https://www.ebi.ac.uk/europepmc/webservices/rest/search")!
         c.queryItems = [
-            URLQueryItem(name: "query", value: "TITLE_ABS:(\(kw)) AND SRC:PPR AND PUBLISHER:\"bioRxiv\" AND FIRST_PDATE:[\(from) TO \(to)]"),
+            URLQueryItem(name: "query", value: Self.bioRxivQuery(keywords: keywords, days: days, window: window, server: server)),
             URLQueryItem(name: "format", value: "json"),
             URLQueryItem(name: "resultType", value: "core"),
             URLQueryItem(name: "pageSize", value: "200"),
@@ -757,14 +805,29 @@ extension PubMedClient {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let results = (obj["resultList"] as? [String: Any])?["result"] as? [[String: Any]] else { return [] }
         var seen = Set<String>()
-        return results.compactMap(Self.paper(from:)).filter { $0.journal == .biorxiv && seen.insert($0.id).inserted }
+        return results.compactMap(Self.paper(from:)).filter { $0.journal == server && seen.insert($0.id).inserted }
     }
 
-    /// Imports: bioRxiv preprints by title words, author and/or DOIs (all must match), via Europe PMC.
-    /// Skipped (empty) when a journal other than bioRxiv is asked for.
+    /// Letters, digits and a wildcard *: a keyword made only of these can go into a search unquoted.
+    static let plainWord = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "*"))
+
+    private static func bioRxivQuery(keywords: [String], days: Int, window: DateWindow?, server: JournalID) -> String {
+        let kw = keywords.map { t -> String in
+            let t = t.replacingOccurrences(of: "\"", with: "")
+            // Quote anything that isn't one plain word: unquoted, "protein-protein" is searched as just "protein".
+            return t.rangeOfCharacter(from: Self.plainWord.inverted) != nil ? "\"\(t)\"" : t
+        }.joined(separator: " OR ")
+        let (from, to) = (window ?? DateWindow(from: Calendar.current.date(byAdding: .day, value: -days, to: .now)!, to: .now))
+            .strings("yyyy-MM-dd")
+        return "TITLE_ABS:(\(kw)) AND SRC:PPR AND PUBLISHER:\"\(server.name)\" AND FIRST_PDATE:[\(from) TO \(to)]"
+    }
+
+    /// Imports: bioRxiv and medRxiv preprints by title words, author and/or DOIs (all must match), via
+    /// Europe PMC. Skipped (empty) when a journal other than these is asked for.
     func searchBioRxivFields(title: String, author: String, journal: String, doi: String) async throws -> [Paper] {
         let j = journal.trimmingCharacters(in: .whitespaces).lowercased()
-        guard j.isEmpty || j.contains("biorxiv") else { return [] }
+        guard j.isEmpty || j.contains("biorxiv") || j.contains("medrxiv") else { return [] }
+        let publishers = j.contains("medrxiv") ? "\"medRxiv\"" : j.contains("biorxiv") ? "\"bioRxiv\"" : "(\"bioRxiv\" OR \"medRxiv\")"
         func clean(_ s: String) -> String {
             s.replacingOccurrences(of: "\"", with: " ").replacingOccurrences(of: "(", with: " ")
                 .replacingOccurrences(of: ")", with: " ").trimmingCharacters(in: .whitespaces)
@@ -778,7 +841,7 @@ extension PubMedClient {
         guard !parts.isEmpty else { return [] }
         var c = URLComponents(string: "https://www.ebi.ac.uk/europepmc/webservices/rest/search")!
         var items = [
-            URLQueryItem(name: "query", value: parts.joined(separator: " AND ") + " AND SRC:PPR AND PUBLISHER:\"bioRxiv\""),
+            URLQueryItem(name: "query", value: parts.joined(separator: " AND ") + " AND SRC:PPR AND PUBLISHER:" + publishers),
             URLQueryItem(name: "format", value: "json"),
             URLQueryItem(name: "resultType", value: "core"),
             URLQueryItem(name: "pageSize", value: "50"),
@@ -789,10 +852,10 @@ extension PubMedClient {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let results = (obj["resultList"] as? [String: Any])?["result"] as? [[String: Any]] else { return [] }
         var seen = Set<String>()
-        return results.compactMap(Self.paper(from:)).filter { $0.journal == .biorxiv && seen.insert($0.id).inserted }
+        return results.compactMap(Self.paper(from:)).filter { [.biorxiv, .medrxiv].contains($0.journal) && seen.insert($0.id).inserted }
     }
 
-    /// The bioRxiv preprint with this DOI, if Europe PMC has it.
+    /// The bioRxiv or medRxiv preprint with this DOI, if Europe PMC has it.
     func preprint(forDOI doi: String) async throws -> Paper? {
         try await searchBioRxivFields(title: "", author: "", journal: "", doi: doi).first
     }

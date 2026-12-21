@@ -51,6 +51,44 @@ struct ArXivClient {
         return entries.compactMap(Self.paper(from:)).filter { seen.insert($0.id).inserted }
     }
 
+    /// Weekly ▸ arXiv: preprints submitted in a date window whose title or abstract has one of a topic's
+    /// keywords. arXiv's search takes a trailing * ("mitochondri*") the same way the app's matching does.
+    /// One request per topic; the caller waits between requests, as arXiv asks.
+    func searchTopic(keywords: [String], window: DateWindow) async throws -> [Paper] {
+        guard let data = try await topicFeed(keywords: keywords, window: window, max: 200) else { return [] }
+        var seen = Set<String>()
+        return ArXivFeedParser.parse(data).compactMap(Self.paper(from:)).filter { seen.insert($0.id).inserted }
+    }
+
+    private func topicFeed(keywords: [String], window: DateWindow, max: Int) async throws -> Data? {
+        let terms = keywords.compactMap { k -> String? in
+            let t = k.replacingOccurrences(of: "\"", with: "").replacingOccurrences(of: "(", with: " ")
+                .replacingOccurrences(of: ")", with: " ").trimmingCharacters(in: .whitespaces)
+            guard !t.isEmpty else { return nil }
+            // Quote anything that isn't one plain word: unquoted, "protein-protein" is searched as just "protein".
+            let q = t.rangeOfCharacter(from: PubMedClient.plainWord.inverted) != nil ? "\"\(t)\"" : t
+            return "ti:\(q) OR abs:\(q)"
+        }
+        guard !terms.isEmpty else { return nil }
+        let (from, to) = window.strings("yyyyMMdd")
+        var c = URLComponents(url: Self.endpoint, resolvingAgainstBaseURL: false)!
+        c.queryItems = [
+            URLQueryItem(name: "search_query", value: "(\(terms.joined(separator: " OR "))) AND submittedDate:[\(from)0000 TO \(to)2359]"),
+            URLQueryItem(name: "start", value: "0"),
+            URLQueryItem(name: "max_results", value: String(max)),
+            URLQueryItem(name: "sortBy", value: "submittedDate"),
+            URLQueryItem(name: "sortOrder", value: "descending"),
+        ]
+        var req = URLRequest(url: c.url!, timeoutInterval: 30)
+        req.setValue("WeeklyPapers/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: req)
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw NSError(domain: "arXiv", code: http.statusCode,
+                          userInfo: [NSLocalizedDescriptionKey: "arXiv answered with error \(http.statusCode)."])
+        }
+        return data
+    }
+
     private static let stopwords: Set<String> = [
         "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "if", "in", "into", "is", "it", "no", "not",
         "of", "on", "or", "such", "that", "the", "their", "then", "there", "these", "they", "this", "to", "was",

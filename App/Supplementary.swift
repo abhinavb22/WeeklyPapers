@@ -97,7 +97,7 @@ extension Library {
         Platform.open(folder)
     }
 
-    private static func freeName(for name: String, in folder: URL) -> URL {
+    static func freeName(for name: String, in folder: URL) -> URL {
         let fm = FileManager.default
         var dest = folder.appendingPathComponent(name)
         let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension

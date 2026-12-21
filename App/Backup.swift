@@ -25,11 +25,11 @@ struct AppBackup {
     /// Settings copied into the backup. Window state, the folder bookmark, refresh times and the
     /// quick-start flag are left out on purpose.
     static let defaultsKeys = [
-        "biorxivEnabled", "citationFormat", "customPubmedJournals", "downloadLevel", "downloadNews",
-        "downloadSelection", "enabledJournals", "excludedFields", "filteredDisplay", "listTypes", "markColor",
+        "arxivEnabled", "biorxivEnabled", "citationFormat", "customPubmedJournals", "downloadLevel", "downloadNews", "medrxivEnabled",
+        "downloadSelection", "emailBody", "emailSubject", "enabledJournals", "excludedFields", "filteredDisplay", "listTypes", "markColor",
         "notesLayout", "notesMode", "notesTheme", "pdfViewMode", "people", "peopleChosenJournalsOnly",
         "peopleOpenAlex", "peopleRange", "proxyPrefix", "pubmedEnabled", "pubmedJournalsOff",
-        "readingListLabel", "showCommentsPane", "showPaperNotes", "summarySource", "titleFont", "topics",
+        "readingListLabel", "showCommentsPane", "showPaperNotes", "summarySource", "titleFont", "topics", "typeOverrides", "updateSchedules",
         "widgetSelection",
     ]
     static let groupDefaultsKeys = [AppGroup.Key.rotationMinutes]

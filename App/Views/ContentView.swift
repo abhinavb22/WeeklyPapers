@@ -3,6 +3,7 @@ import SwiftUI
 enum SidebarItem: Hashable {
     case weekly                 // every journal's latest issue plus recent PubMed papers
     case journal(JournalID)     // one of them (PubMed included)
+    case weeklyPeople           // Weekly ▸ People: papers by people you follow, first listed last week
     case collections            // your personal collection
     case people                 // papers by the people you follow (range set in Settings)
     case imports                // search PubMed and add papers to Collections
@@ -11,33 +12,85 @@ enum SidebarItem: Hashable {
 
     var isWeekly: Bool {
         switch self {
-        case .weekly, .journal: true
+        case .weekly, .journal, .weeklyPeople: true
         default: false
+        }
+    }
+
+    /// Kept in UserDefaults so the app reopens on the row you left it on.
+    static let storageKey = "sidebarSelection"
+    var storageValue: String {
+        switch self {
+        case .weekly: "weekly"
+        case .journal(let j): "journal:" + j.rawValue
+        case .weeklyPeople: "weeklyPeople"
+        case .collections: "collections"
+        case .people: "people"
+        case .imports: "imports"
+        case .readingList: "readingList"
+        case .notes: "notes"
+        }
+    }
+    init?(storageValue s: String) {
+        switch s {
+        case "weekly": self = .weekly
+        case "collections": self = .collections
+        case "weeklyPeople": self = .weeklyPeople
+        case "people": self = .people
+        case "imports": self = .imports
+        case "readingList": self = .readingList
+        case "notes": self = .notes
+        default:
+            guard s.hasPrefix("journal:"), let j = JournalID(rawValue: String(s.dropFirst(8))) else { return nil }
+            self = .journal(j)
         }
     }
 }
 
-/// Filters chosen in the list, kept while you move between sidebar rows.
+/// Filters chosen in the list, kept while you move between sidebar rows and from one launch to the next.
 @Observable final class ListFilters {
     /// Weekly: topic ids (and "people") — a paper shows if it matches any. Empty = everything.
-    var topics: Set<String> = []
+    var topics: Set<String> = [] { didSet { save() } }
     /// Collections: labels — a paper shows if it has any. Empty = everything.
-    var labels: Set<String> = []
+    var labels: Set<String> = [] { didSet { save() } }
     /// Collections: only papers with a PDF in Papers/.
-    var savedOnly = false
+    var savedOnly = false { didSet { save() } }
     /// Collections: with several labels chosen, a paper needs all of them (otherwise any one).
-    var labelsMatchAll = false
+    var labelsMatchAll = false { didSet { save() } }
     /// Collections: only papers without any label (to label them). Replaces label filters.
-    var noLabel = false
+    var noLabel = false { didSet { save() } }
     /// People: followed people (Person ids) — a paper shows if it's by any of them. Empty = everyone.
-    var people: Set<UUID> = []
+    var people: Set<UUID> = [] { didSet { save() } }
+
+    private struct Stored: Codable {
+        var topics: Set<String>, labels: Set<String>, savedOnly: Bool, labelsMatchAll: Bool, noLabel: Bool, people: Set<UUID>
+    }
+    private static let key = "listFilters"
+    @ObservationIgnored private var loading = false
+
+    init() {
+        guard let data = UserDefaults.standard.data(forKey: Self.key),
+              let s = try? JSONDecoder().decode(Stored.self, from: data) else { return }
+        loading = true
+        topics = s.topics; labels = s.labels; savedOnly = s.savedOnly
+        labelsMatchAll = s.labelsMatchAll; noLabel = s.noLabel; people = s.people
+        loading = false
+    }
+
+    private func save() {
+        guard !loading else { return }
+        let s = Stored(topics: topics, labels: labels, savedOnly: savedOnly, labelsMatchAll: labelsMatchAll, noLabel: noLabel, people: people)
+        UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: Self.key)
+    }
 }
 
 struct ContentView: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openPaper) private var openPaper
-    @State private var selection: SidebarItem? = .weekly
+    /// The sidebar row, reopened where you left it.
+    @State private var selection: SidebarItem? = UserDefaults.standard.string(forKey: SidebarItem.storageKey)
+        .flatMap(SidebarItem.init(storageValue:)) ?? .weekly
     @State private var filters = ListFilters()
     @State private var search = ""
     /// The quick start, shown once on first launch (and from Help → Quick Start).
@@ -106,6 +159,22 @@ struct ContentView: View {
             else if !library.hasFolder { showChooseFolder = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .showQuickStart)) { _ in showQuickStart = true }
+        // Remember the row for next launch; a journal turned off since then opens Weekly instead.
+        .onChange(of: selection) { _, item in
+            UserDefaults.standard.set(item?.storageValue, forKey: SidebarItem.storageKey)
+        }
+        .task {
+            // Filters kept from last time: drop topics and people deleted since.
+            let topicIDs = Set(library.settings.topics.map(\.id.uuidString))
+            filters.topics = filters.topics.filter { $0 == TopicFilterBar.people || topicIDs.contains($0) }
+            filters.people.formIntersection(library.settings.people.map(\.id))
+            if case .journal(let j)? = selection, JournalID.issueJournals.contains(j),
+               !library.settings.enabledJournals.contains(j) { selection = .weekly }
+        }
+        // A journal turned off in Settings while its list is shown: go back to Weekly.
+        .onChange(of: library.settings.enabledJournals) { _, on in
+            if case .journal(let j)? = selection, JournalID.issueJournals.contains(j), !on.contains(j) { selection = .weekly }
+        }
         .sheet(item: Binding(get: { library.browserAdd }, set: { library.browserAdd = $0 })) { item in
             BrowserAddSheet(item: item).environment(library)
         }
@@ -151,7 +220,7 @@ struct ContentView: View {
         }
         .task {
             // The cache is shown straight away; sources are only fetched when their weekly slot has passed
-            // (Nature and Cell: Wed 12:00 and 18:00, Science: Thu 12:00 and 18:00, PubMed/bioRxiv/People: Sun 09:00).
+            // (Nature and Cell: Wed 12:00 and 18:00, Science: Thu 12:00 and 18:00, PubMed/bioRxiv/arXiv/People: Sun 09:00).
             await library.refreshDue()
             library.scheduleCitationSync()
             while !Task.isCancelled {
@@ -172,7 +241,7 @@ struct SidebarView: View {
     @Environment(Library.self) private var library
     @Binding var selection: SidebarItem?
 
-    @State private var weeklyOpen = true
+    @AppStorage("sidebarWeeklyOpen") private var weeklyOpen = true
 
     var body: some View {
         List(selection: $selection) {
@@ -190,11 +259,11 @@ struct SidebarView: View {
                             }
                         }
                 }
-                if library.settings.pubmedEnabled || !library.settings.people.isEmpty {
+                if library.settings.pubmedEnabled && !library.settings.topics.isEmpty {
                     Label {
                         VStack(alignment: .leading, spacing: 1) {
                             Text("PubMed")
-                            Text("Your topics and people").font(.caption).foregroundStyle(.secondary)
+                            Text("Papers for your topics").font(.caption).foregroundStyle(.secondary)
                         }
                     } icon: {
                         Image(systemName: "books.vertical.fill").foregroundStyle(JournalID.pubmed.accent)
@@ -214,10 +283,46 @@ struct SidebarView: View {
                     .badge(library.allBioRxivPapers.count)
                     .tag(SidebarItem.journal(.biorxiv))
                 }
+                if library.settings.medrxivEnabled && !library.settings.topics.isEmpty {
+                    Label {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("medRxiv")
+                            Text("Preprints for your topics").font(.caption).foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "cross.case.fill").foregroundStyle(JournalID.medrxiv.accent)
+                    }
+                    .badge(library.allMedRxivPapers.count)
+                    .tag(SidebarItem.journal(.medrxiv))
+                }
+                if library.settings.arxivEnabled && !library.settings.topics.isEmpty {
+                    Label {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("arXiv")
+                            Text("Preprints for your topics").font(.caption).foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "doc.plaintext.fill").foregroundStyle(JournalID.arxiv.accent)
+                    }
+                    .badge(library.allArXivPapers.count)
+                    .tag(SidebarItem.journal(.arxiv))
+                }
+                if !library.settings.people.isEmpty {
+                    Label {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("People")
+                            Text("New papers by people you follow").font(.caption).foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "person.2.fill").foregroundStyle(.purple)
+                    }
+                    .badge(library.weeklyPeoplePapers.count)
+                    .tag(SidebarItem.weeklyPeople)
+                }
             } label: {
                 Label { Text("Weekly").font(.headline) } icon: { Image(systemName: "newspaper.fill").foregroundStyle(.blue) }
                     .tourAnchor("sidebar.weekly")
-                    .badge(library.papers.count + library.allPubmedPapers.count + library.allBioRxivPapers.count)
+                    .badge(library.allWeeklyPapers.count)
                     .tag(SidebarItem.weekly)
             }
             }
@@ -268,10 +373,6 @@ struct SidebarView: View {
                 .tag(SidebarItem.imports)
                 .help("Search PubMed by title, author, journal or PMID")
             } }
-            SettingsButton { Label("Settings", systemImage: "gearshape") }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .padding(.top, 8)
         }
         .onReceive(NotificationCenter.default.publisher(for: Platform.didBecomeActive)) { _ in
             library.refreshLabels()   // puts back aliases removed in Finder
@@ -280,10 +381,18 @@ struct SidebarView: View {
             NoteSummaries.shared.invalidate()   // notes may have been edited in Obsidian
         }
         .safeAreaInset(edge: .bottom) {
-            if let note = library.autoDownloadNote {
-                Text(note).font(.caption).foregroundStyle(.secondary)
-                    .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+            // Pinned under the list (bottom left), so it never scrolls away.
+            VStack(alignment: .leading, spacing: 6) {
+                if let note = library.autoDownloadNote {
+                    Text(note).font(.caption).foregroundStyle(.secondary)
+                }
+                SettingsButton { Label("Settings", systemImage: "gearshape") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Settings (⌘,)")
             }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

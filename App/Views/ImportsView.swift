@@ -66,7 +66,7 @@ struct ImportsView: View {
         } message: { Text(library.importNote ?? "") }
         .toolbar { ToolbarItem { TourButton(tour: Tours.imports) } }
         .navigationTitle("Imports")
-        .navigationSubtitle("Search PubMed, bioRxiv and arXiv, or drop PDFs you already have")
+        .navigationSubtitle("Search PubMed, bioRxiv, medRxiv and arXiv, or drop PDFs you already have")
     }
 
     private var hasResults: Bool {
@@ -101,7 +101,7 @@ struct ImportsView: View {
                 if library.importSearching { ProgressView().controlSize(.small) }
                 Divider().frame(height: 18)
                 Button { choosePDFs() } label: { Label("Import PDFs…", systemImage: "doc.badge.plus") }
-                    .help("Pick PDFs you already have (or drop them on this page). Each is matched to PubMed, bioRxiv or arXiv.")
+                    .help("Pick PDFs you already have (or drop them on this page). Each is matched to PubMed, bioRxiv, medRxiv or arXiv.")
                     .tourAnchor("imports.pdfs")
                 Button { manual = ManualRequest() } label: { Label("Add manually…", systemImage: "square.and.pencil") }
                     .help("Add a technical report, thesis or anything else by typing its details (with its PDF if you have it)")
@@ -149,7 +149,7 @@ struct ImportsView: View {
                 if !library.importArxiv.isEmpty { arxivSection }
                 if library.importSearched && !library.importSearching && !hasSearchResults && library.importError == nil
                     && !library.pdfImports.isEmpty {
-                    Text("No papers found on PubMed, bioRxiv or arXiv.").foregroundStyle(.secondary)
+                    Text("No papers found on PubMed, bioRxiv, medRxiv or arXiv.").foregroundStyle(.secondary)
                 }
             }
             .listStyle(.inset)
@@ -158,13 +158,13 @@ struct ImportsView: View {
         } else if let error = library.importError {
             ContentUnavailableView("Search failed", systemImage: "exclamationmark.triangle", description: Text(error))
         } else if library.importSearching {
-            ProgressView("Searching PubMed, bioRxiv and arXiv…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProgressView("Searching PubMed, bioRxiv, medRxiv and arXiv…").frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if library.importSearched {
             ContentUnavailableView("No papers found", systemImage: "doc.text.magnifyingglass",
-                                   description: Text("Nothing on PubMed, bioRxiv or arXiv. Try fewer title words, or check the author's spelling."))
+                                   description: Text("Nothing on PubMed, bioRxiv, medRxiv or arXiv. Try fewer title words, or check the author's spelling."))
         } else {
             ContentUnavailableView("Find a paper", systemImage: "square.and.arrow.down.on.square",
-                                   description: Text("Fill in any of the fields above and press Return. PubMed, bioRxiv and arXiv are searched together. arXiv ids (e.g. 2401.12345) work in the DOI field."))
+                                   description: Text("Fill in any of the fields above and press Return. PubMed, bioRxiv, medRxiv and arXiv are searched together. arXiv ids (e.g. 2401.12345) work in the DOI field."))
         }
     }
 
@@ -176,14 +176,14 @@ struct ImportsView: View {
                 ImportRow(paper: paper)
                     .contextMenu {
                         Button("Open") { openPaper(paper.id) }
-                        Button("Open on bioRxiv") { Platform.open(paper.articleURL) }
+                        Button("Open on \(paper.journal.name)") { Platform.open(paper.articleURL) }
                         Button("Copy DOI") {
                             Platform.copy(paper.doi)
                         }
                     }
             }
         } header: {
-            SectionHeader(title: list.count >= 50 ? "bioRxiv preprints (first 50)" : "bioRxiv preprints",
+            SectionHeader(title: list.count >= 50 ? "bioRxiv & medRxiv preprints (first 50)" : "bioRxiv & medRxiv preprints",
                           count: list.count, symbol: "doc.text.fill", color: JournalID.biorxiv.accent)
         }
     }
@@ -220,7 +220,7 @@ struct ImportsView: View {
                     ImportRow(paper: paper, fromPDF: item.fileName)
                         .contextMenu {
                             Button("Open") { openPaper(paper.id) }
-                            Button(paper.journal == .biorxiv ? "Open on bioRxiv" : paper.journal == .arxiv ? "Open on arXiv" : "Open on PubMed") { Platform.open(paper.articleURL) }
+                            Button([.biorxiv, .medrxiv, .arxiv].contains(paper.journal) ? "Open on \(paper.journal.name)" : "Open on PubMed") { Platform.open(paper.articleURL) }
                             Divider()
                             Button("Remove from list") { library.dismissPDFImport(item.id) }
                         }
@@ -316,7 +316,7 @@ private struct ImportRow: View {
                     Text(paper.displayJournal.uppercased())
                         .font(.caption.weight(.bold)).foregroundStyle(paper.journal.accent).lineLimit(1)
                     if let pmid = paper.knownPMID { Tag(text: "PMID \(pmid)", color: .indigo) }
-                    if paper.journal == .biorxiv || paper.journal == .arxiv { Tag(text: "Preprint", color: paper.journal.accent) }
+                    if [.biorxiv, .medrxiv, .arxiv].contains(paper.journal) { Tag(text: "Preprint", color: paper.journal.accent) }
                     if paper.isOpenAccess { Tag(text: "Open access", color: .green) }
                     Spacer()
                     Text(paper.date).font(.caption.monospacedDigit()).foregroundStyle(.secondary)

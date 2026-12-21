@@ -29,7 +29,7 @@ enum Guide {
         ("key", "Add a free Springer Nature API key",
          "Get one at **dev.springernature.com** (free for non-commercial use), paste it in **Settings → Data** and click **Test**. It brings Nature's abstracts, article types and subjects. Everything else needs no key."),
         ("line.3.horizontal.decrease.circle", "Add your topics",
-         "**Settings → Filters → Topics**: a name and keywords, e.g. *mitochondri\\*, mtDNA*. Topics filter the weekly issues and pull in matching PubMed papers and bioRxiv preprints."),
+         "**Settings → Filters → Topics**: a name and keywords, e.g. *mitochondri\\*, mtDNA*. Topics filter the weekly issues and pull in matching PubMed papers and bioRxiv, medRxiv and arXiv preprints."),
         ("building.columns", "Set up library access (optional)",
          "For paywalled PDFs: in **Settings → Downloads**, choose your university (its proxy prefix fills in), paste your library's prefix if it isn't listed, or sign in through your institution there."),
         ("person.2", "Follow people (optional)",
@@ -40,7 +40,7 @@ enum Guide {
 
     static let topics: [GuideTopic] = [
         GuideTopic(id: "start", title: "Getting started", symbol: "sparkles",
-                   intro: "Weekly Papers collects each week's Nature, Science and Cell issues, papers from PubMed and bioRxiv on your topics, and papers by people you follow. You keep what matters in Collections, read and annotate the PDFs, and write notes.",
+                   intro: "Weekly Papers collects each week's Nature, Science and Cell issues (and any other field's go-to journals you tick), papers from PubMed, bioRxiv, medRxiv and arXiv on your topics, and papers by people you follow. You keep what matters in Collections, read and annotate the PDFs, and write notes.",
                    sections: [
                     GuideSection(heading: "Set up once", points: quickStart.map { "**\($0.title).** \($0.text)" }),
                     GuideSection(heading: "The everyday loop", points: [
@@ -51,16 +51,16 @@ enum Guide {
                         "Click **?** at the top of a page for a quick tour of it.",
                     ]),
                     GuideSection(heading: "Updates", points: [
-                        "Nature and Cell update on Wednesdays (noon and evening), Science on Thursdays, PubMed, bioRxiv and People on Sunday mornings. Opening the app between those times doesn't go online.",
+                        "Nature and Cell update on Wednesdays (noon and evening), Science on Thursdays, PubMed, bioRxiv, medRxiv, arXiv and People on Sunday mornings. Opening the app between those times doesn't go online. Change these times in Settings → Data → Update Times.",
                         "**Refresh** (⌘R) checks the journals now.",
                     ]),
                    ]),
 
         GuideTopic(id: "weekly", title: "Weekly", symbol: "calendar",
-                   intro: "This week's issues, plus last week's PubMed papers and bioRxiv preprints that match your topics.",
+                   intro: "This week's issues, plus last week's PubMed papers and bioRxiv, medRxiv and arXiv preprints that match your topics.",
                    sections: [
                     GuideSection(heading: "Reading the list", points: [
-                        "Rows under **Weekly** show one journal at a time: Nature, Science, Cell, PubMed, bioRxiv.",
+                        "Rows under **Weekly** show one journal at a time: Nature, Science, Cell, PubMed, bioRxiv, medRxiv, arXiv.",
                         "The type chips at the top (Research, Reviews, News…) and the **topic chips** filter the list. **Edit topics** opens Settings.",
                         "Click a summary to read all of it; click the title to open the paper.",
                     ]),
@@ -72,7 +72,8 @@ enum Guide {
                     GuideSection(heading: "Topics and fields", points: [
                         "**Settings → Filters**: topics use comma-separated keywords; end a word with * to match any ending.",
                         "Untick fields you never want (e.g. Physics). A paper is skipped only when every field it's filed under is unticked.",
-                        "**Settings → PubMed** chooses the journals PubMed papers come from and turns bioRxiv on or off.",
+                        "**Settings → Data** turns PubMed, bioRxiv, medRxiv and arXiv on or off; **Settings → PubMed** chooses the journals PubMed papers come from.",
+                        "**Settings → Data → Weekly Journals** adds the go-to journals of other fields (NEJM, JACS, PRL, PNAS and more), for a broad view beyond your own research.",
                         "Clicking a **PubMed paper** opens the journal's own page (via its DOI, through your library proxy if set) in your browser. Download the PDF there; it's picked up from Downloads.",
                     ]),
                    ]),
@@ -159,11 +160,12 @@ enum Guide {
                         "Notes opened from a supplementary PDF are the paper's own notes, so you keep adding to the same note. Quotes from it are marked **Suppl. p. 3**.",
                         "The reader's 📎 **Supplementary** button opens them too; in a supplementary window, **Main paper** takes you back to the paper.",
                         "Removing a paper from Collections moves its supplementary folder to the Trash.",
+                        "Right-click a paper and choose **Manage Files…** to see all its saved files: switch any PDF between **Main text** and **Supplementary**, or move a file to the Trash.",
                     ]),
                     GuideSection(heading: "Getting PDFs", points: [
                         "Opening a paper fetches its PDF into tmp/. **Save file** in the reader moves a copy to Papers/.",
                         "**Automatic downloads** (Settings → Downloads): fetch Nature's open-access papers ahead of time, for everything or only chosen topics/people, or nothing.",
-                        "Science and Cell (and bioRxiv) only give PDFs to a real browser: the paper opens there, and for the next **5 minutes** the app looks in Downloads for that PDF, moves it in, then stops looking. Or drop the PDF on the reader, or use **Use downloaded PDF…**.",
+                        "Science and Cell (and bioRxiv and medRxiv) only give PDFs to a real browser: the paper opens there, and for the next **5 minutes** the app looks in Downloads for that PDF, moves it in, then stops looking. Or drop the PDF on the reader, or use **Use downloaded PDF…**.",
                         "Cell full issues: **Get this Cell issue…**, then Cell's own **Download full issue**.",
                     ]),
                     GuideSection(heading: "Paywalled papers", points: [
@@ -175,14 +177,14 @@ enum Guide {
                    intro: "The reader shows the PDF with your highlights, comments and notes.",
                    sections: [
                     GuideSection(heading: "Reading", points: [
-                        "**Page** (the page icon) shows whole pages; **Column** (the page split in two) zooms so one text column fills the pane, starting on the left. Click Column again to refit after zooming.",
+                        "The **page** button switches between whole pages and single columns: both columns in its icon are filled for page view, the left one only for column view, which zooms so one text column fills the pane, starting on the left. ⌘0 refits the column after zooming.",
                         "Zoom with pinch, ⌘-scroll or ⌘+ / ⌘−; ⌘0 fits again.",
                         "⌘` switches between paper windows and the main window; ⌘1 brings the main window back, even after you've closed it.",
-                        "**Add PDF Pane** opens another view of the same paper (up to three panes with the notes). The layout button arranges them: side by side, stacked, or three-pane layouts; **Rotate Panes** swaps places. Drag a divider to resize.",
+                        "**Add PDF Pane** opens another view of the same paper (up to three panes with the notes). The layout button arranges them: side by side, stacked, or three-pane layouts; **Rotate Panes** swaps places. Drag a divider to resize. Point at the extra pane for two corner buttons: one moves it to its own window, **✕** closes it.",
                     ]),
                     GuideSection(heading: "Marking up", points: [
                         "Select text, then right-click → **Highlight**, **Underline** or **Add Comment…** (or use the toolbar). Marks are saved into the PDF.",
-                        "**Comments & Highlights** opens one pane beside the PDF. **Comments** shows each comment next to its text; **All Marks** lists every highlight, underline, comment and drawing — click one to jump to it.",
+                        "**Comments & Highlights** (the button at the right-hand end of the toolbar) opens one pane beside the PDF. **Comments** shows each comment next to its text; **All Marks** lists every highlight, underline, comment and drawing — click one to jump to it.",
                     ]),
                     GuideSection(heading: "Notes", points: [
                         "**Notes** (⇧⌘N) opens a Markdown note for the paper, saved as *Notes/<paper>.md*, ready for Obsidian.",
@@ -218,7 +220,7 @@ enum Guide {
                         "**All / Linked / Standalone** at the top of the list: linked notes belong to a paper; standalone notes are your own, e.g. one theme across several papers.",
                         "Right-click a standalone note → **Rename…** to change its title and file name.",
                         "Under **Standalone**, **New standalone note** asks for a title and creates Notes/<title>.md with just the title (and properties at the top).",
-                        "Your **Collections** fill the bottom half of the list (hide them with the panel button); search them, or tap label chips to show only papers with those labels. Click a paper to open it with your standalone note beside it, ready for quotes; **+** adds the paper to the note.",
+                        "Your **Collections** fill the bottom half of the list (hide them with the bookmark button); search them, or tap label chips to show only papers with those labels. Click a paper to open it with your standalone note beside it, ready for quotes; **+** adds the paper to the note.",
                         "In a standalone note, the **paper button** adds a line for a paper (authors, year, journal, title, DOI link) at the cursor. **+** inserts pictures and tables; the PDF button exports the note.",
                         "While reading, the notes pane has **This paper / Standalone** at the top. Switch to Standalone to write in a standalone note (pick one or make a new one); the quote button then adds the selected text with the paper's name and page.",
                         "Notes made in Obsidian count as standalone too, unless they name a paper (pdf or doi property).",
@@ -229,7 +231,7 @@ enum Guide {
                    intro: "Find papers outside this week's lists and add them to Collections.",
                    sections: [
                     GuideSection(heading: "Search", points: [
-                        "Fill in any of **Title**, **Author**, **Journal** or **PMID**. PubMed, bioRxiv and arXiv are searched together.",
+                        "Fill in any of **Title**, **Author**, **Journal** or **PMID**. PubMed, bioRxiv, medRxiv and arXiv are searched together.",
                         "Click **Add to Collections** on a result.",
                     ]),
                     GuideSection(heading: "From your PDFs", points: [
@@ -240,7 +242,7 @@ enum Guide {
                         "**Settings → Downloads → Browser button → Set Up…** opens a page with an **Add to Weekly Papers** button: drag it onto Safari's favourites bar (⇧⌘B shows it). Works in Chrome and Firefox too.",
                         "On a paper's page, click it. The app reads the page's DOI (or PMID, arXiv id), finds the paper and adds it to Collections, then lets you pick labels.",
                         "The first time on each site the browser asks whether it may open Weekly Papers: click **Allow**.",
-                        "Only the paper's details are looked up; nothing is downloaded. Papers outside PubMed, bioRxiv and arXiv are added from their DOI record.",
+                        "Only the paper's details are looked up; nothing is downloaded. Papers outside PubMed, bioRxiv, medRxiv and arXiv are added from their DOI record.",
                     ]),
                    ]),
 

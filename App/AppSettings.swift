@@ -71,6 +71,13 @@ final class AppSettings {
     /// e.g. "https://login.ezproxy.myschool.edu/login?url="
     var proxyPrefix: String { didSet { d.set(proxyPrefix, forKey: "proxyPrefix") } }
     var downloadNews: Bool { didSet { d.set(downloadNews, forKey: "downloadNews") } }
+    /// "Email…" drafts: subject and body, with {title}, {link} and the other EmailTemplate fields.
+    var emailSubject: String { didSet { d.set(emailSubject, forKey: "emailSubject") } }
+    var emailBody: String { didSet { d.set(emailBody, forKey: "emailBody") } }
+    /// Check times changed in Settings ▸ Data ▸ Update Times (see UpdateSchedule); others use the defaults.
+    var updateSchedules: [String: [UpdateSchedule.Slot]] { didSet { saveJSON(updateSchedules, UpdateSchedule.customKey) } }
+    /// Types you reassigned by hand (right-click ▸ Reassign), by paper key (DOI, or id without one).
+    var typeOverrides: [String: ContentType] { didSet { saveJSON(typeOverrides, "typeOverrides") } }
     /// Free Springer Nature API key (for abstracts). Stored in the Keychain.
     var springerKey: String { didSet { Keychain.write(springerKey, for: "springerKey") } }
 
@@ -78,6 +85,14 @@ final class AppSettings {
     var topics: [TopicGroup] { didSet { saveJSON(topics, "topics") } }
     var filteredDisplay: FilteredDisplay { didSet { d.set(filteredDisplay.rawValue, forKey: "filteredDisplay") } }
     /// Researchers to follow; their papers appear together under People.
+    /// Followed people A–Z by first name (then surname), as lists show them. Stored in the order added.
+    var peopleByFirstName: [Person] {
+        people.sorted {
+            let a = [$0.firstName.isEmpty ? $0.initials : $0.firstName, $0.lastName]
+            let b = [$1.firstName.isEmpty ? $1.initials : $1.firstName, $1.lastName]
+            return a.joined(separator: " ").localizedStandardCompare(b.joined(separator: " ")) == .orderedAscending
+        }
+    }
     var people: [Person] { didSet { saveJSON(people, "people") } }
     /// Limit People's PubMed search to the chosen journals (default: any journal).
     var peopleChosenJournalsOnly: Bool { didSet { d.set(peopleChosenJournalsOnly, forKey: "peopleChosenJournalsOnly") } }
@@ -91,6 +106,10 @@ final class AppSettings {
     var pubmedEnabled: Bool { didSet { d.set(pubmedEnabled, forKey: "pubmedEnabled") } }
     /// bioRxiv preprints for your topics (Weekly ▸ bioRxiv).
     var biorxivEnabled: Bool { didSet { d.set(biorxivEnabled, forKey: "biorxivEnabled") } }
+    /// medRxiv preprints for your topics (Weekly ▸ medRxiv).
+    var medrxivEnabled: Bool { didSet { d.set(medrxivEnabled, forKey: "medrxivEnabled") } }
+    /// arXiv preprints for your topics (Weekly ▸ arXiv).
+    var arxivEnabled: Bool { didSet { d.set(arxivEnabled, forKey: "arxivEnabled") } }
     /// Catalog journals switched off (stored this way so journals added to the catalog later start on).
     var pubmedJournalsOff: Set<String> { didSet { saveJSON(pubmedJournalsOff, "pubmedJournalsOff") } }
     /// Extra journals the user added, by NLM abbreviation.
@@ -108,6 +127,9 @@ final class AppSettings {
 
     var summarySource: SummarySource { didSet { d.set(summarySource.rawValue, forKey: "summarySource") } }
     var widgetSelection: PaperSelection { didSet { saveJSON(widgetSelection, "widgetSelection") } }
+    /// Journals whose news the widget shows (Settings → Widget). Default: Nature and Science, the two
+    /// that run a newsroom; Cell and PNAS print almost nothing outside their research sections.
+    var widgetJournals: Set<JournalID> { didSet { saveJSON(widgetJournals, "widgetJournals") } }
     var rotationMinutes: Int {
         didSet { AppGroup.defaults.set(rotationMinutes, forKey: AppGroup.Key.rotationMinutes) }
     }
@@ -116,6 +138,10 @@ final class AppSettings {
         downloadLevel = DownloadLevel(rawValue: d.string(forKey: "downloadLevel") ?? "") ?? .openAccess
         folderBookmark = d.data(forKey: "folderBookmark")
         proxyPrefix = d.string(forKey: "proxyPrefix") ?? ""
+        emailSubject = d.string(forKey: "emailSubject") ?? EmailTemplate.defaultSubject
+        emailBody = d.string(forKey: "emailBody") ?? EmailTemplate.defaultBody
+        updateSchedules = Self.loadJSON(UpdateSchedule.customKey) ?? [:]
+        typeOverrides = Self.loadJSON("typeOverrides") ?? [:]
         downloadNews = d.object(forKey: "downloadNews") as? Bool ?? false
         springerKey = Keychain.read("springerKey") ?? ""
         excludedFields = Self.loadJSON("excludedFields") ?? []
@@ -124,10 +150,13 @@ final class AppSettings {
             TopicGroup(name: "Copper", keywords: "copper, cuproptosis"),
         ]
         filteredDisplay = FilteredDisplay(rawValue: d.string(forKey: "filteredDisplay") ?? "") ?? .dim
-        listTypes = Self.loadJSON("listTypes") ?? Set(ContentType.main)
-        enabledJournals = Self.loadJSON("enabledJournals") ?? Set(JournalID.issueJournals)
+        listTypes = Self.loadJSON("listTypes") ?? Set(ContentType.allCases)
+        enabledJournals = Self.loadJSON("enabledJournals") ?? Set(JournalID.flagship)
+        widgetJournals = Self.loadJSON("widgetJournals") ?? [.nature, .science]
         pubmedEnabled = d.object(forKey: "pubmedEnabled") as? Bool ?? true
         biorxivEnabled = d.object(forKey: "biorxivEnabled") as? Bool ?? true
+        medrxivEnabled = d.object(forKey: "medrxivEnabled") as? Bool ?? true
+        arxivEnabled = d.object(forKey: "arxivEnabled") as? Bool ?? true
         people = Self.loadJSON("people") ?? []
         peopleChosenJournalsOnly = d.bool(forKey: "peopleChosenJournalsOnly")
         peopleRange = PeopleRange(rawValue: d.string(forKey: "peopleRange") ?? "") ?? .everything
@@ -149,14 +178,21 @@ final class AppSettings {
         }
         update(\.downloadLevel, DownloadLevel(rawValue: d.string(forKey: "downloadLevel") ?? "") ?? .openAccess)
         update(\.proxyPrefix, d.string(forKey: "proxyPrefix") ?? "")
+        update(\.emailSubject, d.string(forKey: "emailSubject") ?? EmailTemplate.defaultSubject)
+        update(\.emailBody, d.string(forKey: "emailBody") ?? EmailTemplate.defaultBody)
+        update(\.updateSchedules, Self.loadJSON(UpdateSchedule.customKey) ?? [:])
+        update(\.typeOverrides, Self.loadJSON("typeOverrides") ?? [:])
         update(\.downloadNews, d.object(forKey: "downloadNews") as? Bool ?? false)
         update(\.excludedFields, Self.loadJSON("excludedFields") ?? [])
         if let t: [TopicGroup] = Self.loadJSON("topics") { update(\.topics, t) }
         update(\.filteredDisplay, FilteredDisplay(rawValue: d.string(forKey: "filteredDisplay") ?? "") ?? .dim)
-        update(\.listTypes, Self.loadJSON("listTypes") ?? Set(ContentType.main))
-        update(\.enabledJournals, Self.loadJSON("enabledJournals") ?? Set(JournalID.issueJournals))
+        update(\.listTypes, Self.loadJSON("listTypes") ?? Set(ContentType.allCases))
+        update(\.enabledJournals, Self.loadJSON("enabledJournals") ?? Set(JournalID.flagship))
+        update(\.widgetJournals, Self.loadJSON("widgetJournals") ?? [.nature, .science])
         update(\.pubmedEnabled, d.object(forKey: "pubmedEnabled") as? Bool ?? true)
         update(\.biorxivEnabled, d.object(forKey: "biorxivEnabled") as? Bool ?? true)
+        update(\.medrxivEnabled, d.object(forKey: "medrxivEnabled") as? Bool ?? true)
+        update(\.arxivEnabled, d.object(forKey: "arxivEnabled") as? Bool ?? true)
         update(\.people, Self.loadJSON("people") ?? [])
         update(\.peopleChosenJournalsOnly, d.bool(forKey: "peopleChosenJournalsOnly"))
         update(\.peopleRange, PeopleRange(rawValue: d.string(forKey: "peopleRange") ?? "") ?? .everything)

@@ -4,18 +4,55 @@ import Foundation
 /// source was last fetched (so a slot missed while the app was closed is caught up once).
 ///   • Nature and Cell: Wednesday 12:00 and 18:00
 ///   • Science: Thursday 12:00 and 18:00
-///   • PubMed, bioRxiv and People: Sunday 09:00, for the previous week (Sunday–Saturday)
+///   • Other weekly journals: Wednesday 18:00 and Sunday 09:00; monthly journals: Sunday 09:00
+///   • PubMed, bioRxiv, arXiv and People: Sunday 09:00, for the previous week (Sunday–Saturday)
 /// A failed check is retried at most once an hour until it works or the next slot comes.
+/// Each of these can be changed in Settings ▸ Data ▸ Update Times (stored under `customKey`).
 enum UpdateSchedule {
     static let people = "people"
+    /// UserDefaults key of the times set in Settings: [source: [Slot]], only for sources changed there.
+    static let customKey = "updateSchedules"
 
-    /// (weekday, hour) slots, with Sunday = 1 … Saturday = 7.
+    /// A weekly check time: weekday (Sunday = 1 … Saturday = 7) and hour (0–23).
+    struct Slot: Codable, Hashable {
+        var weekday: Int
+        var hour: Int
+    }
+
+    /// bioRxiv, medRxiv and arXiv follow PubMed's times: all of them search the same "last week".
+    static func scheduleKey(_ source: String) -> String {
+        [JournalID.biorxiv, .medrxiv, .arxiv].map(\.rawValue).contains(source) ? JournalID.pubmed.rawValue : source
+    }
+
+    /// The times set in Settings, by schedule key.
+    static func custom() -> [String: [Slot]] {
+        guard let data = d.data(forKey: customKey) else { return [:] }
+        return (try? JSONDecoder().decode([String: [Slot]].self, from: data)) ?? [:]
+    }
+
+    /// (weekday, hour) slots, with Sunday = 1 … Saturday = 7: the ones set in Settings, or the defaults.
     static func slots(_ source: String) -> [(weekday: Int, hour: Int)] {
-        switch source {
+        let custom = custom()[scheduleKey(source)] ?? []
+        return (custom.isEmpty ? defaultSlots(source) : custom).map { ($0.weekday, $0.hour) }
+    }
+
+    /// "Wed 12:00, Wed 18:00".
+    static func describe(_ slots: [Slot]) -> String {
+        let days = Calendar.current.shortWeekdaySymbols
+        return slots.map { "\(days[($0.weekday - 1) % 7]) \(String(format: "%02d:00", $0.hour))" }.joined(separator: ", ")
+    }
+
+    /// The built-in times for a source.
+    static func defaultSlots(_ source: String) -> [Slot] {
+        let pairs: [(Int, Int)] = switch scheduleKey(source) {
         case JournalID.nature.rawValue, JournalID.cell.rawValue: [(4, 12), (4, 18)]
         case JournalID.science.rawValue: [(5, 12), (5, 18)]
-        default: [(1, 9)]   // pubmed, biorxiv, people
+        default:
+            // Other weekly journals: Wednesday evening and Sunday morning; monthly ones and
+            // pubmed, biorxiv, arxiv, people: Sunday morning.
+            if let j = JournalID(rawValue: source), JournalID.issueJournals.contains(j), j.isWeekly { [(4, 18), (1, 9)] } else { [(1, 9)] }
         }
+        return pairs.map { Slot(weekday: $0.0, hour: $0.1) }
     }
 
     /// The most recent slot at or before `now`.

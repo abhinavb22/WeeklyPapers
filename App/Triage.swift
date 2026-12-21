@@ -71,7 +71,7 @@ extension Library {
 
     /// Forgets dismissals of papers that are no longer in any list (keeps the file small).
     func pruneDismissed() {
-        let current = Set((papers + allPubmedPapers + allBioRxivPapers + peoplePapers).map(\.id))
+        let current = Set((papers + allPubmedPapers + allBioRxivPapers + allMedRxivPapers + allArXivPapers + peoplePapers).map(\.id))
         let kept = dismissedIDs.intersection(current)
         let keptRestored = restoredIDs.intersection(current)
         if kept != dismissedIDs || keptRestored != restoredIDs {

@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// "Add manually": a PDF plus the details you type, for reports, theses and other papers that aren't in
-/// PubMed, bioRxiv or arXiv. Opened from Imports (empty, or pre-filled from a PDF that couldn't be identified).
+/// PubMed, bioRxiv, medRxiv or arXiv. Opened from Imports (empty, or pre-filled from a PDF that couldn't be identified).
 struct ManualPaperSheet: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
@@ -21,7 +21,7 @@ struct ManualPaperSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Add a paper manually").font(.title3.weight(.semibold))
-                Text("For technical reports, theses and anything else that isn't in PubMed, bioRxiv or arXiv. Only the title is required.")
+                Text("For technical reports, theses and anything else that isn't in PubMed, bioRxiv, medRxiv or arXiv. Only the title is required.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             .padding([.horizontal, .top], 20).padding(.bottom, 12)

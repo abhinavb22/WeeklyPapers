@@ -41,7 +41,7 @@ enum Tours {
 
     static let weekly = Tour(id: "weekly", steps: [
         TourStep(anchor: "sidebar.weekly", title: "Getting here",
-                 text: "Weekly is at the top of the sidebar. Open it to see each journal, PubMed and bioRxiv on their own.",
+                 text: "Weekly is at the top of the sidebar. Open it to see each journal, PubMed, bioRxiv, medRxiv and arXiv on their own.",
                  symbol: "sidebar.left"),
         TourStep(anchor: "list.types", title: "Article types",
                  text: "Choose which kinds of papers show: research articles, reviews, news and more. The numbers count what's in the list.",
@@ -56,7 +56,7 @@ enum Tours {
                  text: "The bookmark keeps it in Collections. ? sets it aside for later, and ✕ dismisses it. Later and dismissed papers wait in their own sections.",
                  symbol: "bookmark", skipIfMissing: true),
         TourStep(anchor: "toolbar.refresh", title: "Updates",
-                 text: "Nature and Cell update on Wednesdays, Science on Thursdays, PubMed and bioRxiv on Sunday mornings. Refresh checks now.",
+                 text: "Nature and Cell update on Wednesdays, Science on Thursdays, PubMed, bioRxiv, medRxiv and arXiv on Sunday mornings (change in Settings). Refresh checks now.",
                  symbol: "arrow.clockwise"),
         anyTime("weekly"),
     ])
@@ -148,7 +148,7 @@ enum Tours {
                  text: "Imports is at the bottom of the sidebar. Use it to find papers that aren't in this week's lists.",
                  symbol: "sidebar.left"),
         TourStep(anchor: "imports.form", title: "Search",
-                 text: "Fill in any of the fields (title words, author, journal, DOI or PMID) and press Search. It looks in PubMed, bioRxiv and arXiv.",
+                 text: "Fill in any of the fields (title words, author, journal, DOI or PMID) and press Search. It looks in PubMed, bioRxiv, medRxiv and arXiv.",
                  symbol: "magnifyingglass"),
         TourStep(anchor: "imports.pdfs", title: "PDFs you already have",
                  text: "Pick PDFs, or drop them anywhere on this page. Each is matched to its paper and can be added to Collections with its PDF.",

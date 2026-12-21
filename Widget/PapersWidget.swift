@@ -199,15 +199,17 @@ struct PapersWidgetView: View {
     }
 }
 
-/// The app's journal colours (Nature amber, Science blue, Cell green, others teal).
+/// The app's journal colours (Nature green, Science raspberry pink, Cell blue, bioRxiv rose, medRxiv ochre, arXiv plum, others teal).
 enum JournalColor {
     static func forName(_ name: String, dark: Bool) -> Color {
         let n = name.lowercased()
         let hex: (UInt32, UInt32) =
-            n.hasPrefix("nature") ? (0xB7762A, 0xE0A458) :
-            n.hasPrefix("science") ? (0x2F6FAE, 0x7FB2E5) :
-            n.hasPrefix("cell") ? (0x3E8A52, 0x8FCB9B) :
-            n.contains("biorxiv") ? (0xA85A4A, 0xD99A8C) : (0x2B8C86, 0x7FCFC9)
+            n.hasPrefix("nature") ? (0x3E8A52, 0x8FCB9B) :
+            n.hasPrefix("science") ? (0xB0467A, 0xE893BA) :
+            n.hasPrefix("cell") ? (0x2F6FAE, 0x7FB2E5) :
+            n.contains("biorxiv") ? (0xA85A4A, 0xD99A8C) :
+            n.contains("medrxiv") ? (0x8A6D1F, 0xD4BC6A) :
+            n.contains("arxiv") ? (0x7A5AA6, 0xB7A0DD) : (0x2B8C86, 0x7FCFC9)
         let v = dark ? hex.1 : hex.0
         return Color(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
     }

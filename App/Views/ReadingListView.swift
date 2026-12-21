@@ -130,7 +130,7 @@ private struct ReadingRow: View {
                     .onHover { hoveringTitle = $0 }
                     .onTapGesture { openPaper(item.id) }
                     .help("Open the PDF")
-                HStack(spacing: 6) {
+                FlowLayout(spacing: 6, lineSpacing: 4) {
                     Text(item.journal.uppercased())
                         .font(.caption.weight(.bold))
                         .foregroundStyle((paper?.journal.accent ?? .secondary).opacity(item.read ? 0.5 : 1))

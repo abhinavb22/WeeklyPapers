@@ -12,6 +12,7 @@ struct PaperListView: View {
     @State private var renamingLabel: String?
     /// A saved paper about to leave Collections (its PDF would go to the Trash): asks first.
     @State private var removing: Paper?
+    @State private var manageFilesFor: Paper?   // right-click ▸ Manage Files…
     @State private var dropTarget: String?   // the row files are being dragged over (main PDF / supplementary files)
 
     private var isWeekly: Bool { item.isWeekly }
@@ -32,8 +33,11 @@ struct PaperListView: View {
         switch item {
         case .journal(.pubmed): list = library.allPubmedPapers
         case .journal(.biorxiv): list = library.allBioRxivPapers
+        case .journal(.medrxiv): list = library.allMedRxivPapers
+        case .journal(.arxiv): list = library.allArXivPapers
+        case .weeklyPeople: list = library.weeklyPeoplePapers
         case .journal(let j): list = library.papers.filter { $0.journal == j }
-        default: list = library.papers + library.allPubmedPapers + library.allBioRxivPapers
+        default: list = library.allWeeklyPapers
         }
         // "Come back later" papers stay after their issue moves on.
         list += library.laterPapers.values.sorted { $0.date > $1.date }.filter { p in
@@ -55,6 +59,8 @@ struct PaperListView: View {
             guard let id = UUID(uuidString: key), let t = library.settings.topic(id) else { return false }
             return library.matches(t, p) || library.pubmedPapers(for: t).contains { $0.id == p.id }
                 || library.biorxivPapers(for: t).contains { $0.id == p.id }
+                || library.medrxivPapers(for: t).contains { $0.id == p.id }
+                || library.arxivPapers(for: t).contains { $0.id == p.id }
         }
     }
 
@@ -83,18 +89,33 @@ struct PaperListView: View {
         switch item {
         case .collections: return "\(library.collected.count) papers · \(library.allSavedPapers.count) saved"
         case .people:
-            return library.settings.people.map(\.displayName).joined(separator: ", ") + " · " + library.settings.peopleRange.title
+            // Short: macOS also shows the subtitle next to the window's name (Dock menu, Window menu),
+            // and the names are already in the chips under the toolbar.
+            let n = library.settings.people.count
+            return "\(n) \(n == 1 ? "person" : "people") · " + library.settings.peopleRange.title
                 + (library.isLoadingPeople ? " · updating…" : "")
         case .imports, .readingList, .notes: return ""
         case .journal(.biorxiv): return "Preprints for your topics · last 7 days · via Europe PMC"
+        case .journal(.medrxiv): return "Preprints for your topics · last 7 days · via Europe PMC"
+        case .weeklyPeople:
+            let week = UpdateSchedule.lastWeek()
+            let f = DateFormatter(); f.dateFormat = "d MMM"
+            return "First listed \(f.string(from: week.from))–\(f.string(from: week.to)) · via Europe PMC"
+                + (library.settings.peopleOpenAlex ? " + OpenAlex" : "") + (library.isLoadingPeople ? " · updating…" : "")
+        case .journal(.arxiv): return "Preprints for your topics · last 7 days · via arXiv"
         case .journal(.pubmed):
-            return "Topics: last 7 days · People: last 30 days · \(library.settings.activePubmedJournals.count) chosen journals"
+            return "Your topics · last 7 days · \(library.settings.activePubmedJournals.count) chosen journals"
         case .journal(let j):
             return library.issues[j].map { "\($0.label) · \($0.shortDate)" } ?? ""
         case .weekly:
             var parts = library.enabledJournals.compactMap { j in library.issues[j].map { "\(j.name) \($0.shortDate)" } }
+            // Many journals ticked: name three, count the rest, to keep the window's name short.
+            if parts.count > 3 { parts = Array(parts.prefix(3)) + ["\(parts.count - 3) more"] }
             if !library.allPubmedPapers.isEmpty { parts.append("PubMed") }
             if !library.allBioRxivPapers.isEmpty { parts.append("bioRxiv") }
+            if !library.allMedRxivPapers.isEmpty { parts.append("medRxiv") }
+            if !library.allArXivPapers.isEmpty { parts.append("arXiv") }
+            if !library.weeklyPeoplePapers.isEmpty { parts.append("People") }
             return parts.joined(separator: " · ")
         }
     }
@@ -105,6 +126,7 @@ struct PaperListView: View {
         case .journal(let j): j.name
         case .collections: "Collections"
         case .people: "People"
+        case .weeklyPeople: "People this week"
         case .imports: "Imports"
         case .readingList: "My reading list"
         case .notes: "Notes"
@@ -134,6 +156,8 @@ struct PaperListView: View {
                     guard let id = UUID(uuidString: key), let t = library.settings.topic(id) else { return false }
                     return library.matches(t, p) || library.pubmedPapers(for: t).contains { $0.id == p.id }
                         || library.biorxivPapers(for: t).contains { $0.id == p.id }
+                        || library.medrxivPapers(for: t).contains { $0.id == p.id }
+                        || library.arxivPapers(for: t).contains { $0.id == p.id }
                 })
                 .tourAnchor("list.topics")
                 Divider()
@@ -169,6 +193,7 @@ struct PaperListView: View {
             ToolbarItem { TourButton(tour: Tours.forList(item)) }
         }
         #if os(macOS)
+        .sheet(item: $manageFilesFor) { p in ManageFilesSheet(paper: p).environment(library) }
         .sheet(isPresented: $showCitationExport) {
             CitationExportSheet(shown: all.map(\.paper), all: library.allCollected) { showCitationExport = false }
         }
@@ -210,7 +235,7 @@ struct PaperListView: View {
                     ContentUnavailableView("Your collection is empty", systemImage: "bookmark",
                                            description: Text("Click the bookmark next to a paper in Weekly. Saving a paper adds it here too."))
                 }
-            } else if isWeekly && !library.hasIssues && item != .journal(.pubmed) {
+            } else if isWeekly && library.awaitingIssues && ![.journal(.pubmed), .journal(.biorxiv), .journal(.medrxiv), .journal(.arxiv), .weeklyPeople].contains(item) {
                 if library.isRefreshing {
                     ProgressView("Loading this week's issues…")
                 } else {
@@ -288,6 +313,12 @@ struct PaperListView: View {
         if let error = library.biorxivError {
             Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
         }
+        if let error = library.medrxivError {
+            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        }
+        if let error = library.arxivError {
+            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        }
         if let error = library.peopleError {
             Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
         }
@@ -344,9 +375,21 @@ struct PaperListView: View {
                 LabelMenuItems(paper: p) { newLabelFor = p; showNewLabel = true }
             }
         }
+        Menu("Reassign") {
+            // Fix a wrong type: the paper moves to that group, here and everywhere else.
+            let current = library.contentType(p)
+            ForEach([ContentType.research, .review, .news, .other]) { t in
+                Toggle(t.title, isOn: Binding(get: { current == t }, set: { if $0 { library.reassign(p, to: t) } }))
+            }
+            if library.typeOverride(p) != nil {
+                Divider()
+                Button("Automatic") { library.reassign(p, to: nil) }
+            }
+        }
         if let file = library.readableFile(for: p) {
             Button("Show in Finder") { Platform.reveal([file]) }
         }
+        Button("Manage Files…") { manageFilesFor = p }
         Button("Add Supplementary Files…") { library.chooseSupplements(for: p) }
         if !library.supplementFiles(for: p).isEmpty {
             Button("Show Supplementary Files in Finder") { library.showSupplements(of: p) }
@@ -356,7 +399,7 @@ struct PaperListView: View {
             Platform.copy(p.articleURL.absoluteString)
         }
         if EmailPaper.isAvailable {
-            Button("Email…") { EmailPaper.compose(p, file: library.readableFile(for: p), openAccess: library.isOpenAccess(p)) }
+            Button("Email…") { EmailPaper.compose(p, library: library) }
         }
         if library.isSaved(p) {
             Divider()
@@ -419,32 +462,83 @@ struct PeopleFilterBar: View {
     @Environment(Library.self) private var library
     @Binding var selected: Set<UUID>
     let papers: [Paper]
+    @State private var showPicker = false
+
+    /// "Everyone", one name, or "Vamsi Mootha +2".
+    private func summary(_ people: [Person]) -> String {
+        let chosen = people.filter { selected.contains($0.id) }
+        guard let first = chosen.first else { return "Everyone" }
+        return chosen.count == 1 ? first.displayName : "\(first.displayName) +\(chosen.count - 1)"
+    }
 
     var body: some View {
-        let people = library.settings.people
+        let people = library.settings.peopleByFirstName
         let counts = Dictionary(papers.flatMap { library.matchedPeople($0).map(\.id) }.map { ($0, 1) }, uniquingKeysWith: +)
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Image(systemName: "person.2.fill").foregroundStyle(.purple)
-                ForEach(people) { person in
-                    Toggle(isOn: Binding(
-                        get: { selected.contains(person.id) },
-                        set: { on in if on { selected.insert(person.id) } else { selected.remove(person.id) } })) {
-                        Text("\(person.displayName)  \(counts[person.id] ?? 0)")
-                    }
-                    .toggleStyle(ChipToggleStyle(color: .purple))
+        HStack(spacing: 8) {
+            Image(systemName: "person.2.fill").foregroundStyle(.purple)
+            // One dropdown instead of a chip per person: tick any number of people in it.
+            Button { showPicker.toggle() } label: {
+                HStack(spacing: 4) {
+                    Text(summary(people))
+                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
                 }
-                if !selected.isEmpty {
-                    Button("Show all") { selected = [] }.buttonStyle(.borderless)
-                }
-                Spacer(minLength: 16)
-                SettingsButton(tab: .people) { Label("Edit people", systemImage: "slider.horizontal.3") }
-                    .buttonStyle(.borderless)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
+            .buttonStyle(ChipButtonStyle(color: .purple, on: !selected.isEmpty))
+            .popover(isPresented: $showPicker, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Toggle("Everyone", isOn: Binding(get: { selected.isEmpty }, set: { if $0 { selected = [] } }))
+                        .checkboxToggle()
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                    Divider()
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(people) { person in
+                                Toggle(isOn: Binding(
+                                    get: { selected.contains(person.id) },
+                                    set: { on in if on { selected.insert(person.id) } else { selected.remove(person.id) } })) {
+                                    HStack {
+                                        Text(person.displayName)
+                                        Spacer(minLength: 16)
+                                        Text("\(counts[person.id] ?? 0)").monospacedDigit().foregroundStyle(.secondary)
+                                    }
+                                }
+                                .checkboxToggle()
+                            }
+                        }
+                        .padding(12)
+                    }
+                    .frame(maxHeight: 360)
+                }
+                .frame(width: 280)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if !selected.isEmpty {
+                Button("Show all") { selected = [] }.buttonStyle(.borderless)
+            }
+            Spacer(minLength: 16)
+            SettingsButton(tab: .people) { Label("Edit people", systemImage: "slider.horizontal.3") }
+                .buttonStyle(.borderless)
         }
-        .onChange(of: people) { _, now in selected.formIntersection(now.map(\.id)) }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .onChange(of: library.settings.people) { _, now in selected.formIntersection(now.map(\.id)) }
+    }
+}
+
+/// A button drawn like a ChipToggleStyle chip (for the People dropdown).
+struct ChipButtonStyle: ButtonStyle {
+    var color: Color
+    var on: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.callout.weight(on ? .semibold : .regular))
+            .foregroundStyle(on ? color : Color.secondary)
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(Capsule().fill(on ? color.opacity(0.15) : Color.clear))
+            .overlay(Capsule().strokeBorder(on ? color : Color.secondary.opacity(0.35), lineWidth: on ? 2 : 1))
+            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 
@@ -494,7 +588,10 @@ struct PaperRow: View {
         let type = library.contentType(paper)
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
+                HStack(alignment: .top, spacing: 8) {
+                // Journal and tags wrap onto a second line when the window is narrow, rather than
+                // squeezing each tag into a tall column.
+                FlowLayout(spacing: 6, lineSpacing: 4) {
                     Text(paper.displayJournal)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(accent)
@@ -537,8 +634,11 @@ struct PaperRow: View {
                             LabelPicker(paper: paper) { showLabelPicker = false }
                         }
                     }
-                    Spacer()
+                }
+                    // No Spacer: the tags take all the room left, so the date stays on the right.
                     Text(paper.date).font(.caption.monospacedDigit()).foregroundStyle(Palette.authors)
+                        .fixedSize()
+                        .padding(.top, 2)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     // The title is a link: hand cursor, underlined, opens the paper.
@@ -586,13 +686,21 @@ struct PaperRow: View {
                     .frame(maxWidth: Palette.abstractWidth, alignment: .leading)   // ~72 characters per line
                 }
                 if !paper.authors.isEmpty {
-                    HStack(spacing: 4) {
+                    // Folded: one line, trimmed with an ellipsis. Expanded with the description: every author.
+                    HStack(alignment: expanded ? .firstTextBaseline : .center, spacing: 4) {
                         Image(systemName: "person.2.fill").font(.system(size: 9)).foregroundStyle(Palette.authors)
                         Text(paper.authors.joined(separator: ", "))
                             .font(.system(size: 11))
                             .foregroundStyle(Palette.authors)
-                            .lineLimit(1)
+                            .lineSpacing(1.5)
+                            .lineLimit(expanded ? nil : 1)
+                            .fixedSize(horizontal: false, vertical: expanded)
+                            .contentShape(Rectangle())
+                            .textSelection(.enabled)   // drag to select; a click still expands it
+                            .simultaneousGesture(TapGesture().onEnded { expanded.toggle() })
+                            .help(expanded ? "Show less" : "Show every author")
                     }
+                    .frame(maxWidth: Palette.abstractWidth, alignment: .leading)
                 }
                 SupplementLink(paper: paper)
             }
@@ -616,7 +724,7 @@ struct PaperRow: View {
                 ZStack {
                     Color.clear
                     if EmailPaper.isAvailable {
-                        Button { EmailPaper.compose(paper, file: library.readableFile(for: paper), openAccess: library.isOpenAccess(paper)) } label: {
+                        Button { EmailPaper.compose(paper, library: library) } label: {
                             Image(systemName: "envelope").foregroundStyle(Palette.abstract)
                         }
                         .quietAction(active: false, hovered: hoveringRow)
@@ -842,13 +950,23 @@ extension JournalID {
     var accent: Color {
         switch self {
         // Soft signature colours (lighter in dark mode, deeper in light mode for contrast).
-        case .nature: Palette.adaptive(light: 0xB7762A, dark: 0xE0A458)    // amber
-        case .science: Palette.adaptive(light: 0x2F6FAE, dark: 0x7FB2E5)   // blue
-        case .cell: Palette.adaptive(light: 0x3E8A52, dark: 0x8FCB9B)      // green
+        case .nature: Palette.adaptive(light: 0x3E8A52, dark: 0x8FCB9B)    // green
+        case .science: Palette.adaptive(light: 0xB0467A, dark: 0xE893BA)   // raspberry pink
+        case .cell: Palette.adaptive(light: 0x2F6FAE, dark: 0x7FB2E5)      // blue
         case .pubmed: Palette.adaptive(light: 0x2B8C86, dark: 0x7FCFC9)    // teal
         case .biorxiv: Palette.adaptive(light: 0xA85A4A, dark: 0xD99A8C)   // rose
-        case .arxiv: Palette.adaptive(light: 0x9E3B47, dark: 0xE28A93)     // crimson
+        case .medrxiv: Palette.adaptive(light: 0x8A6D1F, dark: 0xD4BC6A)   // ochre
+        case .arxiv: Palette.adaptive(light: 0x7A5AA6, dark: 0xB7A0DD)     // plum
         case .manual: Palette.adaptive(light: 0x6B6F7A, dark: 0xB4B9C4)    // slate (added by hand)
+        // Added journals: the colour of their publisher's flagship (Nature family green, Science
+        // Advances pink, Cell Press blue); other publishers amber.
+        default:
+            switch site {
+            case .nature: JournalID.nature.accent
+            case .science: JournalID.science.accent
+            case .cellPress: JournalID.cell.accent
+            case .other: Palette.adaptive(light: 0xB7762A, dark: 0xE0A458)
+            }
         }
     }
 }

@@ -144,7 +144,7 @@ extension Library {
     /// Every note, newest edit first, matched to its paper by file name (notes are named like the PDF).
     func loadNoteEntries() -> [NoteEntry] {
         var known: [String: Paper] = [:]
-        let candidates = allCollected + Array(laterPapers.values) + papers + allPubmedPapers + allBioRxivPapers + allPeoplePapers
+        let candidates = allCollected + Array(laterPapers.values) + papers + allPubmedPapers + allBioRxivPapers + allMedRxivPapers + allArXivPapers + allPeoplePapers
         for p in candidates {
             let base = (p.suggestedFileName as NSString).deletingPathExtension
             if known[base] == nil { known[base] = p }
@@ -305,7 +305,7 @@ struct NotesListView: View {
             .help("All notes, notes on a paper, or standalone notes (yours, not tied to one paper)")
             Spacer(minLength: 8)
             if filter == .standalone {
-                Button { showCollections.toggle() } label: { Image(systemName: "rectangle.bottomhalf.filled") }
+                Button { showCollections.toggle() } label: { Image(systemName: "bookmark") }
                     .buttonStyle(.borderless)
                     .foregroundStyle(showCollections ? Color.accentColor : .secondary)
                     .help(showCollections ? "Hide Collections" : "Show Collections, to open papers and add them to the note")
@@ -455,7 +455,7 @@ private struct NoteRow: View {
     private func pdfButton(_ paper: Paper) -> some View {
         let selected = prominence == .increased
         return Button { openPaper(paper.id) } label: {
-            Label("PDF", systemImage: "doc.richtext")
+            Label("PDF", systemImage: "book")
                 .font(.caption2.weight(.semibold))
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(Self.pdfRed.opacity(selected ? 1 : 0.14), in: Capsule())

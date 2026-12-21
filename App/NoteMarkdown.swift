@@ -18,6 +18,7 @@ enum NoteMarkdown {
         case code(String)
         case rule
         case paragraph(String)
+        case blank(Int)                    // extra empty lines (beyond the one that separates blocks)
         case image(String, CGFloat?)       // target as written, width from "|400"
         case table([String], [[String]])   // header, rows
     }
@@ -53,7 +54,16 @@ enum NoteMarkdown {
                 continue
             }
             if t.hasPrefix("```") { flush(); code = []; continue }
-            if t.isEmpty { flush(); continue }
+            if t.isEmpty {
+                flush()
+                // One empty line just separates blocks; keep any more so the spacing typed shows.
+                var run = 1
+                while i + run < lines.count, lines[i + run].trimmingCharacters(in: .whitespaces).isEmpty { run += 1 }
+                // Trailing empty lines at the end of the note aren't worth showing.
+                if run > 1, i + run < lines.count { out.append(.blank(run - 1)) }
+                i += run - 1
+                continue
+            }
             if let img = image(in: t) { flush(); out.append(.image(img.target, img.width)); continue }
             if i + 1 < lines.count, t.contains("|"), isTableSeparator(lines[i + 1]) {
                 flush()

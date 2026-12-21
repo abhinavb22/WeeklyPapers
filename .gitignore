@@ -3,3 +3,9 @@ xcuserdata/
 *.xcuserstate
 .DS_Store
 *.dmg
+
+# Private working files
+/AppReviewReply.md
+/AppStoreListing.md
+/CLAUDE.md
+/todo.md

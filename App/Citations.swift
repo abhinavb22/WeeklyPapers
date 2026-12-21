@@ -252,9 +252,9 @@ extension Library {
                 : t.contains("preprint") ? "article" : t.contains("review") ? "article-journal" : "report"
             r.publisher = p.journalName
             if r.type != "article-journal" { r.containerTitle = nil }
-        case .arxiv, .biorxiv:
+        case .arxiv, .biorxiv, .medrxiv:
             r.type = "article"
-            r.containerTitle = p.journal == .arxiv ? "arXiv" : "bioRxiv"
+            r.containerTitle = p.journal.name
         default:
             r.type = "article-journal"
         }
@@ -265,7 +265,7 @@ extension Library {
 // MARK: - Formats
 
 enum CitationFormat: String, CaseIterable, Identifiable {
-    case ris, bibtex, csl, nature, cell, science, apa, nlm
+    case ris, bibtex, csl, nature, hhmi, cell, science, apa, nlm
     var id: String { rawValue }
 
     var title: String {
@@ -274,6 +274,7 @@ enum CitationFormat: String, CaseIterable, Identifiable {
         case .bibtex: "BibTeX (LaTeX, Zotero, BibDesk…)"
         case .csl: "CSL-JSON (Zotero, citation tools)"
         case .nature: "Nature style"
+        case .hhmi: "HHMI compliant (Nature style, no journal names)"
         case .cell: "Cell style"
         case .science: "Science style"
         case .apa: "APA (7th edition)"
@@ -290,6 +291,7 @@ enum CitationFormat: String, CaseIterable, Identifiable {
         case .bibtex: "BibTeX"
         case .csl: "CSL-JSON"
         case .nature: "Nature"
+        case .hhmi: "HHMI"
         case .cell: "Cell"
         case .science: "Science"
         case .apa: "APA"
@@ -379,7 +381,7 @@ enum CitationWriter {
     private static func name(_ n: CitationRecord.Name, style: CitationFormat) -> String {
         guard let fam = n.family else { return n.literal ?? "" }
         switch style {
-        case .nature: let i = initials(n.given, dots: true, spaced: true); return i.isEmpty ? fam : "\(fam), \(i)"
+        case .nature, .hhmi: let i = initials(n.given, dots: true, spaced: true); return i.isEmpty ? fam : "\(fam), \(i)"
         case .cell: let i = initials(n.given, dots: true, spaced: false); return i.isEmpty ? fam : "\(fam), \(i)"
         case .science: let i = initials(n.given, dots: true, spaced: true); return i.isEmpty ? fam : "\(i) \(fam)"
         case .apa: let i = initials(n.given, dots: true, spaced: true); return i.isEmpty ? fam : "\(fam), \(i)"
@@ -391,7 +393,7 @@ enum CitationWriter {
         let all = names.map { name($0, style: style) }
         guard !all.isEmpty else { return "" }
         switch style {
-        case .nature:   // up to five, then "et al."; "&" before the last
+        case .nature, .hhmi:   // up to five, then "et al."; "&" before the last
             if all.count > 5 { return all[0] + " et al." }
             return all.count == 1 ? all[0] : all.dropLast().joined(separator: ", ") + " & " + all.last!
         case .science:  // up to five, then "et al."
@@ -439,7 +441,7 @@ enum CitationWriter {
         let font = PlatformFont(name: "Times New Roman", size: size) ?? .systemFont(ofSize: size)
         let italic = font.adding(italic: true)
         let bold = font.adding(bold: true)
-        let numbered = style == .nature || style == .science || style == .nlm
+        let numbered = [.nature, .hhmi, .science, .nlm].contains(style)
         // Author–year styles are listed alphabetically; numbered ones in the order given.
         let list = numbered ? records : records.sorted {
             ($0.firstFamily.lowercased(), $0.year ?? 0, $0.title) < ($1.firstFamily.lowercased(), $1.year ?? 0, $1.title)
@@ -468,6 +470,11 @@ enum CitationWriter {
                     if let p = pages(r.page, en: true) { plain(", " + p) }
                 } else if let doiURL { plain(" " + doiURL) }
                 plain(" (\(year)).")
+            case .hhmi:
+                // Nature style without the journal, volume, pages or DOI:
+                // Bezwada, D. et al. Title. (2024).
+                if !authors.isEmpty { plain(authorsDot + " ") }
+                plain(title + ". (\(year)).")
             case .science:
                 // D. Bezwada et al., Title. Nature 633, 923–931 (2024).
                 if !authors.isEmpty { plain(authors + ", ") }
