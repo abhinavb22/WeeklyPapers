@@ -86,8 +86,9 @@ is passed: the check in Preview, the Mac app and Zotero, and a run on a real Win
 - [x] Project in `desktop/` with main, preload and renderer parts, strict TypeScript, linting and tests.
 - [ ] Security defaults: context isolation and sandbox on, no Node in pages, a narrow typed bridge between
       page and system, publisher sites in their own isolated session.
-- [ ] Window, menus, keyboard shortcuts (Ctrl instead of ⌘), light and dark colours from `Palette.swift`.
-- [ ] GitHub Actions builds and tests on Windows and Linux for every push to this branch.
+      (All done except the publisher session, which comes with the built-in browser in step 6.)
+- [x] Window, menus, keyboard shortcuts (Ctrl instead of ⌘), light and dark colours from `Palette.swift`.
+- [x] GitHub Actions builds and tests on Windows and Linux for every push to this branch.
 
 **Done when:** every push produces an app that opens on both systems.
 
