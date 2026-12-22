@@ -20,11 +20,24 @@ app.whenReady().then(() => {
       if (resourceType.endsWith('Frame') && responseHeaders['Content-Type']?.[0]?.includes('pdf')) responseHeaders['content-disposition'] = ['attachment']
       answer({ responseHeaders })
     })
-    const window = new BrowserWindow({ width: 900, height: 700 })
-    await window.loadURL('data:text/html,hello')
-    const view = new WebContentsView({ webPreferences: { session: s, sandbox: true } })
-    window.contentView.addChildView(view)
-    view.setBounds({ x: 0, y: 100, width: 900, height: 600 })
+    const address = `http://127.0.0.1:${server.address().port}/`
+    const start = async () => {
+      const window = new BrowserWindow({ width: 900, height: 700 })
+      await window.loadURL('data:text/html,hello')
+      const view = new WebContentsView({ webPreferences: { session: s, sandbox: true } })
+      window.contentView.addChildView(view)
+      view.setBounds({ x: 0, y: 100, width: 900, height: 600 })
+      await view.webContents.loadURL(address)
+      return { window, view }
+    }
+    const keeper = new BrowserWindow({ width: 500, height: 400 })
+    await keeper.loadURL('data:text/html,keeper')
+    if (!has('once')) {
+      const first = await start()
+      await new Promise((resolve) => { first.window.once('closed', () => { if (!has('leak')) first.view.webContents?.close(); resolve() }); first.window.close() })
+      say('closed the first')
+    }
+    const { window, view } = await start()
     const leave = () => {
       if (!has('attached')) { window.contentView.removeChildView(view); say('removed') }
       if (!has('open')) { view.webContents.close(); say('closed') }
@@ -35,9 +48,8 @@ app.whenReady().then(() => {
       item.setSavePath(join(dir, 'x.pdf'))
       item.once('done', (_, state) => { say('done', state); setTimeout(leave, has('later') ? 2000 : 20) })
     })
-    await view.webContents.loadURL(`http://127.0.0.1:${server.address().port}/`)
     say('loaded')
     void view.webContents.executeJavaScript('document.links[0].click()')
-    setTimeout(() => { say('SURVIVED'); app.exit() }, 6000)
+    setTimeout(() => { say('SURVIVED'); app.exit() }, 2500)
   })
 })
