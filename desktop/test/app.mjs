@@ -13,6 +13,8 @@ import { BACKUP } from './backup.ts'
 import { makePdf } from './makePdf.ts'
 
 const scenario = process.argv[2]
+/** Gives a dying app time to say how it ended before the test does. */
+process.once('uncaughtException', (error) => { console.error(error); setTimeout(() => process.exit(1), 3000) })
 const smoke = ['smoke', 'weekly', 'library', 'reader'].includes(scenario)
 const executablePath = smoke ? process.argv[3] : undefined
 const shots = smoke ? mkdtempSync(join(tmpdir(), 'weekly-papers-')) : process.argv[4]
@@ -320,7 +322,7 @@ if (scenario === 'reader') {
     const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--use-mock-keychain', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${profile}`] })
     // If the app dies, say how.
     app.process().stderr.on('data', (data) => process.stderr.write(`  app: ${data}`))
-    app.process().once('exit', (code, signal) => { if (code || signal) console.log(`the app ended with ${signal ?? code}`) })
+    app.process().once('exit', (code, signal) => console.log(`the app ended with ${signal ?? code}`))
     await app.evaluate(({ app: a }) => {
       for (const event of ['render-process-gone', 'child-process-gone']) a.on(event, (...args) => process.stderr.write(`${event} ${JSON.stringify(args.at(-1))}\n`))
     })

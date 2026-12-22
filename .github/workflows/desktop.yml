@@ -38,6 +38,9 @@ jobs:
       # Ubuntu 24.04 blocks the sandbox of apps without an AppArmor profile.
       - if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Find the Linux crash
+        if: runner.os == 'Linux'
+        run: xvfb-run -a bash test/probe.sh
       - name: Open the packaged app
         run: |
           ${{ matrix.run }} node test/app.mjs smoke "${{ matrix.app }}"
