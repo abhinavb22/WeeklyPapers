@@ -400,9 +400,11 @@ if (scenario === 'reader') {
   const site = (script) => running.app.evaluate(({ webContents }, js) => webContents.getAllWebContents().find((c) => c.getURL().includes('127.0.0.1'))?.executeJavaScript(js), script)
   for (let i = 0; await site('document.links.length').catch(() => 0) !== 1; i++) { assert(i < 40, 'the sign-in page didn’t load'); await reader.waitForTimeout(200) }
   // The page is a view of its own, over the space left for it.
-  const placed = await running.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().flatMap((w) => w.contentView.children).find((v) => v.webContents?.getURL().includes('127.0.0.1')).getBounds())
+  const placed = () => running.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().flatMap((w) => w.contentView.children).find((v) => v.webContents?.getURL().includes('127.0.0.1')).getBounds())
+  // It may load before the window has said where it goes.
+  for (let i = 0; !(await placed()).width; i++) { assert(i < 40, 'the sign-in page was never placed'); await reader.waitForTimeout(100) }
   const space = await reader.locator('#site').boundingBox()
-  assert.deepEqual(placed, { x: Math.round(space.x), y: Math.round(space.y), width: Math.round(space.width), height: Math.round(space.height) })
+  assert.deepEqual(await placed(), { x: Math.round(space.x), y: Math.round(space.y), width: Math.round(space.width), height: Math.round(space.height) })
   // Closing the window takes the page with it.
   await close(running, reader)
   const pages = () => running.app.evaluate(({ webContents }) => webContents.getAllWebContents().filter((c) => c.getURL().includes('127.0.0.1')).length)
