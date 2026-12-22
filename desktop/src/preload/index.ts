@@ -8,7 +8,9 @@ import type { ImportsView, StagedPdf } from '../main/imports'
 import type { PdfAbout } from '../pdf/types'
 import type { NoteSaved, PaperChoice, PaperNote } from '../main/notes'
 import type { ReaderView } from '../main/reader'
-import type { View } from '../main/weekly'
+import type { TopicCount, View } from '../main/weekly'
+import type { Wording } from '../core/email'
+import type { TopicGroup } from '../core/topics'
 import type { CitationFormat } from '../core/citations'
 import type { Person } from '../core/people'
 import type { OrcidSearch } from '../core/peopleSearch'
@@ -121,6 +123,10 @@ const api = {
     follow: (person: Person): Promise<void> => ipcRenderer.invoke('people:follow', person),
     searchOrcid: (person: Person): Promise<OrcidSearch> => ipcRenderer.invoke('people:orcid', person),
     setApiKey: (key: string): Promise<void> => ipcRenderer.invoke('weekly:api-key', key),
+    testApiKey: (key: string): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke('weekly:test-key', key),
+    countTopic: (source: TopicCount, topic: TopicGroup): Promise<number | undefined> => ipcRenderer.invoke('weekly:count-topic', source, topic),
+    previewEmail: (wording: Wording): Promise<{ subject: string; body: string } | undefined> => ipcRenderer.invoke('weekly:preview-email', wording),
+    signIn: (through: 'library' | 'institution'): Promise<void> => ipcRenderer.invoke('weekly:sign-in', through),
     toggleDismissed: (id: string): Promise<void> => ipcRenderer.invoke('weekly:dismiss', id),
     toggleLater: (id: string): Promise<void> => ipcRenderer.invoke('weekly:later', id),
     restore: (id: string): Promise<void> => ipcRenderer.invoke('weekly:restore', id),

@@ -18,7 +18,8 @@ export function pdfURL(p: Paper): string {
 
 const isWeb = (url: string) => /^https?:\/\//i.test(url) && URL.canParse(url)
 
-function proxied(url: string, proxyPrefix: string): string {
+/** Through the library, if there is one. */
+export function proxied(url: string, proxyPrefix: string): string {
   const prefix = proxyPrefix.trim()
   const through = prefix + (/url=|=$/.test(prefix) ? encodeURI(url) : url)
   return prefix && isWeb(through) ? through : url

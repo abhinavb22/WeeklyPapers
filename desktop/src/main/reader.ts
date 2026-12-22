@@ -5,6 +5,7 @@ import { basename, join } from 'node:path'
 import { labelsOf } from '../core/collection'
 import { articleURL, displayJournal, plainTitle, type Paper } from '../core/papers'
 import { browserReason, isNamedAfter, opensInBrowser, pdfRequestURL } from '../core/pdfs'
+import type { Downloads } from './downloads'
 import type { Fetched } from './fetched'
 import { checkPdf, PdfFile } from './files'
 import type { Library } from './library'
@@ -31,7 +32,7 @@ export interface ReaderView {
   problem?: string
 }
 
-export interface ReaderSources { library: Library; fetched: Fetched; publishers: Publishers; proxyPrefix: () => string; typeLabel: (p: Paper) => string }
+export interface ReaderSources { library: Library; fetched: Fetched; downloads: Downloads; publishers: Publishers; proxyPrefix: () => string; typeLabel: (p: Paper) => string }
 
 export class Reader {
   file?: PdfFile
@@ -87,7 +88,7 @@ export class Reader {
   // MARK: Finding the PDF
 
   async start() {
-    const { library, fetched, publishers } = this.sources
+    const { library, fetched, downloads } = this.sources
     const paper = this.paper!
     this.enter({ at: 'loading' })
     const { stage } = this
@@ -95,12 +96,10 @@ export class Reader {
     if (fetched.has(paper)) return this.show(fetched.file(paper))
     if (opensInBrowser(paper)) return this.openInBrowser(browserReason(paper))
     try {
-      const pdf = await publishers.fetchPdf(this.address)
+      const here = await downloads.fetch(paper)
       if (this.window.isDestroyed() || this.stage !== stage) return   // closed, or a PDF was dropped on it
-      if (pdf) {
-        await fetched.add(paper, pdf)
-        this.show(fetched.file(paper))
-      } else if (paper.journal === 'arxiv') this.openInBrowser(browserReason(paper))
+      if (here) this.show(fetched.file(paper))
+      else if (paper.journal === 'arxiv') this.openInBrowser(browserReason(paper))
       else this.signIn()
     } catch (e) {
       if (this.stage === stage) this.enter({ at: 'error', message: (e as Error).message })

@@ -14,12 +14,24 @@ const HOUR = 3_600_000
 /** The preprint servers follow PubMed: all of them search the same "last week". */
 const scheduleKey = (source: string) => ['biorxiv', 'medrxiv', 'arxiv'].includes(source) ? 'pubmed' : source
 
-function defaultSlots(source: string): Slot[] {
+export function defaultSlots(source: string): Slot[] {
   const slots = (...pairs: [number, number][]) => pairs.map(([weekday, hour]) => ({ weekday, hour }))
   if (source === 'nature' || source === 'cell') return slots([4, 12], [4, 18])
   if (source === 'science') return slots([5, 12], [5, 18])
   const id = source as JournalID
   return ISSUE_JOURNALS.includes(id) && JOURNALS[id].weekly ? slots([4, 18], [1, 9]) : slots([1, 9])
+}
+
+/** "Wed 12:00, Wed 18:00" */
+export const describeSlots = (slots: Slot[]) => slots.map((s) => `${weekdayName(s.weekday, 'short')} ${clock(s.hour)}`).join(', ')
+/** 4 January 2026 was a Sunday. */
+export const weekdayName = (weekday: number, length: 'short' | 'long') => new Date(2026, 0, 3 + weekday).toLocaleDateString(undefined, { weekday: length })
+export const clock = (hour: number) => `${String(hour).padStart(2, '0')}:00`
+
+/** With new times for a source. The usual ones aren't kept, as on the Mac. */
+export function withSlots(custom: Schedules, source: string, slots?: Slot[]): Schedules {
+  const { [source]: _, ...others } = custom
+  return slots?.length && describeSlots(slots) !== describeSlots(defaultSlots(source)) ? { ...others, [source]: slots } : others
 }
 
 export function slotsFor(source: string, custom: Schedules = {}): Slot[] {

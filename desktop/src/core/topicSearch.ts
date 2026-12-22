@@ -1,5 +1,6 @@
 // Papers matching a topic's keywords. Ported from PubMedClient in App/Sources.swift and App/ArXiv.swift.
 import { chunks, request, withQuery } from './http'
+import { ALL_JOURNALS_LIMIT } from './importLimits'
 import { JOURNALS } from './journals'
 import type { AuthorName, Paper } from './papers'
 import { isoDay, type DateWindow } from './schedule'
@@ -7,19 +8,30 @@ import { htmlText, uniqueBy, walkXml } from './text'
 
 export const EUROPE_PMC = 'https://www.ebi.ac.uk/europepmc/webservices/rest/search'
 export const ARXIV = 'https://export.arxiv.org/api/query'
-/** A topic searched in every PubMed journal keeps the newest ones only. */
-const ALL_JOURNALS_LIMIT = 100
 
 /** Papers added to PubMed in the window, in the chosen journals (undefined: any journal). */
 export async function searchPubMed(keywords: string[], journals: string[] | undefined, window: DateWindow): Promise<Paper[]> {
-  if (!keywords.length || journals?.length === 0) return []
+  const term = topicTerm(keywords, journals)
+  return term ? fetchDetails(await searchPubMedIds(term, journals ? 200 : ALL_JOURNALS_LIMIT, window)) : []
+}
+
+/** How many papers that search finds, all of them counted. */
+export async function countPubMed(keywords: string[], journals: string[] | undefined, window: DateWindow): Promise<number> {
+  const term = topicTerm(keywords, journals)
+  return term ? Number((await esearch(term, 0, window)).count) : 0
+}
+
+function topicTerm(keywords: string[], journals: string[] | undefined): string | undefined {
+  if (!keywords.length || journals?.length === 0) return undefined
   const words = keywords.map((k) => `${k.includes(' ') && !k.startsWith('"') ? `"${k}"` : k}[tiab]`).join(' OR ')
-  const term = journals ? `(${words}) AND (${journals.map((j) => `"${j}"[ta]`).join(' OR ')})` : `(${words})`
-  return fetchDetails(await searchPubMedIds(term, journals ? 200 : ALL_JOURNALS_LIMIT, window))
+  return journals ? `(${words}) AND (${journals.map((j) => `"${j}"[ta]`).join(' OR ')})` : `(${words})`
 }
 
 /** PMIDs, of papers added in the window if there is one. */
-export async function searchPubMedIds(term: string, limit: number, window?: DateWindow, sort?: 'relevance' | 'pub_date'): Promise<string[]> {
+export const searchPubMedIds = async (term: string, limit: number, window?: DateWindow, sort?: 'relevance' | 'pub_date') =>
+  (await esearch(term, limit, window, sort)).idlist ?? []
+
+async function esearch(term: string, limit: number, window?: DateWindow, sort?: string): Promise<{ count?: string; idlist?: string[] }> {
   // POST: a journal list makes the query too long for a URL.
   const answer = await request('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi', 'PubMed', {
     method: 'POST',
@@ -29,7 +41,7 @@ export async function searchPubMedIds(term: string, limit: number, window?: Date
       ...(window && { mindate: isoDay(window.from, '/'), maxdate: isoDay(window.to, '/'), datetype: 'edat' }),
     }).toString(),
   })
-  return JSON.parse(answer).esearchresult?.idlist ?? []
+  return JSON.parse(answer).esearchresult ?? {}
 }
 
 /** Europe PMC mirrors PubMed and gives the details as JSON. */

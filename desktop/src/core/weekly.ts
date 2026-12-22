@@ -189,6 +189,13 @@ export function makeRows(data: WeeklyData, settings: Settings, triage: Triage, s
   return { weekly: uniqueBy([...current, ...later], (p) => p.id).map(row), collection: newestAdded(shelf.collection).map(row), people: byPeople.map(row) }
 }
 
+/** The rows whose PDFs are fetched without asking: open-access research in Nature's journals, which give them to an app. */
+export function wantedDownloads(rows: Row[], { downloadLevel, downloadSelection: { allThisWeek, topicIDs, people } }: Settings): Row[] {
+  if (downloadLevel !== 'openAccess') return []
+  return rows.filter((r) => r.openAccess && !r.saved && JOURNALS[r.journal].site === 'nature' && (r.type === 'research' || r.type === 'review')
+    && (allThisWeek ? !r.skipped : (people && r.people.length > 0) || r.topics.some((t) => topicIDs.includes(t))))
+}
+
 const SHORT_MONTH = /^(\d+ [A-Z][a-z]{2})[a-z]*( \d{4})$/
 
 export const issueLabel = (issue: Issue) => ({

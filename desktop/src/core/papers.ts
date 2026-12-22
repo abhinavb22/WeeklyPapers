@@ -206,10 +206,3 @@ export function shortDate(iso: string): string {
 
 /** Where the DOI button goes. */
 export const doiURL = (p: Paper) => doiOf(p) ? `https://doi.org/${encodeURI(doiOf(p)).replaceAll('#', '%23').replaceAll('?', '%3F')}` : articleURL(p)
-
-/** A draft in the mail app, as in EmailTemplate (App/EmailPaper.swift). A mail link can't carry the PDF. */
-export function emailURL(p: Paper): string {
-  const title = plainTitle(p)
-  const body = [title, '', [displayJournal(p), shortDate(p.date)].filter(Boolean).join(' · '), doiURL(p)].join('\r\n')
-  return `mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`
-}

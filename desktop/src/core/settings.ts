@@ -1,4 +1,5 @@
 import type { CitationFormat } from './citations'
+import { DEFAULT_BODY, DEFAULT_SUBJECT } from './email'
 import { FLAGSHIP, PUBMED_JOURNALS, type JournalID } from './journals'
 import { CONTENT_TYPES, type ContentType, type Field } from './papers'
 import type { PeopleRange, Person } from './people'
@@ -28,6 +29,12 @@ export interface Settings {
   /** By DOI, or by id for papers without one. */
   typeOverrides: Record<string, ContentType>
   updateSchedules: Schedules
+  /** Which PDFs are fetched without asking: open-access ones, or none. */
+  downloadLevel: 'openAccess' | 'none'
+  downloadSelection: PaperSelection
+  /** What "Email" writes, with fields such as {title}. */
+  emailSubject: string
+  emailBody: string
   titleFont: TitleFont
   /** The library's, e.g. "https://login.ezproxy.myschool.edu/login?url=". */
   proxyPrefix: string
@@ -36,6 +43,9 @@ export interface Settings {
   /** Last chosen when exporting. */
   citationFormat: CitationFormat
 }
+
+/** Everything this week, or only some topics and the people followed. */
+export interface PaperSelection { allThisWeek: boolean; topicIDs: string[]; people?: boolean }
 
 export type TitleFont = 'newYork' | 'charter' | 'iowan' | 'georgia' | 'baskerville'
 
@@ -54,6 +64,8 @@ export const defaultSettings = (): Settings => ({
   people: [], peopleRange: 'everything', peopleChosenJournalsOnly: false, peopleOpenAlex: false,
   typeOverrides: {},
   updateSchedules: {},
+  downloadLevel: 'openAccess', downloadSelection: { allThisWeek: true, topicIDs: [] },
+  emailSubject: DEFAULT_SUBJECT, emailBody: DEFAULT_BODY,
   titleFont: 'charter',
   proxyPrefix: '',
   defaultCitationStyle: 'nature',

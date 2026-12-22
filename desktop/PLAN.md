@@ -134,7 +134,11 @@ this app could delete a PDF the Mac has since kept. Tested with a copy of a real
 - [x] Sidebar, Weekly and per-journal lists, paper rows, type and topic filters, search.
 - [x] Dismissed and Come back later piles, reassigning types.
 - [x] Collections with label picker and filters, My reading list.
-- [ ] Settings: Data, Downloads, Filters, Appearance. (Done except automatic downloads and update times.)
+- [x] Settings: Data, Downloads, Filters, Appearance, Email. Automatic downloads are on at first, as on the Mac: open-access research in
+      Nature's journals, one at a time, into the app's own folder. A failed one is tried again after an hour.
+- [x] Test for the Springer Nature key and for topics (last week's papers per source). Topics are counted when Test is clicked, not
+      while typing as on the Mac.
+- [x] Save File in a paper's menu. It opens the reader when the site wants a sign-in or the user's own browser.
 - [ ] Keyboard use, screen-reader names and 100–200% display scaling.
 
 **Done when:** a week's triage can be done from start to finish without the Mac app.
@@ -143,7 +147,7 @@ this app could delete a PDF the Mac has since kept. Tested with a copy of a real
 - [x] Turn the prototype into the full reader: zoom, fit, last page, find, page and column view.
 - [x] Highlight, underline, comment, erase, colours, undo and redo, comments pane, all-marks panel.
 - [x] Save file, Save a Copy, drop a PDF on the window.
-- [x] Nature sign-in and library proxy in the built-in browser, with the session kept securely.
+- [x] Nature sign-in and library proxy in the built-in browser, with the session kept securely. Settings ▸ Downloads can sign in beforehand.
 - [x] Science, Cell, PubMed and bioRxiv in the user's own browser, with the 5-minute Downloads watch.
 - [ ] Sign in through a real university library, and download a real Science paper.
 
@@ -214,11 +218,11 @@ Ordered by how much they are likely to be missed.
     pages on this computer or the local network are never fetched. The Mac widget's links are understood as well.
     `npm run extension` packs it for Chrome and Firefox (see `STORE.md`); links on Linux need the `.deb`.
     Still to do: publish both, and try Firefox and the `.deb` on real computers.
-14. [ ] **Supplementary files** and the dropped-files sheet.
+14. [ ] **Supplementary files**, dropping files on a paper's row, the dropped-files sheet and Manage Files.
 15. [ ] **Several PDF panes**, layouts, pop-out PDF and detached notes.
 16. [ ] **Export**: ZIP exports, notes as PDF, Add Notes to Paper.
-17. [ ] **Cell full issues**. Emailing a paper works from its row (link only; mail links can't carry attachments);
-    choosing the wording, as in the Mac app's Settings ▸ Email, is still to do.
+17. [ ] **Cell full issues**. Emailing a paper works from its row, with the wording chosen in Settings ▸ Email (link only; mail
+    links can't carry attachments, and on Windows a long abstract is cut short, as longer links don't open).
 18. [ ] **Backup and restore**. The Mac's `backup.plist` is a binary property list: read it, but don't overwrite it.
 19. [ ] **Quick start, page tours and Guide**, reworded for Windows and Linux.
 20. [ ] **Label folders** as Windows shortcuts or Linux links, only if risk 3 has a safe answer.
@@ -238,7 +242,7 @@ Ordered by how much they are likely to be missed.
 `npm run dev` in `desktop/` opens the weekly window; `npm run package:local` makes an app called WeeklyPapers-electron
 in `dist/local/`, to tell it from the Mac app. Titles open the reader, which finds or
 fetches the PDF. Notes open beside the PDF and on the Notes page. Next: sync with Macs
-(step 8), and what's left of step 5.
+(step 8), and what's left of step 5 (keyboard, screen readers and scaling).
 
 ## Decisions for the owner
 

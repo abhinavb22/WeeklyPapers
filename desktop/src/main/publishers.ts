@@ -1,6 +1,6 @@
 // The publishers' sites: fetching PDFs, and the built-in browser for signing in. Its cookies are kept in memory and, like
 // App/SessionKeeper.swift, saved encrypted, because library sign-ins mostly use cookies a browser forgets when it quits.
-import { app, session, WebContentsView, type Cookie, type Session, type WebContents } from 'electron'
+import { app, BrowserWindow, session, WebContentsView, type Cookie, type Session, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { isPdf } from './files'
@@ -18,6 +18,7 @@ export class Publishers {
   private session: Session
   private restored: Promise<void>
   private timer?: NodeJS.Timeout
+  private signInWindow?: BrowserWindow
   /** Sign-in pages waiting for their PDF. */
   private waiting = new Map<WebContents, (path: string) => void>()
 
@@ -95,17 +96,35 @@ export class Publishers {
 
   /** A page to sign in on. The PDF it leads to is saved instead of shown. */
   signIn(url: string, arrived: (path: string) => void, failed: (reason: string) => void): WebContentsView {
-    const view = new WebContentsView({ webPreferences: { session: this.session, sandbox: true, contextIsolation: true, nodeIntegration: false } })
+    const view = new WebContentsView({ webPreferences: this.preferences })
     view.setBackgroundColor('#ffffff')
     const { webContents } = view
+    this.waiting.set(webContents, arrived)
+    webContents.once('destroyed', () => this.waiting.delete(webContents))
+    this.browse(webContents, url, failed)
+    return view
+  }
+
+  private get preferences() { return { session: this.session, sandbox: true, contextIsolation: true, nodeIntegration: false } }
+
+  /** Signing in before any paper needs it. Nothing is downloaded here. */
+  openSignIn(url: string, failed: (window: BrowserWindow, reason: string) => void) {
+    this.signInWindow?.close()
+    const window = this.signInWindow = new BrowserWindow({ width: 900, height: 760, title: 'Sign In', backgroundColor: '#ffffff', autoHideMenuBar: true, webPreferences: this.preferences })
+    const { webContents } = window
+    // The title says which site it really is, whatever the page calls itself.
+    window.on('page-title-updated', (event) => event.preventDefault())
+    webContents.on('did-navigate', (_, address) => window.setTitle(`Sign In: ${new URL(address).host}. Close this window when you’re done.`))
+    window.on('closed', () => { if (this.signInWindow === window) this.signInWindow = undefined })
+    this.browse(webContents, url, (reason) => failed(window, reason))
+  }
+
+  private browse(webContents: WebContents, url: string, failed: (reason: string) => void) {
     const isWeb = (link: string) => /^https?:/i.test(link)
     const load = (link: string) => webContents.loadURL(link).catch(() => {})   // did-fail-load tells
     webContents.setWindowOpenHandler(({ url: link }) => { if (isWeb(link)) void load(link); return { action: 'deny' } })
     webContents.on('will-navigate', (event) => { if (!isWeb(event.url)) event.preventDefault() })
     webContents.on('did-fail-load', (_, code, description, _url, isMainFrame) => { if (isMainFrame && code !== ABORTED) failed(description) })
-    this.waiting.set(webContents, arrived)
-    webContents.once('destroyed', () => this.waiting.delete(webContents))
     void load(url)
-    return view
   }
 }

@@ -1,15 +1,19 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { JOURNAL_FIELDS, JOURNALS, PUBMED_GROUPS } from '../core/journals'
+import { DEFAULT_BODY, DEFAULT_SUBJECT, EMAIL_FIELDS } from '../core/email'
+import { ALL_JOURNALS_LIMIT } from '../core/importLimits'
+import { ISSUE_JOURNALS, JOURNAL_FIELDS, JOURNALS, PUBMED_GROUPS } from '../core/journals'
 import { FIELD_IDS, FIELDS } from '../core/papers'
 import { PROXIES } from '../core/proxies'
-import { newId, type Settings, type TitleFont } from '../core/settings'
-import type { TopicGroup } from '../core/topics'
-import type { View } from '../main/weekly'
+import { clock, defaultSlots, describeSlots, slotsFor, weekdayName, withSlots, type Slot } from '../core/schedule'
+import { newId, type PaperSelection, type Settings, type TitleFont } from '../core/settings'
+import { termsOf, type TopicGroup } from '../core/topics'
+import { usesSource } from '../core/weekly'
+import type { TopicCount, View } from '../main/weekly'
 import { Icon, type IconName } from './Icon'
 import { PeopleSettings } from './PeopleSettings'
 
-const TABS = { folder: 'Folder', downloads: 'Downloads', journals: 'Journals', topics: 'Topics', filters: 'Filters', pubmed: 'PubMed journals', people: 'People', browser: 'Browser', appearance: 'Appearance' }
-const TAB_ICONS: Record<keyof typeof TABS, IconName> = { folder: 'folder', downloads: 'save', journals: 'book', topics: 'number', filters: 'filter', pubmed: 'books', people: 'people', browser: 'browser', appearance: 'text' }
+const TABS = { folder: 'Folder', downloads: 'Downloads', journals: 'Journals', topics: 'Topics', filters: 'Filters', pubmed: 'PubMed journals', people: 'People', email: 'Email', browser: 'Browser', appearance: 'Appearance' }
+const TAB_ICONS: Record<keyof typeof TABS, IconName> = { folder: 'folder', downloads: 'save', journals: 'book', topics: 'number', filters: 'filter', pubmed: 'books', people: 'people', email: 'envelope', browser: 'browser', appearance: 'text' }
 export type SettingsTab = keyof typeof TABS
 const change = (settings: Partial<Settings>) => void window.api.weekly.change(settings)
 
@@ -29,6 +33,7 @@ export function SettingsDialog({ view, tab, show, close }: { view: View; tab: Se
     filters: <Filters settings={settings} />,
     pubmed: <PubMedJournals settings={settings} />,
     people: <PeopleSettings settings={settings} />,
+    email: <Email settings={settings} />,
     browser: <Browser />,
     appearance: <Appearance settings={settings} />,
   }
@@ -85,10 +90,37 @@ function Downloads({ view: { settings, signedIn } }: { view: View }) {
       </label>
       {chosen === 'other' && <ProxyPrefix prefix={settings.proxyPrefix} />}
       <p>{signedIn ? `Sign-ins on publishers’ and library pages are kept, last on ${new Date(signedIn).toLocaleString()}.` : 'Not signed in. You’re asked to when a paper needs it.'}</p>
-      {signedIn && <button onClick={() => window.api.weekly.forgetSignIn()}>Forget Sign-In</button>}
+      <div className="line">
+        {settings.proxyPrefix.trim() && <button onClick={() => window.api.weekly.signIn('library')}>Sign In to Your Library…</button>}
+        <button title="Signs in to Nature’s journals through your institution" onClick={() => window.api.weekly.signIn('institution')}>Find My Institution…</button>
+        {signedIn && <button onClick={() => window.api.weekly.forgetSignIn()}>Forget Sign-In</button>}
+      </div>
+      <h3>Automatic downloads</h3>
+      {([['openAccess', 'Open-access papers automatically'], ['none', 'Only papers I open or save']] as const).map(([level, title]) => (
+        <label className="check" key={level}>
+          <input type="radio" name="download-level" checked={settings.downloadLevel === level} onChange={() => change({ downloadLevel: level })} /> {title}
+        </label>
+      ))}
+      <p>Research and reviews in Nature’s journals. Other sites don’t give PDFs to an app.</p>
+      {settings.downloadLevel === 'openAccess' && <WhichPapers settings={settings} />}
       <h3>PDFs you haven’t saved</h3>
       <p>Papers you open are kept in the app for 30 days, with your marks. Click Save File in the reader to keep one in your folder.</p>
     </>
+  )
+}
+
+function WhichPapers({ settings: { downloadSelection: selection, topics } }: { settings: Settings }) {
+  const set = (edits: Partial<PaperSelection>) => change({ downloadSelection: { ...selection, ...edits } })
+  return (
+    <fieldset>
+      <legend>Which papers</legend>
+      <Check label="Everything this week (after the filters)" on={selection.allThisWeek} set={(allThisWeek) => set({ allThisWeek })} />
+      {!selection.allThisWeek && <>
+        <Check label="By people you follow" on={selection.people === true} set={(people) => set({ people })} />
+        {topics.map((t) => <Check key={t.id} label={t.name} on={selection.topicIDs.includes(t.id)} set={(on) => set({ topicIDs: included(selection.topicIDs, t.id, on) })} />)}
+        {!selection.people && !topics.some((t) => selection.topicIDs.includes(t.id)) && <p>Nothing is ticked, so nothing is downloaded.</p>}
+      </>}
+    </fieldset>
   )
 }
 
@@ -99,6 +131,7 @@ function ProxyPrefix({ prefix }: { prefix: string }) {
 
 function Journals({ view: { settings, apiKey } }: { view: View }) {
   const [key, setKey] = useState('')
+  const [test, setTest] = useState<{ ok: boolean; message: string } | 'running'>()
   const save = () => { void window.api.weekly.setApiKey(key); setKey('') }
   return (
     <>
@@ -122,12 +155,48 @@ function Journals({ view: { settings, apiKey } }: { view: View }) {
       <h3>Springer Nature API key</h3>
       <p>Nature’s abstracts need a free key. <button className="link" onClick={() => window.api.weekly.openSpringerSite()}>Get a key…</button></p>
       <form className="line" onSubmit={(e) => { e.preventDefault(); save() }}>
-        <input type="password" aria-label="Springer Nature API key" autoComplete="off" placeholder={apiKey.set ? 'A key is saved' : 'Paste your key'} value={key} onChange={(e) => setKey(e.target.value)} />
+        <input type="password" aria-label="Springer Nature API key" autoComplete="off" placeholder={apiKey.set ? 'A key is saved' : 'Paste your key'} value={key} onChange={(e) => { setKey(e.target.value); setTest(undefined) }} />
         <button disabled={!key.trim()}>Save</button>
+        <button type="button" disabled={test === 'running' || (!key.trim() && !apiKey.set)} onClick={() => { setTest('running'); void window.api.weekly.testApiKey(key).then(setTest) }}>Test</button>
         {apiKey.set && <button type="button" onClick={() => window.api.weekly.setApiKey('')}>Remove</button>}
       </form>
+      {test && <p role="status" className={test === 'running' ? undefined : test.ok ? 'good' : 'bad'}>{test === 'running' ? 'Testing…' : test.message}</p>}
       {apiKey.temporary && <p>This computer has no keyring to protect the key, so it’s kept only until you quit.</p>}
+      <h3>Update times</h3>
+      <p>When new papers are looked for while the app is open. Times missed are caught up when you open it.</p>
+      {ISSUE_JOURNALS.filter((j) => settings.enabledJournals.includes(j)).map((j) => <Times key={j} source={j} name={JOURNALS[j].name} settings={settings} />)}
+      {(settings.pubmedEnabled || settings.biorxivEnabled || settings.medrxivEnabled || settings.arxivEnabled) && <Times source="pubmed" name="PubMed and preprints" settings={settings} />}
+      <Times source="people" name="People" settings={settings} />
     </>
+  )
+}
+
+/** When a source is checked: a day and hour each. */
+function Times({ source, name, settings: { updateSchedules } }: { source: string; name: string; settings: Settings }) {
+  const slots = slotsFor(source, updateSchedules)
+  const set = (list?: Slot[]) => change({ updateSchedules: withSlots(updateSchedules, source, list) })
+  const edit = (i: number, edits: Partial<Slot>) => set(slots.map((s, at) => at === i ? { ...s, ...edits } : s))
+  return (
+    <div className="times" role="group" aria-label={`Update times for ${name}`}>
+      <span className="name">{name}</span>
+      <div>
+        {slots.map((slot, i) => (
+          <div className="line" key={i}>
+            <select aria-label="Day" value={slot.weekday} onChange={(e) => edit(i, { weekday: Number(e.target.value) })}>
+              {[1, 2, 3, 4, 5, 6, 7].map((d) => <option key={d} value={d}>{weekdayName(d, 'long')}</option>)}
+            </select>
+            <select aria-label="Time" value={slot.hour} onChange={(e) => edit(i, { hour: Number(e.target.value) })}>
+              {Array.from({ length: 24 }, (_, hour) => <option key={hour} value={hour}>{clock(hour)}</option>)}
+            </select>
+            <button className="link" aria-label="Remove this time" title="Remove this time" disabled={slots.length === 1} onClick={() => set(slots.filter((_, at) => at !== i))}><Icon name="minus" /></button>
+          </div>
+        ))}
+        <div className="line">
+          <button className="link" disabled={slots.length >= 7} onClick={() => set([...slots, slots.at(-1)!])}><Icon name="plus" />Add a time</button>
+          {updateSchedules[source] && <button className="link" title={`Back to ${describeSlots(defaultSlots(source))}`} onClick={() => set()}>Default</button>}
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -150,7 +219,7 @@ function Topics({ settings }: { settings: Settings }) {
     <>
       <p>Papers matching a topic’s keywords are tagged, and PubMed and the preprint servers are searched for them. Separate keywords with commas; end one with * to match any ending.</p>
       {settings.topics.map((t) => (
-        <Topic key={t.id} topic={t}
+        <Topic key={t.id} topic={t} settings={settings}
           edit={(edits) => set(topics.current.map((o) => o.id === t.id ? { ...o, ...edits } : o))}
           remove={() => set(topics.current.filter((o) => o.id !== t.id))} />
       ))}
@@ -159,7 +228,7 @@ function Topics({ settings }: { settings: Settings }) {
   )
 }
 
-function Topic({ topic, edit, remove }: { topic: TopicGroup; edit: (edits: Partial<TopicGroup>) => void; remove: () => void }) {
+function Topic({ topic, settings, edit, remove }: { topic: TopicGroup; settings: Settings; edit: (edits: Partial<TopicGroup>) => void; remove: () => void }) {
   const name = useDraft(topic.name, (value) => edit({ name: value.trim() || topic.name }))
   const keywords = useDraft(topic.keywords, (value) => edit({ keywords: value }))
   return (
@@ -176,7 +245,41 @@ function Topic({ topic, edit, remove }: { topic: TopicGroup; edit: (edits: Parti
         <Check label="medRxiv" on={topic.includeMedRxiv !== false} set={(includeMedRxiv) => edit({ includeMedRxiv })} />
         <Check label="arXiv" on={topic.includeArXiv !== false} set={(includeArXiv) => edit({ includeArXiv })} />
       </div>
+      <TopicTest topic={{ ...topic, keywords: keywords.value }} settings={settings} />
     </fieldset>
+  )
+}
+
+/** Counts last week's papers in each source ticked, with a hint when PubMed brings too many or very few. */
+function TopicTest({ topic, settings }: { topic: TopicGroup; settings: Settings }) {
+  /** Missing: still coming. null: the source didn't answer. */
+  const [counts, setCounts] = useState<Partial<Record<TopicCount, number | null>>>()
+  const [tested, setTested] = useState('')
+  const run = useRef(0)
+  const pubmed = usesSource(settings, 'pubmed', topic)
+  const preprints = (['biorxiv', 'medrxiv', 'arxiv'] as const).filter((s) => usesSource(settings, s, topic))
+  const sources: TopicCount[] = [...(pubmed ? ['pubmedSelect', 'pubmedAll'] as const : []), ...preprints]
+  // Counts for other keywords or journals would mislead.
+  const about = JSON.stringify([topic.keywords, sources, settings.pubmedJournalsOff, settings.customPubmedJournals])
+  const shown = tested === about ? counts : undefined
+  const test = () => {
+    const mine = ++run.current
+    setTested(about)
+    setCounts({})
+    for (const source of sources) void window.api.weekly.countTopic(source, topic).then((n) => { if (run.current === mine) setCounts((c) => ({ ...c, [source]: n ?? null })) })
+  }
+  const n = (source: TopicCount) => { const count = shown?.[source]; return count === undefined ? '…' : count === null ? 'no answer' : count.toLocaleString() }
+  const select = shown?.pubmedSelect, all = shown?.pubmedAll
+  const hint = typeof all !== 'number' || !pubmed ? undefined
+    : topic.restrictPubMed === false ? all > ALL_JOURNALS_LIMIT && `Over ${ALL_JOURNALS_LIMIT} PubMed papers a week; only the newest ${ALL_JOURNALS_LIMIT} are kept. Try only the chosen journals.`
+    : typeof select === 'number' && select <= 3 && all > select && all <= ALL_JOURNALS_LIMIT && `Rare in your chosen journals. Untick “only chosen journals” to get all ${all}.`
+  const testing = shown !== undefined && sources.some((s) => shown[s] === undefined)
+  return (
+    <div className="line">
+      <button title="Count last week’s papers for these keywords in each source" disabled={testing || !sources.length || !termsOf(topic).length} onClick={test}>Test</button>
+      {shown && <span className="quiet" role="status">Last week: {[...(pubmed ? [`PubMed ${n('pubmedSelect')} in chosen journals, ${n('pubmedAll')} in all`] : []), ...preprints.map((s) => `${JOURNALS[s].name} ${n(s)}`)].join(' · ')}</span>}
+      {hint && <span className="quiet hint">{hint}</span>}
+    </div>
   )
 }
 
@@ -212,7 +315,7 @@ function PubMedJournals({ settings }: { settings: Settings }) {
   }
   return (
     <>
-      <p>PubMed is searched for your topics in these journals. Changes count from the next check on Sunday.</p>
+      <p>PubMed is searched for your topics in these journals. Changes count from the next check.</p>
       <h3>Your own</h3>
       {custom.map((j) => <div className="line" key={j}>{j} <button onClick={() => change({ customPubmedJournals: custom.filter((c) => c !== j) })}>Remove</button></div>)}
       <form className="line" onSubmit={(e) => { e.preventDefault(); add() }}>
@@ -227,6 +330,45 @@ function PubMedJournals({ settings }: { settings: Settings }) {
           </div>
         </fieldset>
       ))}
+    </>
+  )
+}
+
+function Email({ settings }: { settings: Settings }) {
+  const subject = useDraft(settings.emailSubject, (emailSubject) => change({ emailSubject }))
+  const body = useDraft(settings.emailBody, (emailBody) => change({ emailBody }))
+  const [preview, setPreview] = useState<{ subject: string; body: string }>()
+  useEffect(() => {
+    let latest = true
+    void window.api.weekly.previewEmail({ emailSubject: subject.value, emailBody: body.value }).then((p) => { if (latest) setPreview(p) })
+    return () => { latest = false }
+  }, [subject.value, body.value])
+  const setBoth = (emailSubject: string, emailBody: string) => {
+    subject.onChange({ target: { value: emailSubject } })
+    body.onChange({ target: { value: emailBody } })
+    change({ emailSubject, emailBody })
+  }
+  /** At the end, on its own word or line. */
+  const withField = (text: string, field: string, separator: string) => `${text}${!text || text.endsWith(separator) ? '' : separator}{${field}}`
+  const insert = (label: string, add: (field: string) => void) => (
+    <select aria-label={label} value="" onChange={(e) => add(e.target.value)}>
+      <option value="" disabled>Insert field</option>
+      {EMAIL_FIELDS.map((f) => <option key={f} value={f.toLowerCase()}>{f[0].toUpperCase() + f.slice(1)}</option>)}
+    </select>
+  )
+  return (
+    <>
+      <p>What the envelope button writes. The words in braces are filled in from the paper; ones it doesn’t have are left out. You add who it’s for and send it yourself.</p>
+      <h3>Subject</h3>
+      <div className="line"><input id="email-subject" aria-label="Subject" {...subject} />{insert('Insert a field in the subject', (f) => setBoth(withField(subject.value, f, ' '), body.value))}</div>
+      <h3>Body</h3>
+      <textarea id="email-body" aria-label="Body" rows={6} {...body} />
+      <div className="line">
+        {insert('Insert a field in the body', (f) => setBoth(subject.value, withField(body.value, f, '\n')))}
+        <button disabled={subject.value === DEFAULT_SUBJECT && body.value === DEFAULT_BODY} onClick={() => setBoth(DEFAULT_SUBJECT, DEFAULT_BODY)}>Restore Defaults</button>
+      </div>
+      <h3>Preview</h3>
+      {preview ? <div className="email-preview"><b>{preview.subject}</b><div>{preview.body}</div></div> : <p>A preview appears once this week’s papers have loaded.</p>}
     </>
   )
 }

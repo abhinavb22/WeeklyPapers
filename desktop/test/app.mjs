@@ -8,7 +8,7 @@
 // node test/app.mjs notes [executable] writes notes in the reader and on the Notes page.
 // node test/app.mjs smoke [executable] makes its own PDF and can test the packaged app.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -205,6 +205,24 @@ if (scenario === 'weekly') {
   await page.click('nav button:has-text("Settings")')
   await page.click('[role=tab]:has-text("Topics")')
   await page.fill('[aria-label="Topic name"]', 'Metals')
+  await page.screenshot({ path: `${shots}/settings-topics.png` })
+  await page.click('[role=tab]:has-text("Journals")')
+  const science = page.locator('[aria-label="Update times for Science"]')
+  await science.locator('button:has-text("Add a time")').click()
+  await science.locator('[aria-label=Day]').nth(2).selectOption('2')
+  await science.locator('button:has-text("Default")').waitFor()
+  await science.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: `${shots}/settings-times.png` })
+  await page.click('[role=tab]:has-text("Email")')
+  await page.fill('#email-body', 'Look: {title}')
+  await page.selectOption('[aria-label="Insert a field in the body"]', 'journal')
+  await page.waitForFunction(() => document.querySelector('.email-preview > div')?.textContent === 'Look: Copper in cells\nScience')
+  await page.screenshot({ path: `${shots}/settings-email.png` })
+  await page.click('[role=tab]:has-text("Downloads")')
+  await page.click('label:has-text("Everything this week") input')
+  await page.click('label:has-text("Metals") input')
+  await page.waitForSelector('label:has-text("Metals") input:checked')
+  await page.screenshot({ path: `${shots}/settings-downloads.png` })
   await page.click('#settings button:has-text("Done")')
   await page.waitForSelector('.chip:has-text("Metals")')
   const quit = async () => {
@@ -216,7 +234,12 @@ if (scenario === 'weekly') {
   await quit()
   assert.deepEqual(read('triage.json').dismissed, ['science.b'])
   assert.equal(read('triage.json').later[0].title, 'Copper in cells')
-  assert.equal(read('settings.json').fromANewerVersion, 1)
+  const kept = read('settings.json')
+  assert.equal(kept.fromANewerVersion, 1)
+  assert.deepEqual(kept.updateSchedules, { science: [{ weekday: 5, hour: 12 }, { weekday: 5, hour: 18 }, { weekday: 2, hour: 18 }] })
+  assert.equal(kept.emailBody, 'Look: {title}\n{journal}')
+  assert.deepEqual(kept.downloadSelection, { allThisWeek: false, topicIDs: ['T1'] })
+  console.log(`  pictures in ${shots}`)
   ;({ app, page } = await open())
   await shows(page, 'Dismissed', 1)
   await page.click('[data-id="science.b"] [aria-label="Bring back"]')
@@ -598,6 +621,12 @@ if (scenario === 'reader') {
   }
 
   let running = await open()
+  // Signing in can be done beforehand. The window names the site it's on.
+  await running.page.evaluate(() => window.api.weekly.signIn('library'))
+  const signIn = () => running.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getTitle().startsWith('Sign In: 127.0.0.1'))?.webContents.getURL())
+  for (let i = 0; !await signIn(); i++) { assert(i < 40, 'the sign-in window didn’t load'); await running.page.waitForTimeout(100) }
+  assert.match(await signIn(), /login\?url=https:\/\/www\.nature\.com\/nature$/)
+  await running.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().find((w) => w.getTitle().startsWith('Sign In')).close() })
   let reader = await read(running, 's41567-one')
   await reader.waitForSelector('#site')
   const site = (script) => running.app.evaluate(({ webContents }, js) => webContents.getAllWebContents().find((c) => c.getURL().includes('127.0.0.1'))?.executeJavaScript(js), script)
@@ -711,7 +740,19 @@ if (scenario === 'reader') {
   await close(running, reader)
   reader = await read(running, 's41567-three')
   if (process.platform === 'linux') await reader.waitForSelector('#site, canvas')
-  else await drawn(reader)
+  else {
+    await drawn(reader)
+    await close(running, reader)
+    // Save File in a paper's menu fetches the PDF and saves it, without opening the reader.
+    rmSync(join(profile, 'Fetched PDFs', 'Lovelace_2026_Nat-Phys_Library-two.pdf'))
+    await running.app.evaluate(({ Menu }) => { Menu.prototype.popup = function () { globalThis.menu = this } })
+    await running.page.evaluate(() => window.api.weekly.menu('s41567-two'))
+    const windows = running.app.windows().length
+    await running.app.evaluate(() => { globalThis.menu.items.find((i) => i.label === 'Save File').click() })
+    for (let i = 0; !readdirSync(join(folder, 'Papers')).length; i++) { assert(i < 40, 'the PDF wasn’t saved'); await running.page.waitForTimeout(100) }
+    assert.deepEqual(readdirSync(join(folder, 'Papers')), ['Lovelace_2026_Nat-Phys_Library-two.pdf'])
+    assert.equal(running.app.windows().length, windows)
+  }
   await quit(running)
   server.close()
   console.log(`signed in, found, marked, undid, saved, picked up a download and remembered (${shots})`)

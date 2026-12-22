@@ -93,6 +93,7 @@ export function App() {
           </div>
           <span className="spring" />
           {current === 'readingList' && <LabelChoice labels={readingLabels} chosen={readingOnly} choose={setReadingLabel} />}
+          {view.downloading ? <span className="quiet" role="status">Fetching {view.downloading} open-access {view.downloading === 1 ? 'PDF' : 'PDFs'}…</span> : null}
           <div className="tools">
             <button id="refresh" aria-label="Refresh" aria-busy={view.refreshing} disabled={view.refreshing} onClick={() => weekly.refresh()}
               title={`Check for new issues and papers${view.lastRefresh ? ` (last checked ${new Date(view.lastRefresh).toLocaleString()})` : ''}`}><Icon name="refresh" /></button>

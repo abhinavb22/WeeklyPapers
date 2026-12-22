@@ -2,14 +2,15 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { addFeed, fetchCurrentIssue, makeIssue, parseTocFeed, type CrossrefItem } from '../src/core/crossref'
 import { openAlexInfo, parseSpringer } from '../src/core/details'
 import { setFetch } from '../src/core/http'
-import { articleURL, classify, emailURL, suggestedFileName, type Paper } from '../src/core/papers'
+import { emailURL, writeEmail } from '../src/core/email'
+import { articleURL, classify, suggestedFileName, type Paper } from '../src/core/papers'
 import { isNamedAfter, opensInBrowser, pdfRequestURL } from '../src/core/pdfs'
-import { isDue, lastSlot, lastWeek, isoDay, type FetchLog } from '../src/core/schedule'
-import { defaultSettings } from '../src/core/settings'
+import { defaultSlots, isDue, lastSlot, lastWeek, isoDay, slotsFor, withSlots, type FetchLog } from '../src/core/schedule'
+import { defaultSettings, type Settings } from '../src/core/settings'
 import { htmlText } from '../src/core/text'
-import { paperFromEuropePMC, parseArXiv, searchPubMed } from '../src/core/topicSearch'
+import { countPubMed, paperFromEuropePMC, parseArXiv, searchPubMed } from '../src/core/topicSearch'
 import { topicMatches } from '../src/core/topics'
-import { emptyData, makeRows } from '../src/core/weekly'
+import { emptyData, makeRows, wantedDownloads } from '../src/core/weekly'
 import { emptyCollection } from '../src/core/collection'
 
 afterEach(() => setFetch((url, init) => fetch(url, init)))
@@ -85,6 +86,15 @@ describe('other sources', () => {
     expect([sent.get('mindate'), sent.get('maxdate')]).toEqual(['2026/01/04', '2026/01/10'])
   })
 
+  it('counts a topic’s PubMed papers without fetching them', async () => {
+    const asked: string[] = []
+    setFetch(async (url, init) => { asked.push(new URLSearchParams(String(init!.body)).get('retmax')!); expect(url).toContain('esearch'); return Response.json({ esearchresult: { count: '1234', idlist: [] } }) })
+    const week = { from: new Date(2026, 0, 4), to: new Date(2026, 0, 10) }
+    expect(await countPubMed(['copper'], undefined, week)).toBe(1234)
+    expect(await countPubMed(['copper'], [], week)).toBe(0)
+    expect(asked).toEqual(['0'])
+  })
+
   it('reads arXiv’s feed', () => {
     const [found, ...others] = parseArXiv(`<?xml version="1.0"?><feed><title>Search</title><entry><id>http://arxiv.org/abs/hep-th/0601001v2</id><published>2026-01-03T00:00:00Z</published>
       <title>A &lt; B\n  again</title><summary> Some\n text </summary><author><name>Ada B. Lovelace</name></author><arxiv:primary_category term="q-bio.SC"/></entry></feed>`)
@@ -147,6 +157,14 @@ describe('schedule', () => {
     expect([isoDay(week.from), isoDay(week.to)]).toEqual(['2026-12-06', '2026-12-12'])
   })
 
+  it('keeps only times that differ from the usual ones', () => {
+    const mine = withSlots({}, 'pubmed', [{ weekday: 2, hour: 7 }])
+    expect(slotsFor('biorxiv', mine)).toEqual([{ weekday: 2, hour: 7 }])
+    expect(lastSlot('pubmed', wednesday, mine)).toEqual(new Date(2026, 11, 14, 7))
+    expect(withSlots(mine, 'pubmed', defaultSlots('pubmed'))).toEqual({})
+    expect(withSlots(mine, 'pubmed')).toEqual({})
+  })
+
   it('waits an hour after a failure', () => {
     const log = (attempted?: number): FetchLog => ({ fetched: { nature: +new Date(2026, 11, 16, 11) }, attempted: attempted ? { nature: attempted } : {} })
     expect(isDue('nature', log(), wednesday)).toBe(true)
@@ -181,9 +199,37 @@ describe('getting PDFs', () => {
   })
 })
 
-it('starts an email with the title, journal, date and link', () => {
-  const paper: Paper = { id: 'x', journal: 'manual', title: 'A <i>b</i> & c', authors: [], date: '2026-01-02', isOpenAccess: false, storedDOI: '10.1/a#b', journalName: 'Cell' }
-  const url = new URL(emailURL(paper))
-  expect(url.searchParams.get('subject')).toBe('A b & c')
-  expect(url.searchParams.get('body')).toBe('A b & c\r\n\r\nCell · 2 Jan 2026\r\nhttps://doi.org/10.1/a%23b')
+describe('emails', () => {
+  const about: Paper = { id: 'x', journal: 'manual', title: 'A <i>b</i> & c', authors: ['Ada Lovelace', 'Bo Li'], date: '2026-01-02', isOpenAccess: false, storedDOI: '10.1/a#b', journalName: 'Cell' }
+  it('start with the title, journal, date and link', () => {
+    const url = new URL(emailURL(about, '', defaultSettings()))
+    expect(url.searchParams.get('subject')).toBe('A b & c')
+    expect(url.searchParams.get('body')).toBe('A b & c\r\n\r\nCell · 2 Jan 2026\r\nhttps://doi.org/10.1/a%23b')
+  })
+  it('follow the wording chosen, without what the paper lacks', () => {
+    const write = (emailBody: string, p = about) => writeEmail(p, 'Why {title}', { emailSubject: 'Read\n{First Author}', emailBody })
+    expect(write('{authors}: {abstract} {unknown}')).toEqual({ subject: 'Read Ada Lovelace', body: 'Ada Lovelace, Bo Li: Why {title} {unknown}' })
+    expect(write('{journal} · {date} · {doi}\n\n{authors}\n\nBye', { ...about, date: '', authors: [], storedDOI: undefined }).body).toBe('Cell\n\nBye')
+  })
+  it('stay short enough to open', () => {
+    const url = emailURL(about, '😀 é '.repeat(500), { emailSubject: '{title}', emailBody: '{link}\n{abstract}' }, 2000)
+    expect(url.length).toBeLessThanOrEqual(2000)
+    expect(new URL(url).searchParams.get('body')).toMatch(/^https:.*\r\n😀.*…$/s)
+  })
+})
+
+it('fetches only open-access research that’s wanted', () => {
+  const nature = (id: string, extra: Partial<Paper> = {}) => paper({ id, journal: 'nature', isOpenAccess: true, storedDOI: `10.1/${id}`, ...extra })
+  const data = { ...emptyData(), issues: { nature: { journal: 'nature' as const, volume: '1', number: '1', dateText: '', papers: [
+    nature('s-copper', { title: 'Copper' }), nature('s-other'), nature('s-paid', { isOpenAccess: false }), nature('d-magazine'), nature('s-saved')] } } }
+  const wanted = (extra: Partial<Settings>) => {
+    const settings = { ...defaultSettings(), enabledJournals: ['nature' as const], ...extra }
+    const shelf = { collection: emptyCollection(), reading: [], isSaved: (p: Paper) => p.id === 's-saved', noteSummary: () => undefined }
+    return wantedDownloads(makeRows(data, settings, { later: [], dismissed: [], restored: [] }, shelf).weekly, settings).map((r) => r.id)
+  }
+  const topics = [{ id: 'T', name: 'Copper', keywords: 'copper' }]
+  expect(wanted({})).toEqual(['s-copper', 's-other'])
+  expect(wanted({ topics, downloadSelection: { allThisWeek: false, topicIDs: ['T'] } })).toEqual(['s-copper'])
+  expect(wanted({ topics, downloadSelection: { allThisWeek: false, topicIDs: [] } })).toEqual([])
+  expect(wanted({ downloadLevel: 'none' })).toEqual([])
 })

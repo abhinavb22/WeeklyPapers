@@ -1,16 +1,18 @@
 // Fetching and remembering. Ported from App/Library.swift and App/Triage.swift.
 import { fetchCurrentIssue, newestFirst } from '../core/crossref'
+import { emailURL, writeEmail, type Wording } from '../core/email'
 import { fetchFieldMembers, fetchOpenAlex, fetchSpringer } from '../core/details'
 import { ISSUE_JOURNALS, JOURNALS, type JournalID } from '../core/journals'
 import { doiOf, FIELD_IDS, type ContentType, type Paper } from '../core/papers'
 import { employersOf } from '../core/peopleSearch'
 import type { PeopleData, Person } from '../core/people'
+import { opensInBrowser } from '../core/pdfs'
 import { isDue, lastWeek, type DateWindow } from '../core/schedule'
 import { activePubMedJournals, defaultSettings, type Settings } from '../core/settings'
-import { searchArXiv, searchPreprints, searchPubMed } from '../core/topicSearch'
+import { countPubMed, searchArXiv, searchPreprints, searchPubMed } from '../core/topicSearch'
 import { termsOf, topicMatches, type TopicGroup } from '../core/topics'
 import {
-  automaticType, currentPapers, emptyData, issueLabel, issuePapers, makeRows, newPeoplePapers, overrideKey, searchable, searchText, TOPIC_SOURCES, typeLabel,
+  abstractOf, automaticType, currentPapers, emptyData, issueLabel, issuePapers, makeRows, newPeoplePapers, overrideKey, searchable, searchText, TOPIC_SOURCES, typeLabel, wantedDownloads,
   type Row, type TopicSource, type Triage, type WeeklyData,
 } from '../core/weekly'
 import type { Backup } from './folder'
@@ -38,6 +40,8 @@ export interface View {
   /** Why Nature's abstracts are missing. */
   abstractsNote?: string
   refreshing: boolean
+  /** How many PDFs are still to be fetched without asking. */
+  downloading?: number
   lastRefresh?: number
   apiKey: { set: boolean; temporary: boolean }
   /** When the library sign-in was last saved. */
@@ -46,8 +50,13 @@ export interface View {
 
 interface Files { settings: JsonFile<Settings>; data: JsonFile<WeeklyData>; triage: JsonFile<Triage>; people: JsonFile<PeopleData> }
 
+/** What a topic's Test counts. */
+export type TopicCount = 'pubmedSelect' | 'pubmedAll' | Exclude<TopicSource, 'pubmed'>
+
 export class Weekly {
   onChange = () => {}
+  /** The lists are up to date: just fetched, or nothing was due. */
+  onReady = () => {}
   /** Papers shown elsewhere, such as search results. */
   others: () => Paper[] = () => []
   private settings: Settings
@@ -109,6 +118,25 @@ export class Weekly {
 
   current = () => [...currentPapers(this.data, this.settings), ...this.people.papers]
 
+  /** Papers in this week's issues whose PDFs are to be fetched without asking. */
+  wanted(): Paper[] {
+    const issues = new Map(issuePapers(this.data, this.settings).map((p) => [p.id, p]))
+    return wantedDownloads(makeRows(this.data, this.settings, this.triage, this.library, this.people).weekly, this.settings).flatMap((r) => {
+      const paper = issues.get(r.id)
+      // Collections may hold it under another name, which the reader goes by.
+      const copy = paper && (this.library.copyOf(paper) ?? paper)
+      return copy && !opensInBrowser(copy) ? copy : []
+    })
+  }
+
+  emailURL = (paper: Paper, longest?: number) => emailURL(paper, abstractOf(this.data, paper), this.settings, longest)
+
+  /** How a wording looks for one of this week's papers. */
+  previewEmail(wording: Wording) {
+    const [paper] = this.current()
+    return paper && writeEmail(paper, abstractOf(this.data, paper), wording)
+  }
+
   /** Brings in what the Mac app backed up in a folder. */
   bringIn({ settings, triage }: Backup) {
     const later = [...this.triage.later, ...triage.later.filter((p) => !this.triage.later.some((o) => o.id === p.id))]
@@ -133,7 +161,7 @@ export class Weekly {
       const missing = topics.some((t) => !data.topicPapers[s][t.id]) && now.getTime() - (data.log.attempted[s] ?? 0) > 3_600_000
       return topics.length > 0 && (missing || due(s) || (force && this.errors.has(s)))
     })
-    if (!journals.length && !sources.length) return
+    if (!journals.length && !sources.length) return this.onReady()
 
     this.refreshing = true
     this.onChange()
@@ -154,7 +182,7 @@ export class Weekly {
       this.refreshing = false
       this.save()
     }
-    if (this.again) { this.again = false; void this.refresh(false) }
+    if (this.again) { this.again = false; void this.refresh(false) } else this.onReady()
   }
 
   private async loadIssues(journals: JournalID[], now: Date) {
@@ -296,6 +324,30 @@ export class Weekly {
       })
       for (const t of changed) lists[t.id] ??= []   // being fetched, so not missing
       if (changed.length) void this.loadTopics(source, changed, week, false).then(() => this.save())
+    }
+  }
+
+  /** How many of last week's papers a topic would bring in. Undefined when the source didn't answer. */
+  async countTopic(source: TopicCount, topic: TopicGroup): Promise<number | undefined> {
+    const week = lastWeek(new Date(), this.settings.updateSchedules)
+    try {
+      if (source === 'pubmedSelect') return await countPubMed(termsOf(topic), activePubMedJournals(this.settings), week)
+      if (source === 'pubmedAll') return await countPubMed(termsOf(topic), undefined, week)
+      return (await this.search(source, topic, week)).length
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Tries a key, or the saved one. */
+  async testApiKey(key: string): Promise<{ ok: boolean; message: string }> {
+    const doi = issuePapers(this.data, this.settings).find((p) => p.journal === 'nature')
+    try {
+      const found = await fetchSpringer([doi ? doiOf(doi) : '10.1038/s41586-020-2649-2'], key.trim() || this.apiKey.value)
+      return found.size ? { ok: true, message: 'The key works.' } : { ok: false, message: 'The key was accepted, but no record came back for a test paper.' }
+    } catch (e) {
+      const { message } = e as Error
+      return { ok: false, message: message[0].toUpperCase() + message.slice(1) }
     }
   }
 

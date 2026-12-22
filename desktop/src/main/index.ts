@@ -6,11 +6,15 @@ import { linkArgument, readLink } from '../core/browserAdd'
 import type { Person } from '../core/people'
 import { searchOrcid } from '../core/peopleSearch'
 import { FORMATS, isStyle, writeCitations, type CitationFormat } from '../core/citations'
-import { articleURL, arxivIdOf, CONTENT_TYPES, displayJournal, doiOf, doiURL, emailURL, plainTitle, pmidOf, TYPE_TITLES, type Paper } from '../core/papers'
+import { articleURL, arxivIdOf, CONTENT_TYPES, displayJournal, doiOf, doiURL, plainTitle, pmidOf, TYPE_TITLES, type Paper } from '../core/papers'
+import type { Wording } from '../core/email'
 import type { ImportFields, ManualDraft } from '../core/imports'
+import { opensInBrowser, proxied } from '../core/pdfs'
 import type { Settings } from '../core/settings'
+import type { TopicGroup } from '../core/topics'
 import type { PdfAbout } from '../pdf/types'
 import { BrowserAdd } from './browserAdd'
+import { Downloads } from './downloads'
 import { Folder } from './folder'
 import { Fetched } from './fetched'
 import { replaceFile } from './files'
@@ -23,7 +27,7 @@ import { Publishers } from './publishers'
 import { Reader } from './reader'
 import { Secret } from './secrets'
 import { JsonFile } from './store'
-import { Weekly } from './weekly'
+import { Weekly, type TopicCount, type View } from './weekly'
 
 const PDF_FILTER = [{ name: 'PDF', extensions: ['pdf'] }]
 const CONTENT_POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'"
@@ -37,6 +41,7 @@ let weekly: Weekly
 let library: Library
 let notes: Notes
 let fetched: Fetched
+let downloads: Downloads
 let publishers: Publishers
 let citations: Citations
 let imports: Imports
@@ -85,7 +90,7 @@ function openReader(what: { paper: Paper } | { path: string }) {
   }
   const window = openWindow('?reader', 1200)
   const { webContents } = window
-  const sources = { library, fetched, publishers, proxyPrefix: () => weekly.proxyPrefix, typeLabel: weekly.labelOf }
+  const sources = { library, fetched, downloads, publishers, proxyPrefix: () => weekly.proxyPrefix, typeLabel: weekly.labelOf }
   readers.set(webContents, 'path' in what ? new Reader(window, sources, undefined, what.path) : new Reader(window, sources, what.paper))
   webContents.on('destroyed', () => readers.delete(webContents))
 }
@@ -196,7 +201,8 @@ ipcMain.handle('reader:drop', async (event, path: string) => {
 
 // MARK: Notes
 
-const tell = (channel: string, ...args: unknown[]) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send(channel, ...args) }
+/** Only the app's own pages: the sign-in window shows someone else's. */
+const tell = (channel: string, ...args: unknown[]) => { for (const page of [main?.webContents, ...readers.keys()]) page?.send(channel, ...args) }
 
 ipcMain.handle('notes:list', () => notes.list())
 ipcMain.handle('notes:read', (_, file: string) => notes.read(file))
@@ -244,12 +250,17 @@ async function addPictures(window: BrowserWindow, sources: (string | Uint8Array)
 
 // MARK: Weekly
 
-ipcMain.handle('weekly:view', () => weekly.view(publishers.savedAt))
+const view = (): View => ({ ...weekly.view(publishers.savedAt), downloading: downloads.left })
+
+ipcMain.handle('weekly:view', () => view())
 ipcMain.handle('weekly:refresh', () => weekly.refresh(true))
 ipcMain.handle('weekly:settings', (_, change: Partial<Settings>) => weekly.changeSettings(change))
 ipcMain.handle('people:follow', (_, person: Person) => weekly.follow(person))
 ipcMain.handle('people:orcid', (_, person: Person) => searchOrcid(person))
 ipcMain.handle('weekly:api-key', (_, key: string) => weekly.setApiKey(key))
+ipcMain.handle('weekly:test-key', (_, key: string) => weekly.testApiKey(key))
+ipcMain.handle('weekly:count-topic', (_, source: TopicCount, topic: TopicGroup) => weekly.countTopic(source, topic))
+ipcMain.handle('weekly:preview-email', (_, wording: Wording) => weekly.previewEmail(wording))
 ipcMain.handle('weekly:dismiss', (_, id: string) => weekly.toggleDismissed(id))
 ipcMain.handle('weekly:later', (_, id: string) => weekly.toggleLater(id))
 ipcMain.handle('weekly:restore', (_, id: string) => weekly.restore(id))
@@ -281,13 +292,19 @@ ipcMain.handle('citations:save', async (event, ids: string[], format: CitationFo
 })
 const citationsOf = (ids: string[]) => citations.of(ids.flatMap((id) => weekly.paper(id) ?? []))
 ipcMain.handle('weekly:doi', (_, id: string) => { const paper = weekly.paper(id); if (paper) return openSite(doiURL(paper)) })
+/** Windows refuses to open longer ones. */
+const LONGEST_LINK = process.platform === 'win32' ? 2000 : undefined
 ipcMain.handle('weekly:email', (event, id: string) => {
   const paper = weekly.paper(id)
-  if (paper) return attempt(windowOf(event), 'Couldn’t start an email', () => shell.openExternal(emailURL(paper)))
+  if (paper) return attempt(windowOf(event), 'Couldn’t start an email', () => shell.openExternal(weekly.emailURL(paper, LONGEST_LINK)))
 })
 ipcMain.handle('weekly:show-file', (_, id: string) => {
   const paper = weekly.paper(id), copy = paper && (library.copyOf(paper) ?? paper)
   if (copy && library.isSaved(copy)) shell.showItemInFolder(library.folder!.file(copy))
+})
+ipcMain.handle('weekly:sign-in', (_, through: 'library' | 'institution') => {
+  const url = through === 'library' ? proxied('https://www.nature.com/nature', weekly.proxyPrefix) : 'https://wayf.springernature.com/?redirect_uri=https%3A%2F%2Fwww.nature.com%2Fnature'
+  publishers.openSignIn(url, (window, reason) => void ask(window, { type: 'error', message: 'This page couldn’t load', detail: reason }))
 })
 ipcMain.handle('weekly:forget-sign-in', () => publishers.forget())
 ipcMain.handle('weekly:menu', (event, id: string) => {
@@ -420,6 +437,25 @@ async function savePdf(paper: Paper, window?: BrowserWindow) {
   if (source) await attempt(window, 'Couldn’t save the PDF', () => library.savePdf(paper, source))
 }
 
+/** Straight into Papers/ if the site gives the PDF; otherwise the reader opens to get it. */
+async function saveFile(paper: Paper, window: BrowserWindow) {
+  if (!library.folder && !await chooseFolder(window)) return
+  await attempt(window, 'Couldn’t save the PDF', async () => {
+    window.setProgressBar(2)   // no telling how long
+    const here = await downloads.fetch(paper).finally(() => { if (!window.isDestroyed()) window.setProgressBar(-1) })
+    if (!here) return openReader({ paper })
+    if (library.isSaved(paper)) return
+    const from = fetched.file(paper)
+    await library.savePdf(paper, from)
+    await moveReaders(from, library.folder!.file(paper))
+  })
+}
+
+/** Marks made from now on go into the saved PDF. */
+async function moveReaders(from: string, to: string) {
+  for (const reader of readers.values()) if (reader.file?.path === from) { await reader.moveTo(to); reader.changed() }
+}
+
 function openSite(url: string) {
   if (/^https?:/.test(url)) return shell.openExternal(url)
 }
@@ -427,6 +463,7 @@ function openSite(url: string) {
 function paperMenu(paper: Paper, window: BrowserWindow): Menu {
   const copy = library.copyOf(paper) ?? paper
   const saved = library.isSaved(copy)
+  const direct = fetched.has(copy) || !opensInBrowser(copy)
   const { type: current, chosen } = weekly.typeOf(paper)
   const types = CONTENT_TYPES.map((type) => ({
     label: TYPE_TITLES[type].title, type: 'radio' as const, checked: type === current, click: () => weekly.reassign(paper, type),
@@ -436,6 +473,7 @@ function paperMenu(paper: Paper, window: BrowserWindow): Menu {
     { label: 'Open in Browser', click: () => void openSite(articleURL(paper)) },
     { label: 'Copy Link', click: () => clipboard.writeText(articleURL(paper)) },
     { type: 'separator' },
+    ...(saved ? [] : [{ label: direct ? 'Save File' : 'Save File…', click: () => direct ? void saveFile(copy, window) : openReader({ paper }) }]),
     saved
       ? { label: process.platform === 'darwin' ? 'Show in Finder' : 'Show in Folder', click: () => shell.showItemInFolder(library.folder!.file(copy)) }
       : { label: 'Save a Downloaded PDF…', click: () => void savePdf(copy, window) },
@@ -453,7 +491,7 @@ function paperMenu(paper: Paper, window: BrowserWindow): Menu {
 /** Changes often come in bursts, so the windows are told at most once every 50 ms. */
 function sendChanges() {
   let waiting = false, papers: Paper[] | undefined, folder: Folder | undefined
-  weekly.onChange = publishers.onChange = () => {
+  weekly.onChange = publishers.onChange = downloads.onChange = () => {
     if (library.collection.papers !== papers || library.folder !== folder) {
       ({ folder, collection: { papers } } = library)
       citations.changed()
@@ -463,7 +501,7 @@ function sendChanges() {
     setTimeout(() => {
       waiting = false
       showStyle()
-      main?.webContents.send('view', weekly.view(publishers.savedAt))
+      main?.webContents.send('view', view())
       main?.webContents.send('imports', imports.view())
       main?.webContents.send('browser-add', browserAdd.view)
       for (const reader of readers.values()) reader.changed()
@@ -499,6 +537,8 @@ function start() {
   weekly = new Weekly({ settings: stored('settings.json'), data: stored('weekly.json'), triage: stored('triage.json'), people: stored('people.json') }, new Secret(stored('keys.json'), 'springerKey'), library)
   fetched = new Fetched(join(app.getPath('userData'), 'Fetched PDFs'))
   publishers = new Publishers(new Secret(stored('sign-in.json'), 'cookies'))
+  downloads = new Downloads(fetched, publishers, () => weekly.proxyPrefix, () => weekly.wanted())
+  weekly.onReady = () => void downloads.start()
   notes = new Notes(library, () => weekly.known(), (path) => shell.trashItem(path))
   notes.onSaved = (...saved) => tell('notes:saved', ...saved)
   notes.onRenamed = (...names) => tell('notes:renamed', ...names)
@@ -507,8 +547,7 @@ function start() {
   citations = new Citations(library)
   imports = new Imports(join(app.getPath('userData'), 'Importing'), library, fetched)
   imports.onChange = () => weekly.onChange()
-  // Marks made from now on go into the saved PDF.
-  imports.onMoved = async (from, to) => { for (const reader of readers.values()) if (reader.file?.path === from) await reader.moveTo(to) }
+  imports.onMoved = moveReaders
   weekly.others = imports.papers
   browserAdd = new BrowserAdd(library)
   browserAdd.onChange = () => weekly.onChange()
