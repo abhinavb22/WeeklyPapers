@@ -5,8 +5,10 @@ import { PROXIES } from '../core/proxies'
 import { newId, type Settings, type TitleFont } from '../core/settings'
 import type { TopicGroup } from '../core/topics'
 import type { View } from '../main/weekly'
+import { Icon, type IconName } from './Icon'
 
 const TABS = { folder: 'Folder', downloads: 'Downloads', journals: 'Journals', topics: 'Topics', filters: 'Filters', pubmed: 'PubMed journals', appearance: 'Appearance' }
+const TAB_ICONS: Record<keyof typeof TABS, IconName> = { folder: 'folder', downloads: 'save', journals: 'book', topics: 'number', filters: 'filter', pubmed: 'books', appearance: 'text' }
 export type SettingsTab = keyof typeof TABS
 const change = (settings: Partial<Settings>) => void window.api.weekly.change(settings)
 
@@ -31,12 +33,11 @@ export function SettingsDialog({ view, tab, show, close }: { view: View; tab: Se
     <dialog id="settings" ref={dialog} onClose={close} aria-label="Settings">
       <div className="tabs" role="tablist">
         {(Object.keys(TABS) as SettingsTab[]).map((id) => (
-          <button key={id} role="tab" aria-selected={id === tab} onClick={() => show(id)}>{TABS[id]}</button>
+          <button key={id} role="tab" aria-selected={id === tab} onClick={() => show(id)}><Icon name={TAB_ICONS[id]} />{TABS[id]}</button>
         ))}
-        <span className="spring" />
-        <button onClick={() => dialog.current!.close()}>Done</button>
       </div>
       <div className="page-body" role="tabpanel" key={tab}>{pages[tab]}</div>
+      <menu><span className="spring" /><button onClick={() => dialog.current!.close()}>Done</button></menu>
     </dialog>
   )
 }

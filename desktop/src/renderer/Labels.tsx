@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { isInside } from '../core/collection'
 import type { Row } from '../core/weekly'
 import type { View } from '../main/weekly'
+import { Icon } from './Icon'
+import { useRemembered } from './remembered'
 
-const { weekly } = window.api
-export const labelText = (label: string) => label.replaceAll(':', ' › ')
+const { weekly, menu } = window.api
 
 /** What Collections is narrowed to. A group shows the papers in every label inside it. */
 export function usePaperFilter(known: string[]) {
@@ -31,29 +32,37 @@ export function usePaperFilter(known: string[]) {
 
 export function LabelBar({ filter, view }: { filter: ReturnType<typeof usePaperFilter>; view: View }) {
   const [picking, setPicking] = useState(false)
-  const [renaming, setRenaming] = useState(false)
-  const count = (label: string) => view.collection.filter((r) => r.labels.some((l) => isInside(l, label))).length
-  const only = filter.labels.length === 1 ? filter.labels[0] : undefined
+  const [renaming, setRenaming] = useState<string>()
+  const papers = filter.savedOnly ? view.collection.filter((r) => r.saved) : view.collection
+  const count = (label: string) => papers.filter((r) => r.labels.some((l) => isInside(l, label))).length
+  const unlabelled = papers.filter((r) => !r.labels.length).length
+  const isGroup = (label: string) => view.labels.some((l) => l !== label && isInside(l, label))
+  const change = async (label: string) => {
+    const chosen = await menu(['Rename or Move…', isGroup(label) ? 'Delete Group…' : 'Delete Label…'])
+    if (chosen === 0) { setPicking(false); setRenaming(label) }
+    if (chosen === 1) void weekly.deleteLabel(label)
+  }
   return (
     <div className="bar" role="group" aria-label="Labels">
-      <button className="chip" aria-pressed={filter.savedOnly} onClick={filter.toggleSaved}>Saved <span className="count">{view.collection.filter((r) => r.saved).length}</span></button>
-      <button className="chip" aria-pressed={filter.noLabel} onClick={filter.toggleNoLabel}>No label <span className="count">{view.collection.filter((r) => !r.labels.length).length}</span></button>
+      <button className="chip" data-color="green" aria-pressed={filter.savedOnly} title="Show only papers with a PDF in your Papers folder" onClick={filter.toggleSaved}><Icon name="ticked" />Saved <span>{view.collection.filter((r) => r.saved).length}</span></button>
+      <span className="rule" />
+      {filter.noLabel && <button className="chip" data-color="orange" aria-pressed title="Stop filtering" onClick={filter.toggleNoLabel}><Icon name="tag" />No label <span>{unlabelled}</span><Icon name="close" /></button>}
       {filter.labels.map((l) => (
-        <button key={l} className="chip" aria-pressed title="Stop filtering by this label" onClick={() => filter.setLabel(l, false)}>{labelText(l)} <span className="count">{count(l)}</span> ✕</button>
+        <button key={l} className="chip" data-color="green" aria-pressed title="Remove this filter. Right-click to rename or delete the label." onClick={() => filter.setLabel(l, false)} onContextMenu={(e) => { e.preventDefault(); void change(l) }}>
+          <Icon name={isGroup(l) ? 'folder' : 'tag'} />{l} <span>{count(l)}</span><Icon name="close" />
+        </button>
       ))}
-      <button className="chip" id="filter-labels" onClick={() => setPicking(true)}>+ Filter by label</button>
       {filter.labels.length > 1 && (
-        <select aria-label="Papers must have" value={filter.matchAll ? 'all' : 'any'} onChange={(e) => filter.setMatchAll(e.target.value === 'all')}>
-          <option value="any">Any of them</option>
-          <option value="all">All of them</option>
-        </select>
+        <div className="segments" role="radiogroup" aria-label="Papers must have" title="Any: papers with at least one of the chosen labels. All: only papers with every chosen label.">
+          <button role="radio" aria-checked={!filter.matchAll} onClick={() => filter.setMatchAll(false)}>Any</button>
+          <button role="radio" aria-checked={filter.matchAll} onClick={() => filter.setMatchAll(true)}>All</button>
+        </div>
       )}
+      <button className="chip dashed" id="filter-labels" aria-expanded={picking} title="Filter by a label, or show papers with no label" onClick={() => setPicking(true)}><Icon name="plus" />Filter</button>
       {(filter.savedOnly || filter.noLabel || filter.labels.length > 0) && <button className="link" onClick={filter.clear}>Clear</button>}
-      <span className="spring" />
-      {only && <button className="link" onClick={() => setRenaming(true)}>Rename label…</button>}
-      {only && <button className="link" onClick={() => weekly.deleteLabel(only)}>Delete label…</button>}
-      {picking && <LabelPicker title="Filter by label" labels={view.labels} on={filter.labels} count={count} toggle={filter.setLabel} close={() => setPicking(false)} />}
-      {renaming && only && <RenameDialog label={only} close={() => setRenaming(false)} />}
+      {picking && <LabelPicker title="Filter by label" labels={view.labels} on={filter.labels} count={count} toggle={filter.setLabel} close={() => setPicking(false)} change={change}
+        noLabel={{ on: filter.noLabel, count: unlabelled, toggle: filter.toggleNoLabel }} />}
+      {renaming && <RenameDialog label={renaming} close={() => setRenaming(undefined)} />}
     </div>
   )
 }
@@ -64,16 +73,24 @@ function useModal() {
   return dialog
 }
 
-/** Type to narrow the list; Return ticks the label typed, making it if that's allowed. */
-export function LabelPicker({ title, labels, on, count, toggle, close, canAdd }: {
+/** Under the button that opened it. Type to narrow the list; Return ticks the label typed, making it if that's allowed. */
+export function LabelPicker({ title, labels, on, count, toggle, close, canAdd, noLabel, change }: {
   title: string; labels: string[]; on: string[]; count?: (label: string) => number
   toggle: (label: string, on: boolean) => void; close: () => void; canAdd?: boolean
+  noLabel?: { on: boolean; count: number; toggle: () => void }; change?: (label: string) => void
 }) {
   const dialog = useModal()
   const [typed, setTyped] = useState('')
+  /** Open groups, one per line. */
+  const [opened, setOpened] = useRemembered<string>('labelFilterExpanded', '')
+  const open = opened.split('\n').filter((l) => labels.includes(l))
   const query = typed.trim().toLowerCase()
-  const matching = labels.filter((l) => l.toLowerCase().includes(query))
   const exact = labels.find((l) => l.toLowerCase() === query)
+  // To filter: a tree, where closed groups hide what's inside. Searching shows full names.
+  const tree = !canAdd && !query
+  const parents = (l: string) => l.split(':').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join(':'))
+  const matching = labels.filter((l) => tree ? parents(l).every((p) => !labels.includes(p) || open.includes(p)) : l.toLowerCase().includes(query))
+  const isGroup = (label: string) => labels.some((l) => l !== label && isInside(l, label))
   const enter = () => {
     const label = exact ?? (canAdd ? typed.trim() : matching.length === 1 ? matching[0] : undefined)
     if (!label) return
@@ -81,22 +98,32 @@ export function LabelPicker({ title, labels, on, count, toggle, close, canAdd }:
     setTyped('')
   }
   return (
-    <dialog className="picker" ref={dialog} onClose={close} aria-label={title}>
-      <h3>{title}</h3>
+    <dialog className="picker popover" ref={dialog} onClose={close} aria-label={title} onClick={(e) => { if (e.target === dialog.current) dialog.current.close() }}>
       <form onSubmit={(e) => { e.preventDefault(); enter() }}>
-        <input autoFocus aria-label={canAdd ? 'Find or add a label' : 'Find a label'} placeholder={canAdd ? 'Find or add a label' : 'Find a label'} value={typed} onChange={(e) => setTyped(e.target.value)} />
+        <Icon name={canAdd ? 'tag' : 'filter'} />
+        <input autoFocus aria-label={canAdd ? 'Type a label' : 'Find a label'} placeholder={canAdd ? 'Type a label…' : 'Find a label…'} value={typed} onChange={(e) => setTyped(e.target.value)} />
       </form>
       <div className="choices">
+        {canAdd && query && !exact && <button className="add" onClick={enter}><Icon name="plus" />Add “{typed.trim()}”</button>}
+        {noLabel && 'no label'.includes(query) && <label className="no-label"><input type="checkbox" className="round" checked={noLabel.on} onChange={noLabel.toggle} />
+          {tree && <span className="no-disclosure" />}<span className="name">No label</span><span className="count">{noLabel.count}</span></label>}
         {matching.map((l) => (
-          <label className="check" key={l}>
-            <input type="checkbox" checked={on.includes(l)} onChange={(e) => toggle(l, e.target.checked)} /> {labelText(l)}
-            {count && <span className="count"> {count(l)}</span>}
+          <label key={l} style={tree ? { paddingLeft: 8 + 14 * parents(l).filter((p) => labels.includes(p)).length } : undefined} onContextMenu={change && ((e) => { e.preventDefault(); change(l) })}>
+            <input type="checkbox" className="round" checked={on.includes(l)} onChange={(e) => toggle(l, e.target.checked)} />
+            {tree && (isGroup(l)
+              ? <button className="disclosure" aria-label={`Labels in ${l}`} aria-expanded={open.includes(l)} onClick={() => setOpened((open.includes(l) ? open.filter((o) => o !== l) : [...open, l]).join('\n'))}><Icon name="chevron" /></button>
+              : <span className="no-disclosure" />)}
+            {!canAdd && <Icon name={isGroup(l) ? 'folder' : 'tag'} />}
+            <span className="name">{tree && parents(l).some((p) => labels.includes(p)) ? l.split(':').at(-1) : l}</span>
+            {count && <span className="count">{count(l)}</span>}
           </label>
         ))}
-        {canAdd && query && !exact && <button className="link" onClick={enter}>Add “{typed.trim()}”</button>}
+        {!labels.length && !query && <p className="quiet">{canAdd ? 'No labels yet. Type one and press Return. Use : for groups, like AI:Biology.' : 'No labels yet. Use + Label on a paper to add one.'}</p>}
       </div>
-      {canAdd && <p className="quiet">A colon puts a label in a group: AI:Biology</p>}
-      <menu><span className="spring" /><button onClick={() => dialog.current!.close()}>Done</button></menu>
+      <menu>
+        <small>{!canAdd ? 'Groups show everything inside them' : exact ? `Return ticks “${exact}”` : query ? `Return adds “${typed.trim()}”` : 'Click to tick. Type Group:Label to group.'}</small>
+        <button onClick={() => dialog.current!.close()}>Done</button>
+      </menu>
     </dialog>
   )
 }

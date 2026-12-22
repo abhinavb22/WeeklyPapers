@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import type { Command } from '../main/menu'
 import type { ReaderView } from '../main/reader'
 import { ColumnsIcon, Icon, MarkIcon } from './Icon'
+import { LabelPicker } from './Labels'
 import { MarksPane } from './MarksPane'
 import { ReaderNotes } from './notes/ReaderNotes'
 import { COLORS, isEditing, ReaderSession, type ColorName, type ReaderState } from './session'
@@ -23,6 +24,7 @@ export function Reader() {
   const state = useSyncExternalStore(session.subscribe, () => session.state)
   const scroller = useRef<HTMLElement>(null)
   const pages = useRef<HTMLDivElement>(null)
+  const [labelling, setLabelling] = useState(false)
 
   useEffect(() => {
     session.attach(scroller.current!, pages.current!)
@@ -51,7 +53,9 @@ export function Reader() {
   const { view, error } = state
   return (
     <>
-      <Toolbar state={state} />
+      <Toolbar state={state} labelling={labelling} label={() => setLabelling(true)} />
+      {labelling && view.paper && <LabelPicker title="Labels" labels={view.labels} on={view.paper.labels} close={() => setLabelling(false)} canAdd
+        toggle={(l, on) => void window.api.weekly.setLabel(view.paper!.id, l, on)} />}
       {view.problem && <div className="banner bad" role="alert">{view.problem}</div>}
       {error && (
         <div id="error" className="banner bad" role="alert">
@@ -78,7 +82,8 @@ export function Reader() {
 
 const rgb = (name: ColorName) => `rgb(${COLORS[name].join(' ')})`
 
-function Toolbar({ state }: { state: ReaderState }) {
+/** In the order of the Swift app's. label opens the label list. */
+function Toolbar({ state, labelling, label }: { state: ReaderState; labelling: boolean; label: () => void }) {
   const { paper } = state.view
   const { color, name } = state
   const button = (command: Command, face: ReactNode, label: string, shortcut: string, options: { hint?: string; pressed?: boolean; off?: boolean } = {}) => (
@@ -86,43 +91,58 @@ function Toolbar({ state }: { state: ReaderState }) {
       disabled={!name || options.off} onClick={() => session.run(command)}>{face}</button>
   )
   const stays = '. With nothing selected it stays on; Esc turns it off'
+  const { api } = window
+  const savedMenu = async () => {
+    const chosen = await api.menu(['Labels…', mac ? 'Show in Finder' : 'Show in Folder', 'Remove from Saved (keep in Collections)'])
+    if (chosen === 0) label()
+    if (chosen === 1) void api.weekly.showFile(paper!.id)
+    if (chosen === 2) void session.unsave()
+  }
   return (
     <header className="toolbar">
       <div className="titles">
         <h1>{paper?.title ?? name ?? 'PDF'}</h1>
-        <p>{paper && <span>{paper.journal}</span>}<output id="status" aria-live="polite">{state.status}</output></p>
+        <p>{paper && <span>{paper.journal} · {paper.type}</span>}<output id="status" aria-live="polite">{state.status}</output></p>
       </div>
-      <div className="group">
-        <button id="color" popoverTarget="colors" aria-label={`Mark colour: ${color}`} title="Mark colour"><span className="swatch" style={{ background: rgb(color) }} /></button>
-        <div id="colors" popover="auto" role="group" aria-label="Mark colour">
-          {(Object.keys(COLORS) as ColorName[]).map((c) => (
-            <button key={c} aria-label={c} title={c} aria-pressed={c === color} popoverTarget="colors" popoverTargetAction="hide" onClick={() => session.setColor(c)}>
-              <span className="swatch" style={{ background: rgb(c) }} />
-            </button>
-          ))}
+      {name && <>
+        <div className="group">
+          <button id="color" popoverTarget="colors" aria-label={`Mark colour: ${color}`} title="Mark colour"><span className="swatch" style={{ background: rgb(color) }} /><Icon name="down" /></button>
+          <div id="colors" popover="auto" role="group" aria-label="Mark colour">
+            {(Object.keys(COLORS) as ColorName[]).map((c) => (
+              <button key={c} aria-label={c} title={c} aria-pressed={c === color} popoverTarget="colors" popoverTargetAction="hide" onClick={() => session.setColor(c)}>
+                <span className="swatch" style={{ background: rgb(c) }} />
+              </button>
+            ))}
+          </div>
         </div>
-        {button('highlight', <MarkIcon kind="highlight" color={rgb(color)} />, 'Highlight', keys('Ctrl+Alt+H', '⌃⌘H'), { hint: stays, pressed: state.tool === 'highlight' })}
-        {button('underline', <MarkIcon kind="underline" color={rgb(color)} />, 'Underline', keys('Ctrl+Alt+U', '⌃⌘U'), { hint: stays, pressed: state.tool === 'underline' })}
-        {button('comment', <Icon name="comment" />, 'Comment', keys('Ctrl+Alt+M', '⌃⌘M'), { hint: ' on the selected text' })}
-        {button('erase', <Icon name="erase" />, 'Erase', keys('Ctrl+Alt+E', '⌃⌘E'), { hint: '. With nothing selected it stays on: click marks, or select over them', pressed: state.tool === 'erase' })}
-      </div>
-      <div className="group">
-        {button('undo', <Icon name="back" />, 'Undo', keys('Ctrl+Z', '⌘Z'), { off: !state.canUndo })}
-        {button('redo', <Icon name="forward" />, 'Redo', keys('Ctrl+Y', '⇧⌘Z'), { off: !state.canRedo })}
-      </div>
-      <div className="group">
-        {button('columns', <ColumnsIcon on={state.columns} />, state.columns ? 'Page view' : 'Column view', '', { pressed: state.columns })}
-        {button('zoomOut', <Icon name="minus" />, 'Zoom out', keys('Ctrl+−', '⌘−'))}
-        {button('fit', <output id="zoom">{Math.round(state.zoom * 100)}%</output>, state.columns ? 'Fit column' : 'Fit page', keys('Ctrl+0', '⌘0'))}
-        {button('zoomIn', <Icon name="plus" />, 'Zoom in', keys('Ctrl++', '⌘+'))}
-      </div>
-      <div className="group">
-        {button('find', <Icon name="find" />, 'Find', keys('Ctrl+F', '⌘F'), { pressed: !!state.finding })}
-        {paper && <button id="browser" aria-label="Open in browser" title="Open the paper’s page in your browser" onClick={() => window.api.reader.openInBrowser()}><Icon name="browser" /></button>}
-        {paper && button('saveFile', <><Icon name={paper.saved ? 'saved' : 'save'} /><span>{paper.saved ? 'Saved' : 'Save File'}</span></>, paper.saved ? 'Saved' : 'Save File', keys('Ctrl+S', '⌘S'), { hint: paper.saved ? ' in your folder' : ' in your folder’s Papers, with your marks', off: paper.saved })}
-        {paper && button('notes', <Icon name="note" />, 'Notes', keys('Ctrl+Shift+N', '⇧⌘N'), { pressed: state.notes })}
-        {button('marks', <><Icon name="pane" />{state.marks.length > 0 && <span className="count">{state.marks.length}</span>}</>, 'Comments and marks', '', { pressed: !!state.pane })}
-      </div>
+        <div className="group">
+          {button('highlight', <MarkIcon kind="highlight" />, 'Highlight', keys('Ctrl+Alt+H', '⌃⌘H'), { hint: stays, pressed: state.tool === 'highlight' })}
+          {button('underline', <MarkIcon kind="underline" />, 'Underline', keys('Ctrl+Alt+U', '⌃⌘U'), { hint: stays, pressed: state.tool === 'underline' })}
+          {button('erase', <Icon name="erase" />, 'Erase', keys('Ctrl+Alt+E', '⌃⌘E'), { hint: '. With nothing selected it stays on: click marks, or select over them', pressed: state.tool === 'erase' })}
+          {button('undo', <Icon name="back" />, 'Undo', keys('Ctrl+Z', '⌘Z'), { off: !state.canUndo })}
+          {button('comment', <Icon name="comment" />, 'Comment', keys('Ctrl+Alt+M', '⌃⌘M'), { hint: ' on the selected text' })}
+          {button('find', <Icon name="find" />, 'Find', keys('Ctrl+F', '⌘F'))}
+          {button('columns', <ColumnsIcon on={state.columns} />, state.columns ? 'Page view' : 'Column view', '')}
+        </div>
+        <div className="group">
+          {button('zoomOut', <Icon name="zoomOut" />, 'Zoom out', keys('Ctrl+−', '⌘−'))}
+          {button('fit', <output id="zoom">{state.fitting ? state.columns ? 'Column' : 'Fit' : `${Math.round(state.zoom * 100)}%`}</output>, state.columns ? 'Fit column' : 'Fit page', keys('Ctrl+0', '⌘0'))}
+          {button('zoomIn', <Icon name="zoomIn" />, 'Zoom in', keys('Ctrl++', '⌘+'))}
+        </div>
+        {paper && <div className={state.notes ? 'group on' : 'group'}>{button('notes', <Icon name="note" />, 'Notes', keys('Ctrl+Shift+N', '⇧⌘N'), { pressed: state.notes })}</div>}
+      </>}
+      {paper && !paper.saved && <div className="group">
+        <button id="collect" aria-label="Collect" aria-pressed={paper.collected} title={paper.collected ? 'Remove from Collections' : 'Add to Collections'} onClick={() => api.weekly.toggleCollected(paper.id)}><Icon name={paper.collected ? 'bookmarked' : 'bookmark'} /></button>
+      </div>}
+      {paper && <div className="group">
+        {paper.saved
+          ? <button id="saveFile" aria-haspopup="menu" aria-expanded={labelling} title="Saved in your folder. Labels, or remove" onClick={() => void savedMenu()}><Icon name="ticked" /><span>Saved</span><Icon name="down" /></button>
+          : button('saveFile', <><Icon name="save" /><span>Save File</span></>, 'Save File', keys('Ctrl+S', '⌘S'), { hint: ' in your folder’s Papers, with your marks' })}
+      </div>}
+      {(paper || name) && <div className="group">
+        {paper && <button id="browser" aria-label="Open in browser" title="Open on the publisher’s site" onClick={() => api.reader.openInBrowser()}><Icon name="compass" /></button>}
+        {name && button('marks', <Icon name="pane" />, `Comments and highlights (${state.marks.length})`, '', { pressed: !!state.pane })}
+      </div>}
     </header>
   )
 }

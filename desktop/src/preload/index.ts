@@ -5,6 +5,7 @@ import type { NoteEntry } from '../core/notes'
 import type { NoteSaved, PaperChoice, PaperNote } from '../main/notes'
 import type { ReaderView } from '../main/reader'
 import type { View } from '../main/weekly'
+import type { CitationFormat } from '../core/citations'
 import type { Settings } from '../core/settings'
 
 /** Returns how to stop listening. */
@@ -29,6 +30,8 @@ const api = {
     saveCopy: (bytes: Uint8Array, move: boolean): Promise<SaveResult | null> => ipcRenderer.invoke('reader:save-copy', bytes, move),
     /** Into Papers/. Marks have to be written first. */
     save: (): Promise<void> => ipcRenderer.invoke('reader:save'),
+    /** Out of Papers/, after asking. Marks have to be written first. */
+    unsave: (): Promise<void> => ipcRenderer.invoke('reader:unsave'),
     openInBrowser: (): Promise<void> => ipcRenderer.invoke('reader:browser'),
     tryAgain: (): Promise<void> => ipcRenderer.invoke('reader:again'),
     choosePdf: (): Promise<void> => ipcRenderer.invoke('reader:choose'),
@@ -87,6 +90,14 @@ const api = {
     forgetSignIn: (): Promise<void> => ipcRenderer.invoke('weekly:forget-sign-in'),
     /** In a reader window. */
     open: (id: string): Promise<void> => ipcRenderer.invoke('weekly:open', id),
+    /** Returns how many were copied. */
+    copyCitations: (ids: string[], format: CitationFormat): Promise<number> => ipcRenderer.invoke('citations:copy', ids, format),
+    /** Asks where. Returns the file's name, if saved. */
+    saveCitations: (ids: string[], format: CitationFormat): Promise<string | undefined> => ipcRenderer.invoke('citations:save', ids, format),
+    openDoi: (id: string): Promise<void> => ipcRenderer.invoke('weekly:doi', id),
+    /** Starts a draft in the mail app. */
+    email: (id: string): Promise<void> => ipcRenderer.invoke('weekly:email', id),
+    showFile: (id: string): Promise<void> => ipcRenderer.invoke('weekly:show-file', id),
     openSpringerSite: (): Promise<void> => ipcRenderer.invoke('weekly:springer-site'),
   },
 }

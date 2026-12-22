@@ -56,7 +56,7 @@ interface Step { undo: () => Promise<void>; redo: () => Promise<void> }
 /** The open PDF: its marks, its saving, and what the toolbar shows. */
 export class ReaderSession {
   state: ReaderState = {
-    view: { stage: { at: 'loading' } }, status: '', marks: [], canUndo: false, canRedo: false, fitting: true, zoom: 1, page: 0, pageCount: 0,
+    view: { stage: { at: 'loading' }, labels: [] }, status: '', marks: [], canUndo: false, canRedo: false, fitting: true, zoom: 1, page: 0, pageCount: 0,
     color: Object.keys(COLORS).find((c) => c.toLowerCase() === remembered('markColor')) as ColorName | undefined ?? 'Yellow',
     pane: remembered('showCommentsPane') === 'false' ? undefined : this.lastPane,
     notes: remembered('showPaperNotes') === 'true',
@@ -172,6 +172,11 @@ export class ReaderSession {
     if (!this.state.view.paper || this.state.view.paper.saved) return
     await this.save()
     if (!this.dirty) await (this.saving = this.saving.then(window.api.reader.save))
+  }
+
+  async unsave() {
+    await this.save()
+    if (!this.dirty) await (this.saving = this.saving.then(window.api.reader.unsave))
   }
 
   /** The reader stays with its own file, unless marks can't be saved there. */

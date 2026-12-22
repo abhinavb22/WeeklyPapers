@@ -116,7 +116,7 @@ Findings: the Swift files and this port were run side by side on live data for 7
 - [x] PDFs fetched for reading, deleted after 30 days. In the app's own folder, not the shared `tmp/` (the Mac app does the
       same while syncing), and counted from the last change, so recently marked copies stay.
 - [x] `Notes/`, with pictures in `Notes/attachments/`.
-- [ ] `Citations/` (item 12).
+- [x] `Citations/` (item 12).
 - [x] Collections, labels (including nested ones), dismissed, come back later, reading list, as the Mac's JSON files in
       the app's own folder.
 - [x] Safe writes (write to a temporary file, then replace), Trash / Recycle Bin instead of deleting.
@@ -150,6 +150,9 @@ this app could delete a PDF the Mac has since kept. Tested with a copy of a real
 Findings: Chromium shows PDFs in its own viewer, so the sign-in browser asks for them as attachments to get the file.
 Removed marks are only hidden until the file is written, so undo brings back marks from any app exactly. Tried on
 nature.com (21 December 2026): an open-access paper opened by itself, and a paywalled one showed the sign-in page.
+
+Zoomed in, a trackpad swipe keeps to its main direction (`axisLock.ts`), as macOS's scroll views do. Chromium has no
+setting for it. The bounce at the edges is lost while the page is wider than the window.
 
 **Done when:** a Nature paper and a Science paper can each be opened, marked up and saved.
 
@@ -192,12 +195,17 @@ Ordered by how much they are likely to be missed.
 
 10. [ ] **People**: following researchers, ORCID search, weekly merge.
 11. [ ] **Imports**: PubMed, bioRxiv and arXiv search, import from PDFs, add manually.
-12. [ ] **Citations**: `citations.json`, copy citation, export to RIS, BibTeX, CSL-JSON and styles.
+12. [x] **Citations**: `citations.json`, copy citation, export to RIS, BibTeX, CSL-JSON and styles. Compared with the Swift
+    code on 233 real records in all nine formats: the same but for backslashes in BibTeX, which Swift escapes wrongly.
+    Different here: doi.org's type names are turned into CSL's (`journal-article` → `article-journal`); a lookup that
+    fails for lack of a connection is tried again rather than put off for a week; until step 8, records are only
+    dropped for papers removed in this app; and a damaged `citations.json` is left alone.
 13. [ ] **Browser button** and handling of `weeklypapers://add`.
 14. [ ] **Supplementary files** and the dropped-files sheet.
 15. [ ] **Several PDF panes**, layouts, pop-out PDF and detached notes.
 16. [ ] **Export**: ZIP exports, notes as PDF, Add Notes to Paper.
-17. [ ] **Cell full issues**, email a paper (link only; mail links can't carry attachments).
+17. [ ] **Cell full issues**. Emailing a paper works from its row (link only; mail links can't carry attachments);
+    choosing the wording, as in the Mac app's Settings ▸ Email, is still to do.
 18. [ ] **Backup and restore**. The Mac's `backup.plist` is a binary property list: read it, but don't overwrite it.
 19. [ ] **Quick start, page tours and Guide**, reworded for Windows and Linux.
 20. [ ] **Label folders** as Windows shortcuts or Linux links, only if risk 3 has a safe answer.
@@ -207,6 +215,10 @@ Ordered by how much they are likely to be missed.
 21. [ ] Fix beta feedback; check speed and memory with a large library.
 22. [ ] Decide on Windows code signing (unsigned installers show a SmartScreen warning), Microsoft Store and Flathub.
 23. [ ] Update `README.md`, `SPEC.md` (a Windows and Linux section) and `SYNC.md`, then merge into `main`.
+24. [x] **Same look as the Mac app**: sidebar, header, filters, paper rows, reading list, notes list and the reader's
+    toolbar (its paperclip and pane buttons come with items 14 and 15). Icons are
+    our own drawings, as Apple's may only be used on Apple's systems. The buttons for Export ZIP, People,
+    Imports and the ? tours come with those features.
 
 ## Where it stands
 

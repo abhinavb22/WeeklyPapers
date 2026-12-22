@@ -1,13 +1,15 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, powerMonitor, protocol, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, net, powerMonitor, protocol, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setFetch } from '../core/http'
-import { articleURL, CONTENT_TYPES, TYPE_TITLES, type Paper } from '../core/papers'
+import { FORMATS, isStyle, writeCitations, type CitationFormat } from '../core/citations'
+import { articleURL, CONTENT_TYPES, doiURL, emailURL, TYPE_TITLES, type Paper } from '../core/papers'
 import type { Settings } from '../core/settings'
 import { Folder } from './folder'
 import { Fetched } from './fetched'
 import { replaceFile } from './files'
-import { createMenu, type Command } from './menu'
+import { createMenu, styleItem, type Command } from './menu'
+import { Citations } from './citations'
 import { Library } from './library'
 import { Notes } from './notes'
 import { Publishers } from './publishers'
@@ -29,6 +31,7 @@ let library: Library
 let notes: Notes
 let fetched: Fetched
 let publishers: Publishers
+let citations: Citations
 const readers = new Map<WebContents, Reader>()
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
@@ -42,7 +45,7 @@ function openWindow(page: '' | '?reader', width: number): BrowserWindow {
     minWidth: 760,
     minHeight: 400,
     // On a Mac the page's own toolbar is the title bar.
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 18 } } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 19 } } : {}),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1A1D24' : '#F7F8FA',
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   })
@@ -71,7 +74,7 @@ function openReader(what: { paper: Paper } | { path: string }) {
   }
   const window = openWindow('?reader', 1200)
   const { webContents } = window
-  const sources = { library, fetched, publishers, proxyPrefix: () => weekly.proxyPrefix }
+  const sources = { library, fetched, publishers, proxyPrefix: () => weekly.proxyPrefix, typeLabel: weekly.labelOf }
   readers.set(webContents, 'path' in what ? new Reader(window, sources, undefined, what.path) : new Reader(window, sources, what.paper))
   webContents.on('destroyed', () => readers.delete(webContents))
 }
@@ -151,6 +154,11 @@ ipcMain.handle('reader:save', async (event) => {
   await attempt(windowOf(event), 'Couldn’t save the PDF', () => readerOf(event).save())
 })
 
+ipcMain.handle('reader:unsave', async (event) => {
+  if (!await confirm(windowOf(event), `Move the PDF to the ${TRASH}?`, 'The paper stays in Collections with its labels, and you can go on reading.', 'Move')) return
+  await attempt(windowOf(event), 'Couldn’t move the PDF', () => readerOf(event).unsave())
+})
+
 ipcMain.handle('reader:choose', async (event) => {
   const path = await choosePdf(windowOf(event))
   if (path) await readerOf(event).use(path)
@@ -221,6 +229,41 @@ ipcMain.handle('weekly:dismiss', (_, id: string) => weekly.toggleDismissed(id))
 ipcMain.handle('weekly:later', (_, id: string) => weekly.toggleLater(id))
 ipcMain.handle('weekly:restore', (_, id: string) => weekly.restore(id))
 ipcMain.handle('weekly:open', (_, id: string) => { const paper = weekly.paper(id); if (paper) openReader({ paper }) })
+ipcMain.handle('citations:copy', async (_, ids: string[], format: CitationFormat) => {
+  const found = await citationsOf(ids)
+  const { text, html, rtf } = writeCitations(found, format)
+  // Word processors take the one with italics.
+  await clipboard.write([new ClipboardItem({ 'text/plain': text, ...(html && rtf && { 'text/html': html, 'text/rtf': rtf }) })])
+  return found.length
+})
+/** Returns the name of the file saved. */
+ipcMain.handle('citations:save', async (event, ids: string[], format: CitationFormat) => {
+  const window = windowOf(event)
+  const { text, rtf } = writeCitations(await citationsOf(ids), format)
+  const { extension } = FORMATS[format]
+  const name = `${ids.length === 1 ? 'citation' : 'citations'}.${extension}`
+  const start = join(library.folder && !library.missing ? join(library.folder.path, 'Citations') : app.getPath('documents'), name)
+  const { filePath } = await dialog.showSaveDialog(window, { defaultPath: start, filters: [{ name: FORMATS[format].short, extensions: [extension] }] })
+  if (!filePath) return undefined
+  let saved: string | undefined
+  await attempt(window, 'Couldn’t save the citations', async () => {
+    // The app's own records, which a CSL-JSON export could be saved over.
+    if (library.folder && filePath.toLowerCase() === join(library.folder.path, 'Citations', 'citations.json').toLowerCase()) throw new Error('Weekly Papers keeps its own records in that file. Choose another name.')
+    await replaceFile(filePath, Buffer.from(isStyle(format) ? rtf! : text))
+    saved = basename(filePath)
+  })
+  return saved
+})
+const citationsOf = (ids: string[]) => citations.of(ids.flatMap((id) => weekly.paper(id) ?? []))
+ipcMain.handle('weekly:doi', (_, id: string) => { const paper = weekly.paper(id); if (paper) return openSite(doiURL(paper)) })
+ipcMain.handle('weekly:email', (event, id: string) => {
+  const paper = weekly.paper(id)
+  if (paper) return attempt(windowOf(event), 'Couldn’t start an email', () => shell.openExternal(emailURL(paper)))
+})
+ipcMain.handle('weekly:show-file', (_, id: string) => {
+  const paper = weekly.paper(id), copy = paper && (library.copyOf(paper) ?? paper)
+  if (copy && library.isSaved(copy)) shell.showItemInFolder(library.folder!.file(copy))
+})
 ipcMain.handle('weekly:forget-sign-in', () => publishers.forget())
 ipcMain.handle('weekly:menu', (event, id: string) => {
   const paper = weekly.paper(id)
@@ -241,7 +284,7 @@ ipcMain.handle('library:collect', async (event, id: string) => {
 ipcMain.handle('library:label', (_, id: string, label: string, on: boolean) => { const paper = weekly.paper(id); if (paper) library.setLabel(paper, label, on) })
 ipcMain.handle('library:rename-label', (_, label: string, name: string) => library.renameLabel(label, name))
 ipcMain.handle('library:delete-label', async (event, label: string) => {
-  if (await confirm(windowOf(event), `Delete the label “${label.replaceAll(':', ' › ')}”?`, 'It’s taken off every paper, with any labels inside it. The papers and their PDFs stay.', 'Delete')) library.deleteLabel(label)
+  if (await confirm(windowOf(event), `Delete the label “${label}”?`, 'It’s taken off every paper, with any labels inside it. The papers and their PDFs stay.', 'Delete')) library.deleteLabel(label)
 })
 ipcMain.handle('library:remove', (_, id: string) => library.toggleRemoving(id))
 ipcMain.handle('library:list', (_, id: string) => library.toggleListed(id))
@@ -295,9 +338,8 @@ async function savePdf(paper: Paper, window?: BrowserWindow) {
   if (source) await attempt(window, 'Couldn’t save the PDF', () => library.savePdf(paper, source))
 }
 
-function openPage(paper?: Paper) {
-  const url = paper && articleURL(paper)
-  if (url && /^https?:/.test(url)) return shell.openExternal(url)
+function openSite(url: string) {
+  if (/^https?:/.test(url)) return shell.openExternal(url)
 }
 
 function paperMenu(paper: Paper, window: BrowserWindow): Menu {
@@ -309,7 +351,7 @@ function paperMenu(paper: Paper, window: BrowserWindow): Menu {
   }))
   return Menu.buildFromTemplate([
     { label: 'Open PDF', click: () => openReader({ paper }) },
-    { label: 'Open in Browser', click: () => void openPage(paper) },
+    { label: 'Open in Browser', click: () => void openSite(articleURL(paper)) },
     { label: 'Copy Link', click: () => clipboard.writeText(articleURL(paper)) },
     { type: 'separator' },
     saved
@@ -328,16 +370,27 @@ function paperMenu(paper: Paper, window: BrowserWindow): Menu {
 
 /** Changes often come in bursts, so the windows are told at most once every 50 ms. */
 function sendChanges() {
-  let waiting = false
+  let waiting = false, papers: Paper[] | undefined, folder: Folder | undefined
   weekly.onChange = publishers.onChange = () => {
+    if (library.collection.papers !== papers || library.folder !== folder) {
+      ({ folder, collection: { papers } } = library)
+      citations.changed()
+    }
     if (waiting) return
     waiting = true
     setTimeout(() => {
       waiting = false
+      showStyle()
       main?.webContents.send('view', weekly.view(publishers.savedAt))
       for (const reader of readers.values()) reader.changed()
     }, 50)
   }
+}
+
+/** Ticks the chosen style in the Citations menu. */
+function showStyle() {
+  const item = Menu.getApplicationMenu()?.getMenuItemById(styleItem(weekly.citationStyle))
+  if (item) item.checked = true
 }
 
 // MARK: Starting and quitting
@@ -367,9 +420,12 @@ function start() {
   notes.onRenamed = (...names) => tell('notes:renamed', ...names)
   notes.onChange = () => tell('notes:changed')
   library.noteSummary = notes.summary
+  citations = new Citations(library)
   sendChanges()
 
-  Menu.setApplicationMenu(createMenu((command) => void run(command)))
+  Menu.setApplicationMenu(createMenu((command) => void run(command), (style) => weekly.changeSettings({ defaultCitationStyle: style })))
+  showStyle()
+  citations.changed()
   const pdf = pdfArgument(process.argv)
   if (pdf) openReader({ path: pdf })
   else showMain()
@@ -401,7 +457,7 @@ if (app.requestSingleInstanceLock()) {
     if (!weekly) return
     event.preventDefault()
     // Every window is closed by now. Quitting again from here would hang.
-    void Promise.all([weekly.saved(), publishers.saved(), notes.saved()]).finally(() => app.exit())
+    void Promise.all([weekly.saved(), publishers.saved(), notes.saved(), citations.saved()]).finally(() => app.exit())
   })
   void app.whenReady().then(start)
 } else {

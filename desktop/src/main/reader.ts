@@ -2,6 +2,7 @@
 import { app, shell, type BrowserWindow, type WebContentsView } from 'electron'
 import { readdir, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { labelsOf } from '../core/collection'
 import { articleURL, displayJournal, plainTitle, type Paper } from '../core/papers'
 import { browserReason, isNamedAfter, opensInBrowser, pdfRequestURL } from '../core/pdfs'
 import type { Fetched } from './fetched'
@@ -22,13 +23,15 @@ export type Stage =
   | { at: 'error'; message: string }
 
 export interface ReaderView {
-  paper?: { id: string; title: string; journal: string; saved: boolean }
+  paper?: { id: string; title: string; journal: string; type: string; collected: boolean; saved: boolean; labels: string[] }
+  /** Every label there is. */
+  labels: string[]
   stage: Stage
   /** Something the user tried that didn't work. */
   problem?: string
 }
 
-export interface ReaderSources { library: Library; fetched: Fetched; publishers: Publishers; proxyPrefix: () => string }
+export interface ReaderSources { library: Library; fetched: Fetched; publishers: Publishers; proxyPrefix: () => string; typeLabel: (p: Paper) => string }
 
 export class Reader {
   file?: PdfFile
@@ -50,8 +53,11 @@ export class Reader {
 
   view(): ReaderView {
     const { paper, stage, problem } = this
+    const { library, typeLabel } = this.sources
     return {
-      paper: paper && { id: paper.id, title: plainTitle(paper), journal: displayJournal(paper), saved: this.sources.library.isSaved(paper) },
+      paper: paper && { id: paper.id, title: plainTitle(paper), journal: displayJournal(paper), type: typeLabel(this.weeklyPaper!),
+        collected: library.copyOf(paper) !== undefined, saved: library.isSaved(paper), labels: labelsOf(library.collection, paper.id) },
+      labels: library.collection.labels,
       stage, problem,
     }
   }
@@ -163,6 +169,16 @@ export class Reader {
     const { library } = this.sources
     await library.savePdf(this.paper!, this.file!.path)
     await this.moveTo(library.folder!.file(this.paper!))
+    this.changed()
+  }
+
+  /** The PDF in Papers/ goes to the Trash. Reading goes on in a copy, kept for 30 days like any fetched PDF. */
+  async unsave() {
+    const { library, fetched } = this.sources
+    const paper = this.paper!
+    await fetched.add(paper, library.folder!.file(paper))
+    await this.moveTo(fetched.file(paper))
+    await library.unsave(paper)
     this.changed()
   }
 

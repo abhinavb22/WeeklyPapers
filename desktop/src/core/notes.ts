@@ -1,6 +1,7 @@
 // Notes are Markdown files in Notes/, one per paper (named like its PDF) or standalone.
 // Ported from App/PaperNotes.swift, App/NoteMarkdown.swift, App/Views/NotesListView.swift and App/Views/StandaloneNotes.swift.
 import { articleURL, displayJournal, doiOf, pmidOf, suggestedFileName, type Paper } from './papers'
+import type { JournalID } from './journals'
 
 export const noteFileName = (p: Paper) => suggestedFileName(p).replace(/\.pdf$/, '.md')
 
@@ -65,6 +66,8 @@ export interface NoteEntry {
   modified: number
   title: string
   journal?: string
+  /** Where its paper came from, for the journal's colour. */
+  source?: JournalID
   date?: string
   snippet?: string
   /** The snippet is "My summary". */
@@ -82,7 +85,7 @@ export function noteEntry(file: string, modified: number, text: string, paper?: 
   const summary = written && plainText(written)
   const start = plainText(split(text).body.map((l) => l.trim()).filter((l) => l && !/^(#|<!--|!\[\[)/.test(l)).slice(0, 3).join(' '))
   return {
-    file, modified, linked, text, paperId: paper?.id,
+    file, modified, linked, text, paperId: paper?.id, source: paper?.journal,
     title: paper?.title ?? noteProperty('title', text) ?? file.replace(/\.md$/i, '').replaceAll('_', ' '),
     journal: paper ? displayJournal(paper) : noteProperty('journal', text),
     date: paper?.date ?? noteProperty('date', text),

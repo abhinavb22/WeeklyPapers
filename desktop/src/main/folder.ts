@@ -1,4 +1,4 @@
-// The user's folder, shared with the Mac app. Only Papers/ is written here so far: Collections/ holds the Mac's
+// The user's folder, shared with the Mac app. Papers/ is written here, Notes/ and Citations/ by their own files. Collections/ holds the Mac's
 // label folders and is left alone, and .weeklypapers/backup.plist is read, never written.
 import { constants } from 'node:fs'
 import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
@@ -84,4 +84,4 @@ export class Folder {
 }
 
 const SETTINGS: (keyof Settings)[] = ['enabledJournals', 'topics', 'excludedFields', 'filteredDisplay', 'listTypes', 'pubmedEnabled', 'biorxivEnabled',
-  'medrxivEnabled', 'arxivEnabled', 'pubmedJournalsOff', 'customPubmedJournals', 'typeOverrides', 'updateSchedules', 'titleFont', 'proxyPrefix']
+  'medrxivEnabled', 'arxivEnabled', 'pubmedJournalsOff', 'customPubmedJournals', 'typeOverrides', 'updateSchedules', 'titleFont', 'proxyPrefix', 'citationFormat']

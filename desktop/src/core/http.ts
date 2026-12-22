@@ -1,6 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 
-export class SourceError extends Error {}
+export class SourceError extends Error {
+  /** Of the HTTP answer, if there was one. */
+  status?: number
+}
 
 const USER_AGENT = 'WeeklyPapers/1.0 (desktop)'
 
@@ -28,7 +31,7 @@ const crossref = new Limiter(200)
 /** arXiv asks for one request every three seconds. */
 const arxiv = new Limiter(3000)
 
-const LIMITERS: Record<string, Limiter> = { Crossref: crossref, PubMed: ncbi, arXiv: arxiv }
+const LIMITERS: Record<string, Limiter> = { 'doi.org': new Limiter(150), Crossref: crossref, PubMed: ncbi, arXiv: arxiv }
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>
 let fetcher: Fetch = (url, init) => fetch(url, init)
@@ -39,7 +42,7 @@ const DROPPED = /TIMED_OUT|TIMEOUT|CONNECTION_(RESET|CLOSED|ABORTED)|ECONNRESET|
 
 /** Returns the body. Temporary server errors are retried up to 3 times (after 1, 2 and 4 s), dropped connections twice. */
 export async function request(url: string, source: string, init: RequestInit = {}): Promise<string> {
-  const send = () => fetcher(url, { ...init, headers: { 'User-Agent': USER_AGENT, ...init.headers }, signal: AbortSignal.timeout(60_000) })
+  const send = () => fetcher(url, { ...init, headers: { 'User-Agent': USER_AGENT, ...init.headers }, signal: init.signal ?? AbortSignal.timeout(60_000) })
     .then(async (r) => ({ status: r.status, body: await r.text() }))
   const limited = () => LIMITERS[source]?.run(send) ?? send()
   for (let attempt = 0; ; attempt++) {
@@ -59,7 +62,7 @@ export async function request(url: string, source: string, init: RequestInit = {
       if (status === 429) throw new SourceError('Springer Nature’s daily limit for this key was reached. Abstracts will load later.')
     }
     // arXiv blocks for longer when asked again; the next check tries it.
-    if (attempt === 3 || source === 'arXiv' || ![429, 500, 502, 503, 504].includes(status)) throw new SourceError(`${source} returned HTTP ${status}`)
+    if (attempt === 3 || source === 'arXiv' || ![429, 500, 502, 503, 504].includes(status)) throw Object.assign(new SourceError(`${source} returned HTTP ${status}`), { status })
     await sleep(1000 * 2 ** attempt)
   }
 }

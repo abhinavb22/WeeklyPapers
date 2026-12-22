@@ -140,6 +140,18 @@ if (scenario === 'smoke') {
   await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), before)
   await clickMarkup(app, 0)
   await page.waitForFunction(() => document.querySelector('#status').textContent === 'Edited')
+  // Zoomed in, a wavering swipe doesn't move the page sideways.
+  await page.locator('#scroller').hover()
+  for (let i = 0; i < 6; i++) { await page.keyboard.down('Control'); await page.mouse.wheel(0, -60); await page.keyboard.up('Control') }
+  const at = () => page.evaluate(() => { const s = document.querySelector('#scroller'); return { left: s.scrollLeft, top: s.scrollTop, wide: s.scrollWidth > s.clientWidth } })
+  await page.waitForTimeout(400)
+  const from = await at()
+  assert(from.wide)
+  for (const [x, y] of [[1, 9], [-6, 21], [9, 33], [12, 27], [-4, 13]]) await page.mouse.wheel(x, y)
+  await page.waitForTimeout(300)
+  const to = await at()
+  assert.equal(to.left, from.left)
+  assert(Math.abs(to.top - from.top - 103) < 2, `scrolled ${to.top - from.top}`)
   const closed = app.waitForEvent('close', { timeout: 10000 })
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
   await closed
@@ -244,13 +256,13 @@ if (scenario === 'library') {
   assert.match(await app.evaluate(() => globalThis.asked), /Bring in/)
   await page.click('#settings button:has-text("Done")')
   await go('Collections')
-  await page.waitForSelector(`${row} .tag:has-text("Saved")`)
+  await page.waitForSelector(`${row} [aria-label="Saved"]`)
   assert.equal(await page.locator('article').count(), 2)
-  assert.equal(await page.locator(`${row} .label`).textContent(), 'AI › Biology')
+  assert.equal(await page.locator(`${row} .label`).textContent(), 'AI:Biology')
 
   // A group shows what's inside it.
   await page.click('#filter-labels')
-  await page.locator('.choices label').first().click()
+  await page.click('.choices label:has-text("AI")')
   await page.click('.picker button:has-text("Done")')
   await page.waitForFunction(() => document.querySelectorAll('article').length === 1)
   await page.click('button:has-text("Clear")')
@@ -261,17 +273,37 @@ if (scenario === 'library') {
   await page.waitForSelector(`${row} .label:has-text("To cite")`)
   await page.click('.picker button:has-text("Done")')
 
+  // Copied with italics for word processors, and exported.
+  await page.click(`${row} .cite`)
+  await page.waitForSelector(`${row} .cite.copied`)
+  const copied = await app.evaluate(async ({ clipboard }) => {
+    const [item] = await clipboard.read()
+    return { text: await clipboard.readText(), html: await (await item.getType('text/html')).text(), types: item.types }
+  })
+  assert.match(copied.text, /^Lovelace, A\. .*\(2026\)\.$/)
+  assert.match(copied.html, /<i>/)
+  assert(copied.types.some((t) => t.includes('rtf')), `no rich text among ${copied.types}`)
+  const ris = join(shots, 'out.ris')
+  await app.evaluate(({ dialog }, path) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: path }) }, ris)
+  await page.click('#export-citations')
+  await page.screenshot({ path: `${shots}/citations.png` })
+  await page.click('#citations button:has-text("Save…")')
+  await page.waitForSelector('#citations [role=status]:has-text("Saved 2 citations")')
+  assert.equal(readFileSync(ris, 'utf8').match(/^TY {2}- /gm).length, 2)
+  await page.click('#citations button:has-text("Close")')
+  for (let i = 0; !existsSync(join(folder, 'Citations', 'citations.json')); i++) { assert(i < 80, 'no citations.json'); await page.waitForTimeout(100) }
+
   await go('My reading list')
   await page.click(`${row} input[type=checkbox]`)
   await page.waitForSelector('section[aria-label="Read"] article')
 
   // Collect a weekly paper, give it a PDF, and take it out again.
-  await go('All papers')
+  await go('Weekly')
   await page.click('[data-id="science.a"] [aria-label=Collect]')
   await page.waitForSelector('[data-id="science.a"] [aria-label=Collect][aria-pressed=true]')
   await answer(download)
   await app.evaluate(({ Menu }) => { Menu.prototype.popup = function () { globalThis.menu = this } })
-  await page.click('[data-id="science.a"] [aria-label=More]')
+  await page.click('[data-id="science.a"] .paper', { button: 'right' })
   await page.waitForTimeout(200)
   await app.evaluate(({ BrowserWindow }) => { globalThis.menu.items.find((i) => i.label.startsWith('Save a Downloaded')).click(null, BrowserWindow.getAllWindows()[0]) })
   const pdfs = () => readdirSync(join(folder, 'Papers')).sort()
@@ -393,7 +425,7 @@ if (scenario === 'reader') {
   await reader.waitForSelector('#find-bar', { state: 'detached' })
 
   // Highlight, comment on another line, erase the highlight, undo that, then undo and redo the comment.
-  const marks = (n) => text(reader, '#marks .count', String(n))
+  const marks = (n) => reader.waitForSelector(`#marks[aria-label="Comments and highlights (${n})"]`)
   await drag(reader, 0.1, 0.31, 0.6, 0.31)
   await reader.click('#highlight')
   await marks(1)
@@ -413,7 +445,7 @@ if (scenario === 'reader') {
   await marks(2)
   await reader.click('#undo')
   await marks(1)
-  await reader.click('#redo')
+  await running.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('?reader')).webContents.send('command', 'redo') })
   await marks(2)
   await reader.click('[role=tab]:has-text("All Marks")')
   assert.equal(await reader.locator('#mark-list li').count(), 2)
@@ -425,6 +457,7 @@ if (scenario === 'reader') {
 
   await reader.click('#saveFile')
   await text(reader, '#saveFile', 'Saved')
+  await reader.screenshot({ path: `${shots}/saved.png` })
   const [saved] = readdirSync(join(folder, 'Papers'))
   assert.equal(saved, 'Lovelace_2026_Nat-Phys_Library-one.pdf')
   const inFile = () => readFileSync(join(folder, 'Papers', saved), 'latin1').match(/\(wp-[0-9a-f]{8}-0\)/g)?.length
@@ -460,6 +493,16 @@ if (scenario === 'reader') {
   running = await open()
   reader = await read(running, 's41567-one')
   await text(reader, '#page', 'Page 3 of 3')
+  // Out of Papers, reading goes on in a copy with the marks.
+  await running.app.evaluate(({ dialog, shell }) => {
+    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
+    shell.trashItem = async (path) => { process.getBuiltinModule('node:fs').rmSync(path) }
+  })
+  await reader.evaluate(() => window.api.reader.unsave())
+  await text(reader, '#saveFile', 'Save File')
+  await reader.waitForSelector('#collect[aria-pressed=true]')
+  assert.deepEqual(readdirSync(join(folder, 'Papers')), [])
+  assert.match(readFileSync(join(profile, 'Fetched PDFs', saved), 'latin1'), /\(wp-[0-9a-f]{8}-0\)/)
   await close(running, reader)
   reader = await read(running, 's41567-three')
   if (process.platform === 'linux') await reader.waitForSelector('#site, canvas')

@@ -1,3 +1,4 @@
+import { AxisLock } from './axisLock'
 import type { PdfClient } from '../pdf/client'
 import { caretAt, columnsOf, findText, lineRects, plainText, wordAt } from '../pdf/selection'
 import type { Mark, NewMark, PageSize, PageText, Rect } from '../pdf/types'
@@ -55,10 +56,12 @@ export class Viewer {
   private column = 0
   private searches = 0
 
+  private axisLock = new AxisLock()
+
   constructor(private pdf: PdfClient, private scroller: HTMLElement, private container: HTMLElement) {
     scroller.addEventListener('scroll', () => this.update(), { passive: true })
     scroller.addEventListener('wheel', (e) => {
-      if (!e.ctrlKey && !e.metaKey) return   // a trackpad pinch arrives with ctrlKey set
+      if (!e.ctrlKey && !e.metaKey) return this.scrollStraight(e)   // a trackpad pinch arrives with ctrlKey set
       e.preventDefault()
       const pixels = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 30 : e.deltaY
       this.setZoom(this.zoom * Math.exp(-Math.max(-60, Math.min(60, pixels)) / 250), e.clientX, e.clientY)
@@ -70,6 +73,16 @@ export class Viewer {
     container.addEventListener('contextmenu', (e) => {
       if (this.pages.length) this.onContext(this.markAt(e))
     })
+  }
+
+  /** Pages wider than the window would drift sideways with every wavering swipe. Otherwise the browser scrolls. */
+  private scrollStraight(e: WheelEvent) {
+    const { scroller } = this
+    if (!e.cancelable || scroller.scrollWidth <= scroller.clientWidth) return
+    const by = this.axisLock.move(e)
+    if (!by) return
+    e.preventDefault()
+    scroller.scrollBy({ left: by.x, top: by.y, behavior: 'instant' })
   }
 
   get pageCount() { return this.pages.length }

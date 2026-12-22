@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+const FILLED = { fill: 'currentColor', stroke: 'none', fillRule: 'evenodd' } as const
+
 /** Drawn on a 20 × 20 grid. */
 const ICONS = {
   bookmark: <path d="M5.5 3.5h9v13L10 13l-4.5 3.5z" />,
@@ -29,19 +31,55 @@ const ICONS = {
   gem: <path d="m7 3.5 6 1.5 2.5 5.5-3 6-5.5-1L4.5 9.5zM7 3.5l2 6-2 6M13 5 9 9.5l3.5 7" />,
   refresh: <path d="M15.75 8A6.25 6.25 0 1 0 16.25 11M16 4.25V8h-3.75" />,
   settings: <path d="M3.5 6.5h7M14.5 6.5h2M3.5 13.5h2M9.5 13.5h7M12.5 4.5a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM7.5 11.5a2 2 0 1 1 0 4 2 2 0 0 1 0-4z" />,
+  // Filled ones, for the sidebar, the types and row states. Drawn here: Apple's symbols may only be used on Apple's systems.
+  weekly: <g {...FILLED}><path d="M7.5 3h9A1.5 1.5 0 0 1 18 4.5v11a1.5 1.5 0 0 1-1.5 1.5H5.6A2.6 2.6 0 0 0 6 15.5v-11A1.5 1.5 0 0 1 7.5 3zM8.5 5.5v3h7v-3zM8.5 10.4v1.3h7v-1.3zM8.5 13.2v1.3h7v-1.3z" /><path d="M5 6v9.5a1.5 1.5 0 0 1-3 0v-8A1.5 1.5 0 0 1 3.5 6z" /></g>,
+  book: <path {...FILLED} d="M6.25 2h9.25a.5.5 0 0 1 .5.5V14H6.5a1.25 1.25 0 0 0 0 2.5H16v1a.5.5 0 0 1-.5.5h-9A2.5 2.5 0 0 1 4 15.5V4.25A2.25 2.25 0 0 1 6.25 2z" />,
+  books: <g {...FILLED}><path d="M2.4 4.5h2.7a.6.6 0 0 1 .6.6v11.3a.6.6 0 0 1-.6.6H2.4a.6.6 0 0 1-.6-.6V5.1a.6.6 0 0 1 .6-.6zM1.8 7v1.1h3.9V7zM7.3 2.5h3.1a.6.6 0 0 1 .6.6v13.3a.6.6 0 0 1-.6.6H7.3a.6.6 0 0 1-.6-.6V3.1a.6.6 0 0 1 .6-.6zM6.7 5v1.1H11V5zM6.7 13.4v1.1H11v-1.1z" /><path d="m12.4 4.6 2.6-.7a.6.6 0 0 1 .7.4l2.9 11a.6.6 0 0 1-.4.7l-2.6.7a.6.6 0 0 1-.7-.4L12 5.3a.6.6 0 0 1 .4-.7z" /></g>,
+  page: <g {...FILLED}><path d="M5.5 2H10v4.75A1.75 1.75 0 0 0 11.75 8.5H16v8a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 4 16.5v-13A1.5 1.5 0 0 1 5.5 2zM6.75 10.75v1.2h6.5v-1.2zM6.75 13.5v1.2h6.5v-1.2z" /><path d="M11.3 2.1 15.9 7.2h-4.1a.5.5 0 0 1-.5-.5z" /></g>,
+  plainPage: <path {...FILLED} d="M5.5 2h9A1.5 1.5 0 0 1 16 3.5v13a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 4 16.5v-13A1.5 1.5 0 0 1 5.5 2zM6.75 5v1.2h6.5V5zM6.75 7.9v1.2h6.5V7.9zM6.75 10.8V12h4v-1.2z" />,
+  medical: <path {...FILLED} d="M7 5V3.75A1.75 1.75 0 0 1 8.75 2h2.5A1.75 1.75 0 0 1 13 3.75V5h3.5A1.5 1.5 0 0 1 18 6.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 15.5v-9A1.5 1.5 0 0 1 3.5 5zM8.4 5h3.2V3.9a.5.5 0 0 0-.5-.5H8.9a.5.5 0 0 0-.5.5zM9.1 7.7V10.1H6.7v1.8h2.4v2.4h1.8v-2.4h2.4v-1.8h-2.4V7.7z" />,
+  collections: <path {...FILLED} d="M6 2h8a1 1 0 0 1 1 1v14.2a.5.5 0 0 1-.8.4L10 14.2l-4.2 3.4a.5.5 0 0 1-.8-.4V3a1 1 0 0 1 1-1z" />,
+  checklist: <><circle {...FILLED} cx="4.5" cy="5.5" r="3" /><path d="m3.2 5.6 1 1 1.7-2.2" stroke="var(--sidebar, #fff)" strokeWidth="1.1" /><circle cx="4.5" cy="14" r="2.3" /><path d="M10 5.5h8M10 14h8" strokeWidth="1.7" /></>,
+  notes: <><rect x="2" y="3.5" width="16" height="13" rx="2" strokeWidth="1.6" /><path {...FILLED} d="M2 7V5.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2V7z" /><path d="M5.5 10h9M5.5 13h6" /></>,
+  quotes: <path {...FILLED} d="M8.6 5.2c.4.3.3.8-.1 1C6.9 7 6 8 5.8 9.3a2.9 2.9 0 1 1-2.9 3c0-3.7 1.5-6 4.6-7.3a1 1 0 0 1 1.1.2zM17.6 5.2c.4.3.3.8-.1 1-1.6.8-2.5 1.8-2.7 3.1a2.9 2.9 0 1 1-2.9 3c0-3.7 1.5-6 4.6-7.3a1 1 0 0 1 1.1.2z" />,
+  check: <path d="m4.5 10.5 3.5 3.5 7.5-8.5" strokeWidth="2" />,
+  zoomOut: <><circle cx="8.75" cy="8.75" r="6" /><path d="m13.25 13.25 4 4M6 8.75h5.5" /></>,
+  zoomIn: <><circle cx="8.75" cy="8.75" r="6" /><path d="m13.25 13.25 4 4M6 8.75h5.5M8.75 6v5.5" /></>,
+  compass: <><circle cx="10" cy="10" r="7.25" /><path d="m13.5 6.5-2.2 4.8-4.8 2.2 2.2-4.8z" /></>,
+  circle: <circle cx="10" cy="10" r="7.25" />,
+  gear: <><circle cx="10" cy="10" r="5.6" /><circle cx="10" cy="10" r="2" /><circle cx="10" cy="10" r="7.1" strokeWidth="1.7" strokeLinecap="butt" strokeDasharray="2.3 3.276" /></>,
+  flask: <path {...FILLED} d="M7 2h6a.7.7 0 0 1 0 1.4h-.5v4.2l4.3 7.7A1.8 1.8 0 0 1 15.2 18H4.8a1.8 1.8 0 0 1-1.6-2.7l4.3-7.7V3.4H7A.7.7 0 0 1 7 2z" />,
+  bubble: <path {...FILLED} d="M4.5 3h11A2.5 2.5 0 0 1 18 5.5v6a2.5 2.5 0 0 1-2.5 2.5H9.5L6 17.5V14H4.5A2.5 2.5 0 0 1 2 11.5v-6A2.5 2.5 0 0 1 4.5 3zM5.75 6.3v1.2h8.5V6.3zM5.75 9.3v1.2h6V9.3z" />,
+  people: <g {...FILLED}><circle cx="13.2" cy="6.7" r="2.9" /><path d="M8.2 16c0-3 2-5 5-5s5 2 5 5z" /><circle cx="6" cy="7.3" r="2.3" /><path d="M1.5 15.5c0-2.7 1.7-4.5 4.5-4.5.8 0 1.5.15 2.1.4A6.3 6.3 0 0 0 6.8 15.5z" /></g>,
+  question: <><circle cx="10" cy="10" r="7.25" /><path d="M7.9 8.1a2.15 2.15 0 1 1 3.3 1.8c-.8.5-1.2.9-1.2 1.7M10 13.9h.01" /></>,
+  questioned: <><circle {...FILLED} cx="10" cy="10" r="8" /><path d="M7.9 8.1a2.15 2.15 0 1 1 3.3 1.8c-.8.5-1.2.9-1.2 1.7M10 13.9h.01" stroke="#fff" /></>,
+  dismiss: <><circle cx="10" cy="10" r="7.25" /><path d="m7.4 7.4 5.2 5.2m0-5.2-5.2 5.2" /></>,
+  bringBack: <><circle cx="10" cy="10" r="7.25" /><path d="M8.3 6.3 6.3 8.3l2 2M6.5 8.3h4.7a2.3 2.3 0 0 1 0 4.6H8.7" /></>,
+  ticked: <><circle {...FILLED} cx="10" cy="10" r="8" /><path d="m6.6 10.3 2.3 2.3 4.4-5" stroke="var(--tick, #fff)" strokeWidth="1.7" /></>,
+  envelope: <><rect x="2" y="4" width="16" height="12" rx="1.8" /><path d="m2.7 5 6.2 5.4a1.7 1.7 0 0 0 2.2 0L17.3 5M2.8 15.2l5-5M17.2 15.2l-5-5" strokeWidth="1.1" /></>,
+  addToList: <><circle {...FILLED} cx="5" cy="5.5" r="3.2" /><path d="M5 3.9v3.2M3.4 5.5h3.2" stroke="var(--row, #fff)" strokeWidth="1.1" /><path d="M10.5 5.5h7M3 11h14.5M3 15.5h14.5" /></>,
+  onList: <><circle {...FILLED} cx="5" cy="5.5" r="3.2" /><path d="m3.5 5.6 1.1 1.1 1.8-2.3" stroke="var(--row, #fff)" strokeWidth="1.1" /><path d="M10.5 5.5h7M3 11h14.5M3 15.5h14.5" /></>,
+  sidebar: <><rect x="2.25" y="3.75" width="15.5" height="12.5" rx="2.5" /><path d="M8 3.75v12.5M4.5 7h1.25M4.5 9.5h1.25M4.5 12h1.25" /></>,
+  number: <path d="M8 3.5 6.5 16.5M13.5 3.5 12 16.5M4 7.5h12.5M3.5 12.5H16" />,
+  tag: <><path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h5.2l7 7a1.5 1.5 0 0 1 0 2.1l-4.6 4.6a1.5 1.5 0 0 1-2.1 0l-7-7z" /><path d="M6.6 6.6h.01" strokeWidth="2" /></>,
+  chevron: <path d="m7.5 5 5 5-5 5" strokeWidth="1.9" />,
+  text: <path d="M4 5.5V4h12v1.5M10 4v12M8 16h4" />,
+  filter: <path d="M3 6h14M5.5 10h9M8 14h4" />,
 } satisfies Record<string, ReactNode>
 
-export function Icon({ name }: { name: keyof typeof ICONS }) {
+export type IconName = keyof typeof ICONS
+
+export function Icon({ name }: { name: IconName }) {
   return <svg className="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{ICONS[name]}</svg>
 }
 
 /** MarkIcon in App/Views/WebAndPDF.swift: "Ab" under a highlighter, or over a wavy line. */
-export function MarkIcon({ kind, color }: { kind: 'highlight' | 'underline'; color: string }) {
+export function MarkIcon({ kind }: { kind: 'highlight' | 'underline' }) {
   return (
     <svg className="icon" viewBox="0 0 20 20" aria-hidden>
-      {kind === 'highlight' ? <rect x="0.5" y="3" width="19" height="14" rx="3" fill={color} />
-        : <path d="M1.5 16.5q2.1-2.4 4.25 0t4.25 0 4.25 0 4.25 0" fill="none" stroke={color} strokeWidth="1.8" strokeLinecap="round" />}
-      <text x="10" y="14" textAnchor="middle" fontSize="12" fontWeight="600" fill={kind === 'highlight' ? '#1a1d24' : 'currentColor'}>Ab</text>
+      {kind === 'highlight' ? <rect x="0.5" y="3" width="19" height="14" rx="3" fill="currentColor" opacity="0.42" />
+        : <path d="M1.5 16.5q2.1-2.4 4.25 0t4.25 0 4.25 0 4.25 0" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />}
+      <text x="10" y="14" textAnchor="middle" fontSize="12" fontWeight="600" fill="currentColor">Ab</text>
     </svg>
   )
 }

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { addFeed, fetchCurrentIssue, makeIssue, parseTocFeed, type CrossrefItem } from '../src/core/crossref'
 import { openAlexInfo, parseSpringer } from '../src/core/details'
 import { setFetch } from '../src/core/http'
-import { articleURL, classify, suggestedFileName, type Paper } from '../src/core/papers'
+import { articleURL, classify, emailURL, suggestedFileName, type Paper } from '../src/core/papers'
 import { isNamedAfter, opensInBrowser, pdfRequestURL } from '../src/core/pdfs'
 import { isDue, lastSlot, lastWeek, isoDay, type FetchLog } from '../src/core/schedule'
 import { defaultSettings } from '../src/core/settings'
@@ -179,4 +179,11 @@ describe('getting PDFs', () => {
     expect(isNamedAfter(nature({ id: 'pmid-41234567', journal: 'pubmed', storedDOI: '10.1016/j.cell.2026.08.056' }), 'j.cell.2026.08.056 (1).pdf')).toBe(true)
     expect(isNamedAfter(nature({ id: 'pmid-12', journal: 'pubmed' }), 'notes 12.pdf')).toBe(false)
   })
+})
+
+it('starts an email with the title, journal, date and link', () => {
+  const paper: Paper = { id: 'x', journal: 'manual', title: 'A <i>b</i> & c', authors: [], date: '2026-01-02', isOpenAccess: false, storedDOI: '10.1/a#b', journalName: 'Cell' }
+  const url = new URL(emailURL(paper))
+  expect(url.searchParams.get('subject')).toBe('A b & c')
+  expect(url.searchParams.get('body')).toBe('A b & c\r\n\r\nCell · 2 Jan 2026\r\nhttps://doi.org/10.1/a%23b')
 })

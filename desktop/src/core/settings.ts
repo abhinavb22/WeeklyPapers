@@ -1,3 +1,4 @@
+import type { CitationFormat } from './citations'
 import { FLAGSHIP, PUBMED_JOURNALS, type JournalID } from './journals'
 import { CONTENT_TYPES, type ContentType, type Field } from './papers'
 import type { Schedules } from './schedule'
@@ -23,6 +24,10 @@ export interface Settings {
   titleFont: TitleFont
   /** The library's, e.g. "https://login.ezproxy.myschool.edu/login?url=". */
   proxyPrefix: string
+  /** What the button after a title copies. */
+  defaultCitationStyle: CitationFormat
+  /** Last chosen when exporting. */
+  citationFormat: CitationFormat
 }
 
 export type TitleFont = 'newYork' | 'charter' | 'iowan' | 'georgia' | 'baskerville'
@@ -43,6 +48,8 @@ export const defaultSettings = (): Settings => ({
   updateSchedules: {},
   titleFont: 'charter',
   proxyPrefix: '',
+  defaultCitationStyle: 'nature',
+  citationFormat: 'ris',
 })
 
 /** Upper case, as Swift writes them. */

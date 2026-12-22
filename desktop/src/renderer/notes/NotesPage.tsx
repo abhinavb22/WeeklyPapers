@@ -1,9 +1,11 @@
 // Every note, with the chosen one beside the list. Ported from App/Views/NotesListView.swift.
 import { useEffect, useRef, useState } from 'react'
 import type { NoteEntry } from '../../core/notes'
+import { shortDate } from '../../core/papers'
 import { Edge } from '../Edge'
 import { Icon } from '../Icon'
 import { useRemembered } from '../remembered'
+import { accent, Empty } from '../Row'
 import { PaperDialog, TitleDialog } from './dialogs'
 import { NoteEditor, type NoteHandle } from './NoteEditor'
 
@@ -79,21 +81,21 @@ export function NotesPage({ entries, search }: { entries: NoteEntry[]; search: s
             <li key={n.file} aria-current={n.file === selected || undefined} onContextMenu={(e) => { e.preventDefault(); void more(n) }}>
               <button className="open-note" onClick={() => setSelected(n.file)}>
                 <span className="note-title">{n.title}</span>
-                <small>{[n.journal, n.date].filter(Boolean).join(' · ')}{n.linked ? !n.paperId && ' · Paper not in app' : <b>Standalone</b>}<time title={`Edited ${new Date(n.modified).toLocaleString()}`}>{ago(n.modified)}</time></small>
+                <small>{n.journal && <b data-accent={n.source && accent(n.source)}>{n.journal}</b>}{n.date && shortDate(n.date)}{n.linked ? !n.paperId && <span className="missing">Paper not in app</span> : <b className="standalone"><Icon name="note" />Standalone</b>}<time title={`Edited ${new Date(n.modified).toLocaleString()}`}>{ago(n.modified)}</time></small>
                 {n.snippet && <span className={n.summarised ? 'snippet mine' : 'snippet'}>{n.snippet}</span>}
               </button>
-              {n.paperId && <button className="pdf" title="Open the paper" onClick={() => weekly.open(n.paperId!)}>PDF</button>}
+              {n.paperId && <button className="pdf" title="Open the paper" onClick={() => weekly.open(n.paperId!)}><Icon name="book" />PDF</button>}
               <button className="more" aria-label="More" onClick={() => more(n)}><Icon name="more" /></button>
             </li>
           ))}
         </ul>
-        {!shown.length && <p className="empty">{query ? 'No notes match.' : entries.length ? 'None of this kind yet.' : 'No notes yet. Open a paper and click Notes, or make a standalone note.'}</p>}
+        {!shown.length && (query || entries.length ? <Empty icon="notes" title={query ? 'No notes match' : 'None of this kind yet'} /> : <Empty icon="notes" title="No notes yet">Open a paper and click Notes, or make a standalone note.</Empty>)}
       </div>
       {open ? (
         <NoteEditor key={open.file} file={open.file} ref={editor}>
           {!open.linked && <button aria-label="Add a paper" title="Add a paper from Collections to the note" onClick={() => setAddingPaper(true)}><Icon name="bookmark" /></button>}
         </NoteEditor>
-      ) : <p className="empty">Choose a note to read or edit it.</p>}
+      ) : <Empty icon="note" title="Choose a note">Click a note on the left to read or edit it.</Empty>}
       {naming !== undefined && <TitleDialog title={entries.find((n) => n.file === naming)?.title} done={named} />}
       {addingPaper && <PaperDialog done={(paper) => { setAddingPaper(false); if (paper && !editor.current!.text().includes(paper.reference)) editor.current!.insert(paper.reference) }} />}
     </div>

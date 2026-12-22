@@ -8,7 +8,7 @@ import { activePubMedJournals, defaultSettings, type Settings } from '../core/se
 import { searchArXiv, searchPreprints, searchPubMed } from '../core/topicSearch'
 import { termsOf, topicMatches, type TopicGroup } from '../core/topics'
 import {
-  automaticType, currentPapers, emptyData, issueLabel, issuePapers, makeRows, overrideKey, searchable, searchText, TOPIC_SOURCES,
+  automaticType, currentPapers, emptyData, issueLabel, issuePapers, makeRows, overrideKey, searchable, searchText, TOPIC_SOURCES, typeLabel,
   type Row, type TopicSource, type Triage, type WeeklyData,
 } from '../core/weekly'
 import type { Backup } from './folder'
@@ -88,6 +88,7 @@ export class Weekly {
   /** Every paper the app knows, Collections first. */
   known = (): Paper[] => [...this.library.collection.papers, ...this.triage.later, ...currentPapers(this.data, this.settings)]
 
+  get citationStyle() { return this.settings.defaultCitationStyle }
   get proxyPrefix() { return this.settings.proxyPrefix }
 
   current = () => currentPapers(this.data, this.settings)
@@ -282,6 +283,8 @@ export class Weekly {
     const chosen = this.settings.typeOverrides[overrideKey(paper)]
     return { type: chosen ?? automaticType(this.data, paper), chosen: chosen !== undefined }
   }
+
+  labelOf = (paper: Paper) => typeLabel(this.data, this.settings, paper)
 
   /** null goes back to the automatic type. */
   reassign(paper: Paper, type: ContentType | null) {

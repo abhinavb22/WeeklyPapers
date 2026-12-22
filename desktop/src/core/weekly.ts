@@ -92,6 +92,13 @@ export const overrideKey = (p: Paper) => doiOf(p).toLowerCase() || p.id
 
 export const automaticType = (data: WeeklyData, p: Paper) => classify(p, data.details[p.id]?.articleType, data.openAlex[p.id]?.type)
 
+/** "Report", "Review"…: the journal's own word for it, if it has one. */
+export function typeLabel(data: WeeklyData, settings: Settings, p: Paper): string {
+  const chosen = settings.typeOverrides[overrideKey(p)]
+  const own = p.journal === 'pubmed' || chosen ? undefined : data.details[p.id]?.articleType || p.feedType
+  return own || TYPE_TITLES[chosen ?? automaticType(data, p)].singular
+}
+
 export const abstractOf = (data: WeeklyData, p: Paper) =>
   data.details[p.id]?.abstract || p.crossrefAbstract || data.openAlex[p.id]?.abstract || ''
 
@@ -123,9 +130,7 @@ export function makeRows(data: WeeklyData, settings: Settings, triage: Triage, s
     const copy = collectedCopy(p)
     const removing = copy && shelf.collection.removing[copy.id]
     const text = searchText(data, p)
-    const chosen = settings.typeOverrides[overrideKey(p)]
-    const type = chosen ?? automaticType(data, p)
-    const label = p.journal === 'pubmed' || chosen ? undefined : data.details[p.id]?.articleType || p.feedType
+    const type = settings.typeOverrides[overrideKey(p)] ?? automaticType(data, p)
     const fields = members.filter((m) => m.ids.has(p.id) || data.openAlex[p.id]?.fields.includes(m.field))
     const abstract = abstractOf(data, p)
     return {
@@ -139,7 +144,7 @@ export function makeRows(data: WeeklyData, settings: Settings, triage: Triage, s
       summary: (p.journal === 'cell' && p.feedSummary) || abstract || p.feedSummary || '',
       mine: copy && shelf.noteSummary(copy),
       type,
-      typeLabel: label || TYPE_TITLES[type].singular,
+      typeLabel: typeLabel(data, settings, p),
       openAccess: p.isOpenAccess,
       topics: settings.topics.filter((t) => found.get(t.id)!.has(p.id) || topicMatches(t, text)).map((t) => t.id),
       skipped: fields.length > 0 && fields.every((m) => excluded.has(m.field)) && !restored.has(p.id),

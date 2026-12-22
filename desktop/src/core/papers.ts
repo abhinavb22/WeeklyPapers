@@ -197,3 +197,19 @@ const OPENALEX_SUBFIELDS: Record<string, Field> = {
 }
 
 export const fieldFromOpenAlex = (field: string, subfield = ''): Field | undefined => OPENALEX_SUBFIELDS[subfield] ?? OPENALEX_FIELDS[field]
+
+/** "2 Jan 2026" */
+export function shortDate(iso: string): string {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? new Date(`${iso}T00:00:00`) : undefined
+  return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : iso
+}
+
+/** Where the DOI button goes. */
+export const doiURL = (p: Paper) => doiOf(p) ? `https://doi.org/${encodeURI(doiOf(p)).replaceAll('#', '%23').replaceAll('?', '%3F')}` : articleURL(p)
+
+/** A draft in the mail app, as in EmailTemplate (App/EmailPaper.swift). A mail link can't carry the PDF. */
+export function emailURL(p: Paper): string {
+  const title = plainTitle(p)
+  const body = [title, '', [displayJournal(p), shortDate(p.date)].filter(Boolean).join(' · '), doiURL(p)].join('\r\n')
+  return `mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`
+}
