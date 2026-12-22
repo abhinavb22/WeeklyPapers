@@ -1,0 +1,312 @@
+// Fetching and remembering. Ported from App/Library.swift and App/Triage.swift.
+import { fetchCurrentIssue, newestFirst } from '../core/crossref'
+import { fetchFieldMembers, fetchOpenAlex, fetchSpringer } from '../core/details'
+import { ISSUE_JOURNALS, JOURNALS, type JournalID } from '../core/journals'
+import { doiOf, FIELD_IDS, type ContentType, type Paper } from '../core/papers'
+import { isDue, lastWeek, type DateWindow } from '../core/schedule'
+import { activePubMedJournals, defaultSettings, type Settings } from '../core/settings'
+import { searchArXiv, searchPreprints, searchPubMed } from '../core/topicSearch'
+import { termsOf, topicMatches, type TopicGroup } from '../core/topics'
+import {
+  automaticType, currentPapers, emptyData, issueLabel, issuePapers, makeRows, overrideKey, searchable, searchText, TOPIC_SOURCES,
+  type Row, type TopicSource, type Triage, type WeeklyData,
+} from '../core/weekly'
+import type { Backup } from './folder'
+import type { Library } from './library'
+import type { ApiKey } from './secrets'
+import type { JsonFile } from './store'
+
+export interface View {
+  rows: Row[]
+  /** Collections, newest added first. */
+  collection: Row[]
+  labels: string[]
+  /** Paper ids, in reading order. */
+  reading: string[]
+  folder?: { path: string; missing: boolean }
+  settings: Settings
+  issues: ReturnType<typeof issueLabel>[]
+  errors: string[]
+  /** Why Nature's abstracts are missing. */
+  abstractsNote?: string
+  refreshing: boolean
+  lastRefresh?: number
+  apiKey: { set: boolean; temporary: boolean }
+}
+
+interface Files { settings: JsonFile<Settings>; data: JsonFile<WeeklyData>; triage: JsonFile<Triage> }
+
+export class Weekly {
+  onChange = () => {}
+  private settings: Settings
+  private data: WeeklyData
+  private triage: Triage
+  private refreshing = false
+  /** Something changed that needs fetching while a refresh was running. */
+  private again = false
+  private errors = new Map<string, string>()
+  private abstractsNote?: string
+
+  constructor(private files: Files, private apiKey: ApiKey, readonly library: Library) {
+    library.onChange = () => this.onChange()
+    const saved = files.settings.load()
+    this.settings = { ...defaultSettings(), ...saved }
+    if (!saved) files.settings.save(this.settings)   // keeps the first topics' ids
+    this.data = { ...emptyData(), ...files.data.load() }
+    this.triage = { later: [], dismissed: [], restored: [], ...files.triage.load() }
+  }
+
+  view(): View {
+    const { library } = this
+    const { weekly, collection } = makeRows(this.data, this.settings, this.triage, library)
+    return {
+      rows: weekly,
+      collection,
+      labels: library.collection.labels,
+      reading: library.reading.map((i) => i.id),
+      folder: library.folder && { path: library.folder.path, missing: library.missing },
+      settings: this.settings,
+      issues: ISSUE_JOURNALS.filter((j) => this.settings.enabledJournals.includes(j)).flatMap((j) => this.data.issues[j] ?? []).map(issueLabel),
+      errors: [...this.errors.values()],
+      abstractsNote: !this.apiKey.value && this.settings.enabledJournals.includes('nature')
+        ? 'Add a free Springer Nature API key in Settings to see Nature’s abstracts.' : this.abstractsNote,
+      refreshing: this.refreshing,
+      lastRefresh: this.data.lastRefresh,
+      apiKey: { set: this.apiKey.value !== '', temporary: this.apiKey.temporary },
+    }
+  }
+
+  saved = () => Promise.all([...Object.values(this.files).map((f) => f.saved()), this.library.stored()])
+
+  paper = (id: string): Paper | undefined =>
+    currentPapers(this.data, this.settings).find((p) => p.id === id) ?? this.triage.later.find((p) => p.id === id)
+    ?? this.library.collection.papers.find((p) => p.id === id)
+
+  current = () => currentPapers(this.data, this.settings)
+
+  /** Brings in what the Mac app backed up in a folder. */
+  bringIn({ settings, triage }: Backup) {
+    const later = [...this.triage.later, ...triage.later.filter((p) => !this.triage.later.some((o) => o.id === p.id))]
+    const both = (a: string[], b: string[]) => [...new Set([...a, ...b])]
+    this.setTriage({ later, dismissed: both(this.triage.dismissed, triage.dismissed), restored: both(this.triage.restored, triage.restored) })
+    this.changeSettings(settings)
+  }
+
+  // MARK: Refreshing
+
+  /** force (the Refresh button) checks every journal now; otherwise only what's due by the schedule. */
+  async refresh(force: boolean) {
+    if (this.refreshing) { this.again = true; return }
+    const { settings, data } = this
+    const now = new Date()
+    const due = (source: string) => isDue(source, data.log, now, settings.updateSchedules)
+    const journals = ISSUE_JOURNALS.filter((j) => settings.enabledJournals.includes(j) && (force || !data.issues[j] || due(j)))
+    const sources = TOPIC_SOURCES.filter((s) => {
+      const topics = searchable(settings, s)
+      const missing = topics.some((t) => !data.topicPapers[s][t.id]) && now.getTime() - (data.log.attempted[s] ?? 0) > 3_600_000
+      return topics.length > 0 && (missing || due(s) || (force && this.errors.has(s)))
+    })
+    if (!journals.length && !sources.length) return
+
+    this.refreshing = true
+    this.onChange()
+    try {
+      const week = lastWeek(now, settings.updateSchedules)
+      const load = (source: TopicSource) => this.loadTopics(source, searchable(this.settings, source), week, true)
+      await Promise.all([
+        ...sources.filter((s) => s !== 'pubmed').map(load),
+        // PubMed leaves out papers already in the issues, and the extras cover both.
+        this.loadIssues(journals, now)
+          .then(() => Promise.all([this.loadAbstracts(), sources.includes('pubmed') && load('pubmed')]))
+          .then(() => this.loadExtras()),
+      ])
+      this.prune()
+      data.lastRefresh = Date.now()
+      void this.library.tidy(this.current())
+    } finally {
+      this.refreshing = false
+      this.save()
+    }
+    if (this.again) { this.again = false; void this.refresh(false) }
+  }
+
+  private async loadIssues(journals: JournalID[], now: Date) {
+    this.errors.delete('journals')
+    const failures: string[] = []
+    await Promise.all(journals.map(async (j) => {
+      try {
+        this.data.issues[j] = await fetchCurrentIssue(j, now)
+        this.logFetch(j, true)
+        this.onChange()
+      } catch (e) {
+        failures.push(`${JOURNALS[j].name} (${(e as Error).message})`)
+        this.logFetch(j, false)
+      }
+    }))
+    if (failures.length) this.errors.set('journals', `Couldn’t update ${failures.join(', ')}. It will try again within the hour.`)
+    this.save()
+  }
+
+  private logFetch(source: string, worked: boolean) {
+    this.data.log[worked ? 'fetched' : 'attempted'][source] = Date.now()
+    if (worked) delete this.data.log.attempted[source]
+  }
+
+  private save() {
+    this.files.data.save(this.data)
+    this.onChange()
+  }
+
+  /** whole: every topic of the source, so its slot counts as done. */
+  private async loadTopics(source: TopicSource, topics: TopicGroup[], week: DateWindow, whole: boolean) {
+    const failures: string[] = []
+    for (const topic of topics) {
+      try {
+        const found = await this.search(source, topic, week)
+        const now = this.settings.topics.find((t) => t.id === topic.id)
+        if (now?.keywords === topic.keywords) this.data.topicPapers[source][topic.id] = found   // not edited meanwhile
+      } catch (e) {
+        failures.push(`${topic.name} (${(e as Error).message})`)
+        // Nothing to show: count it as missing, so the next check looks again.
+        if (!this.data.topicPapers[source][topic.id]?.length) delete this.data.topicPapers[source][topic.id]
+      }
+    }
+    if (failures.length) this.errors.set(source, `Couldn’t update ${JOURNALS[source].name} for ${failures.join(', ')}.`)
+    else this.errors.delete(source)
+    if (whole) this.logFetch(source, !failures.length)
+    this.onChange()
+  }
+
+  private async search(source: TopicSource, topic: TopicGroup, week: DateWindow): Promise<Paper[]> {
+    const terms = termsOf(topic)
+    if (source === 'pubmed') {
+      const papers = await searchPubMed(terms, topic.restrictPubMed === false ? undefined : activePubMedJournals(this.settings), week)
+      const inIssues = new Set(issuePapers(this.data, this.settings).map((p) => doiOf(p).toLowerCase()))
+      return papers.filter((p) => !p.storedDOI || !inIssues.has(p.storedDOI)).sort(newestFirst)
+    }
+    const papers = source === 'arxiv' ? await searchArXiv(terms, week) : await searchPreprints(terms, week, source)
+    return papers.filter((p) => topicMatches(topic, searchText(this.data, p)))
+  }
+
+  /** Nature abstracts, about 3 requests an issue. */
+  private async loadAbstracts() {
+    const nature = issuePapers(this.data, this.settings).filter((p) => p.journal === 'nature')
+    this.abstractsNote = undefined
+    if (!nature.length || !this.apiKey.value) return
+    const missing = nature.filter((p) => !this.data.details[p.id])
+    try {
+      const found = await fetchSpringer(missing.map(doiOf), this.apiKey.value)
+      for (const p of missing) {
+        const detail = found.get(doiOf(p).toLowerCase())
+        if (detail) this.data.details[p.id] = detail
+      }
+    } catch (e) {
+      this.abstractsNote = (e as Error).message
+    }
+  }
+
+  /** Types, subject areas and open abstracts. OpenAlex can lag a few days, so gaps are asked for again. */
+  private async loadExtras() {
+    const { data } = this
+    const known = [...issuePapers(data, this.settings), ...Object.values(data.topicPapers.pubmed).flat()]
+    const missing = known.filter((p) => doiOf(p) && (!data.openAlex[p.id]?.type || !data.openAlex[p.id].fields.length))
+    const openAlex = missing.length ? fetchOpenAlex(missing.map(doiOf)).then((found) => {
+      for (const p of missing) {
+        const info = found.get(doiOf(p).toLowerCase())
+        if (info) data.openAlex[p.id] = info
+      }
+    }) : undefined
+    const feeds = this.settings.enabledJournals.includes('nature') ? FIELD_IDS.map(async (field) => {
+      data.fieldMembers[field] = [...new Set([...data.fieldMembers[field] ?? [], ...await fetchFieldMembers(field)])]
+    }) : []
+    // Only extras: without them the lists still work, and the next refresh asks again.
+    await Promise.allSettled([openAlex, ...feeds])
+  }
+
+  /** Forgets details and dismissals of papers no longer in any list. */
+  private prune() {
+    const { data, triage } = this
+    const lists = [...Object.values(data.issues).flatMap((i) => i.papers), ...Object.values(data.topicPapers).flatMap((t) => Object.values(t).flat())]
+    const listed = new Set(lists.map((p) => p.id))
+    const kept = new Set([...listed, ...triage.later.map((p) => p.id)])
+    const keep = <T>(items: Record<string, T>) => Object.fromEntries(Object.entries(items).filter(([id]) => kept.has(id)))
+    data.details = keep(data.details)
+    data.openAlex = keep(data.openAlex)
+    for (const field of FIELD_IDS) data.fieldMembers[field] = data.fieldMembers[field]?.filter((id) => kept.has(id))
+    this.setTriage({ ...triage, dismissed: triage.dismissed.filter((id) => listed.has(id)), restored: triage.restored.filter((id) => listed.has(id)) })
+  }
+
+  // MARK: Settings
+
+  changeSettings(change: Partial<Settings>) {
+    const before = this.settings
+    this.settings = { ...before, ...change }
+    this.files.settings.save(this.settings)
+    if (change.topics) this.topicsChanged(before)
+    this.onChange()
+    void this.refresh(false)   // journals and sources that were just switched on
+  }
+
+  /** New and edited topics are looked up now rather than on Sunday. */
+  private topicsChanged(before: Settings) {
+    const { topics } = this.settings
+    const week = lastWeek(new Date(), this.settings.updateSchedules)
+    for (const source of TOPIC_SOURCES) {
+      const lists = this.data.topicPapers[source]
+      for (const id of Object.keys(lists)) if (!topics.some((t) => t.id === id)) delete lists[id]
+      const changed = searchable(this.settings, source).filter((t) => {
+        const old = before.topics.find((o) => o.id === t.id)
+        return old?.keywords !== t.keywords || (source === 'pubmed' && old.restrictPubMed !== t.restrictPubMed) || !lists[t.id]
+      })
+      for (const t of changed) lists[t.id] ??= []   // being fetched, so not missing
+      if (changed.length) void this.loadTopics(source, changed, week, false).then(() => this.save())
+    }
+  }
+
+  async setApiKey(key: string) {
+    this.apiKey.set(key.trim())
+    await this.loadAbstracts()
+    this.save()
+  }
+
+  /** The paper's type, and whether it was chosen by hand. */
+  typeOf(paper: Paper): { type: ContentType; chosen: boolean } {
+    const chosen = this.settings.typeOverrides[overrideKey(paper)]
+    return { type: chosen ?? automaticType(this.data, paper), chosen: chosen !== undefined }
+  }
+
+  /** null goes back to the automatic type. */
+  reassign(paper: Paper, type: ContentType | null) {
+    const { [overrideKey(paper)]: _, ...others } = this.settings.typeOverrides
+    // Only a choice that differs from the automatic one is kept.
+    const typeOverrides = type && type !== automaticType(this.data, paper) ? { ...others, [overrideKey(paper)]: type } : others
+    this.changeSettings({ typeOverrides })
+  }
+
+  // MARK: Dismiss and come back later (a paper is at most one of them)
+
+  private setTriage(triage: Triage) {
+    this.triage = triage
+    this.files.triage.save(triage)
+    this.onChange()
+  }
+
+  toggleDismissed(id: string) {
+    const { later, dismissed, restored } = this.triage
+    if (dismissed.includes(id)) return this.setTriage({ later, dismissed: dismissed.filter((d) => d !== id), restored })
+    this.setTriage({ later: later.filter((p) => p.id !== id), dismissed: [...dismissed, id], restored: restored.filter((r) => r !== id) })
+  }
+
+  toggleLater(id: string) {
+    const { later, dismissed, restored } = this.triage
+    if (later.some((p) => p.id === id)) return this.setTriage({ later: later.filter((p) => p.id !== id), dismissed, restored })
+    const paper = this.paper(id)
+    if (paper) this.setTriage({ later: [...later, paper], dismissed: dismissed.filter((d) => d !== id), restored })
+  }
+
+  /** Brings back a paper the field filters skipped. */
+  restore(id: string) {
+    const { triage } = this
+    if (!triage.restored.includes(id)) this.setTriage({ ...triage, restored: [...triage.restored, id] })
+  }
+}

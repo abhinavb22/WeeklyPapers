@@ -1,7 +1,7 @@
 {
   "name": "weekly-papers-desktop",
   "version": "0.0.1",
-  "description": "Weekly Papers for Windows and Linux",
+  "description": "Weekly Papers for macOS, Windows and Linux",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "test": "vitest run",
     "lint": "oxlint --deny-warnings src test",
     "package": "npm run build && electron-builder --publish never",
-    "test:app": "node test/app.mjs smoke"
+    "test:app": "node test/app.mjs smoke && node test/app.mjs weekly && node test/app.mjs library"
   },
   "devDependencies": {
     "@embedpdf/pdfium": "^2.15.1",
@@ -49,6 +49,7 @@
       "executableName": "weekly-papers"
     },
     "mac": {
+      "appId": "com.weeklypapers.desktop",
       "target": "dir"
     },
     "win": {

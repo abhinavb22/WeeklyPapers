@@ -1,7 +1,7 @@
-# Weekly Papers for Windows and Linux: porting plan
+# Weekly Papers for the desktop (Electron): porting plan
 
-An Electron + TypeScript version of Weekly Papers for Windows and Linux. The Mac and iPad app stays in
-Swift. `SPEC.md` in the repo root remains the source of truth for how features behave; this file says
+An Electron + TypeScript version of Weekly Papers for macOS, Windows and Linux. The Swift app for Mac and
+iPad stays as it is, and both can be installed on the same Mac (bundle `com.weeklypapers.desktop`). `SPEC.md` in the repo root remains the source of truth for how features behave; this file says
 what gets built, in what order, and when each step counts as done.
 
 ## Ground rules
@@ -12,8 +12,7 @@ what gets built, in what order, and when each step counts as done.
   readable and writable by both. This matters more than any single feature.
 - Same data rules as the Mac app: public APIs and feeds only, no scraping, no getting around bot checks,
   paywalled PDFs only when the user asks for them.
-- **Development happens on a Mac**, with the same code. The Mac build is for development only; the Swift app
-  stays the Mac app. GitHub builds and tests Windows, Linux and Mac on every push, so fix a failure on any of
+- **Development and testing happen on a Mac first**, then Windows and Linux. Everything must be portable. GitHub builds and tests Windows, Linux and Mac on every push, so fix a failure on any of
   them before going on. Use a copy of the library (`desktop/sample/`), never the live one.
 - Check on real computers now and then: PDF scrolling and sharpness on Windows (now), folder and locked files
   (after step 4), sync between a Mac and a PC (after step 8), installers and passwords (step 9).
@@ -98,27 +97,42 @@ is passed: the check in Preview, the Mac app and Zotero, and a run on a real Win
 **Done when:** every push produces an app that opens on both systems.
 
 ### Step 3. Data sources
-- [ ] Port the models and ids from `App/Models.swift`. Paper ids must be identical to the Mac's.
-- [ ] Port Crossref, Springer Nature, journal RSS, OpenAlex, PubMed, Europe PMC and bioRxiv from
-      `App/Sources.swift` and `App/PubMedXML.swift`.
-- [ ] Content types, topic matching, field filters, duplicate removal by DOI and PMID.
-- [ ] The weekly refresh schedule, retry limits and offline behaviour from `App/UpdateSchedule.swift`.
-- [ ] Tests on saved API responses, so they run without the network.
+- [x] Port the models and ids from `App/Models.swift`. Paper ids must be identical to the Mac's.
+- [x] Port Crossref, Springer Nature, journal RSS, OpenAlex, PubMed, Europe PMC, bioRxiv, medRxiv and arXiv from
+      `App/Sources.swift`, `App/ArXiv.swift` and `App/PubMedXML.swift` (`src/core/`). Imports (item 11) will use the
+      single-paper lookup. ORCID comes with people (item 10).
+- [x] Content types, topic matching, field filters, duplicate removal by DOI.
+- [x] The weekly refresh schedule, retry limits and offline behaviour from `App/UpdateSchedule.swift`.
+- [x] Tests on API responses, so they run without the network.
+- [ ] Try Springer Nature with a real key.
+
+Findings: the Swift files and this port were run side by side on live data for 7 journals, PubMed, bioRxiv and arXiv
+(21 December 2026). Ids, details, types, topics, file names, links and dates were the same. PRL couldn't be compared
+(Crossref refused the Swift run). Crossref refuses simultaneous requests, so they are queued here.
 
 **Done when:** the same settings give the same week's papers, ids and types as the Mac app.
 
 ### Step 4. Storage and folder
-- [ ] First-launch folder choice; `Papers/`, `Notes/`, `Citations/`, `tmp/` as in the spec; 30-day `tmp` clean-up.
-- [ ] Collections, labels (including nested ones), dismissed, come back later, reading list.
-- [ ] Safe writes (write to a temporary file, then replace), Trash / Recycle Bin instead of deleting.
-- [ ] PDF file naming identical to the Mac's, checked against Windows' rules.
+- [x] Folder choice and `Papers/`. Asked for when it's first needed, not at launch.
+- [ ] `tmp/` with its 30-day clean-up (step 6, which fetches PDFs), `Notes/` (step 7), `Citations/` (item 12).
+- [x] Collections, labels (including nested ones), dismissed, come back later, reading list, as the Mac's JSON files in
+      the app's own folder.
+- [x] Safe writes (write to a temporary file, then replace), Trash / Recycle Bin instead of deleting.
+- [x] PDF file naming identical to the Mac's, checked against Windows' rules.
+
+Findings: a folder the Mac app uses is brought in once, from its `.weeklypapers/backup.plist` (which item 18 covers for
+reading; it is never written). Until step 8 nothing goes back to the Mac except PDFs in `Papers/`: ones saved here
+appear there, and ones moved to the Trash here are gone there. So papers waiting for deletion on the Mac aren't brought in, or
+this app could delete a PDF the Mac has since kept. Tested with a copy of a real folder holding the Boltz-1 paper
+(`sample/`): nothing in it changed, and highlights made on the Mac show in the reader.
 
 **Done when:** the app opens the sample folder, and restarting or a crash loses nothing.
 
 ### Step 5. Main window
-- [ ] Sidebar, Weekly and per-journal lists, paper rows, type and topic filters, search.
-- [ ] Collections with label picker and filters, My reading list, Dismissed and Come back later piles.
-- [ ] Settings: Data, Downloads, Filters, Appearance.
+- [x] Sidebar, Weekly and per-journal lists, paper rows, type and topic filters, search.
+- [x] Dismissed and Come back later piles, reassigning types.
+- [x] Collections with label picker and filters, My reading list.
+- [ ] Settings: Data, Downloads, Filters, Appearance. (Done except Downloads and update times.)
 - [ ] Keyboard use, screen-reader names and 100–200% display scaling.
 
 **Done when:** a week's triage can be done from start to finish without the Mac app.
@@ -181,6 +195,11 @@ Ordered by how much they are likely to be missed.
 21. [ ] Fix beta feedback; check speed and memory with a large library.
 22. [ ] Decide on Windows code signing (unsigned installers show a SmartScreen warning), Microsoft Store and Flathub.
 23. [ ] Update `README.md`, `SPEC.md` (a Windows and Linux section) and `SYNC.md`, then merge into `main`.
+
+## Where it stands
+
+`npm run dev` in `desktop/` opens the weekly window. Titles open the saved PDF in the reader, or the
+paper's page in the browser when there is none (fetching PDFs is step 6). Next: the rest of steps 5 and 6.
 
 ## Decisions for the owner
 

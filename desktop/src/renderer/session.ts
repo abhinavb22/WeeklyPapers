@@ -13,6 +13,9 @@ type Tool = 'highlight' | 'underline'
 
 const SAVE_DELAY = 1500
 
+type ReaderCommand = Exclude<Command, 'folder' | 'weekly' | 'refresh' | 'find' | 'settings'>
+const isReaderCommand = (command: Command): command is ReaderCommand => !['folder', 'weekly', 'refresh', 'find', 'settings'].includes(command)
+
 export interface ReaderState {
   name?: string
   tool?: Tool
@@ -167,9 +170,10 @@ export class ReaderSession {
   // MARK: Commands (toolbar, menu and keyboard)
 
   run = (command: Command) => {
+    if (!isReaderCommand(command)) return
     if (this.state.commenting || (!this.state.name && command !== 'open')) return
     const { viewer } = this
-    const actions: Record<Command, () => unknown> = {
+    const actions: Record<ReaderCommand, () => unknown> = {
       open: () => this.open(),
       saveCopy: () => this.saveCopy(),
       highlight: () => this.toolTapped('highlight'),

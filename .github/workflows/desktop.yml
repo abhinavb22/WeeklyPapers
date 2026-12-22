@@ -39,7 +39,10 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Open the packaged app
-        run: ${{ matrix.run }} node test/app.mjs smoke "${{ matrix.app }}"
+        run: |
+          ${{ matrix.run }} node test/app.mjs smoke "${{ matrix.app }}"
+          ${{ matrix.run }} node test/app.mjs weekly "${{ matrix.app }}"
+          ${{ matrix.run }} node test/app.mjs library "${{ matrix.app }}"
       - if: matrix.package
         uses: actions/upload-artifact@v4
         with:

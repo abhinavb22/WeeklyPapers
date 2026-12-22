@@ -1,0 +1,164 @@
+// What the weekly lists show, worked out from the fetched data. Ported from App/Library.swift and PaperListView.swift.
+import { ISSUE_JOURNALS, JOURNALS, type JournalID } from './journals'
+import { classify, displayJournal, doiOf, FIELD_IDS, TYPE_TITLES, type ArticleDetail, type ContentType, type Field, type Issue, type OpenAlexInfo, type Paper } from './papers'
+import type { FetchLog } from './schedule'
+import type { Settings } from './settings'
+import { collectionFinder, daysLeft, labelsOf, newestAdded, type Collection, type ReadingItem } from './collection'
+import { uniqueBy } from './text'
+import { termsOf, topicMatches, type TopicGroup } from './topics'
+
+export const TOPIC_SOURCES = ['pubmed', 'biorxiv', 'medrxiv', 'arxiv'] as const
+export type TopicSource = (typeof TOPIC_SOURCES)[number]
+
+/** Everything fetched. Kept between launches. */
+export interface WeeklyData {
+  issues: Partial<Record<JournalID, Issue>>
+  /** By paper id. */
+  details: Record<string, ArticleDetail>
+  openAlex: Record<string, OpenAlexInfo>
+  fieldMembers: Partial<Record<Field, string[]>>
+  /** Last week's papers by topic id. */
+  topicPapers: Record<TopicSource, Record<string, Paper[]>>
+  log: FetchLog
+  lastRefresh?: number
+}
+
+export const emptyData = (): WeeklyData => ({
+  issues: {}, details: {}, openAlex: {}, fieldMembers: {},
+  topicPapers: { pubmed: {}, biorxiv: {}, medrxiv: {}, arxiv: {} },
+  log: { fetched: {}, attempted: {} },
+})
+
+/** The Mac's triage.json. */
+export interface Triage { later: Paper[]; dismissed: string[]; restored: string[] }
+
+/** A paper as the window shows it. */
+export interface Row {
+  id: string
+  journal: JournalID
+  journalName: string
+  title: string
+  authors: string[]
+  date: string
+  summary: string
+  type: ContentType
+  typeLabel: string
+  openAccess: boolean
+  topics: string[]
+  /** Skipped by the field filters, and not brought back. */
+  skipped: boolean
+  later: boolean
+  dismissed: boolean
+  /** False when the same paper is already in Weekly from another source; it still shows in its own list. */
+  weekly: boolean
+  collected: boolean
+  /** Its PDF is in Papers/. */
+  saved: boolean
+  labels: string[]
+  reading?: 'unread' | 'read'
+  /** Taken out of Collections: days until it's gone. */
+  daysLeft?: number
+  /** What the search box looks in. */
+  text: string
+}
+
+const SOURCE_SWITCH = {
+  pubmed: ['pubmedEnabled', 'includePubMed'], biorxiv: ['biorxivEnabled', 'includeBioRxiv'],
+  medrxiv: ['medrxivEnabled', 'includeMedRxiv'], arxiv: ['arxivEnabled', 'includeArXiv'],
+} as const
+
+export function usesSource(settings: Settings, source: TopicSource, topic: TopicGroup): boolean {
+  const [everywhere, here] = SOURCE_SWITCH[source]
+  return settings[everywhere] && topic[here] !== false
+}
+
+/** Topics to look up in a source. */
+export const searchable = (settings: Settings, source: TopicSource) =>
+  settings.topics.filter((t) => usesSource(settings, source, t) && termsOf(t).length > 0)
+
+export const issuePapers = (data: WeeklyData, settings: Settings) =>
+  ISSUE_JOURNALS.filter((j) => settings.enabledJournals.includes(j)).flatMap((j) => data.issues[j]?.papers ?? [])
+
+const topicPapers = (data: WeeklyData, settings: Settings, source: TopicSource) =>
+  settings.topics.filter((t) => usesSource(settings, source, t)).flatMap((t) => data.topicPapers[source][t.id] ?? [])
+
+/** Every paper in a weekly list, once per id. */
+export const currentPapers = (data: WeeklyData, settings: Settings): Paper[] =>
+  uniqueBy([...issuePapers(data, settings), ...TOPIC_SOURCES.flatMap((s) => topicPapers(data, settings, s))], (p) => p.id)
+
+export const overrideKey = (p: Paper) => doiOf(p).toLowerCase() || p.id
+
+export const automaticType = (data: WeeklyData, p: Paper) => classify(p, data.details[p.id]?.articleType, data.openAlex[p.id]?.type)
+
+export const abstractOf = (data: WeeklyData, p: Paper) =>
+  data.details[p.id]?.abstract || p.crossrefAbstract || data.openAlex[p.id]?.abstract || ''
+
+export const searchText = (data: WeeklyData, p: Paper) =>
+  [p.title, abstractOf(data, p), p.feedSummary ?? '', (data.details[p.id]?.keywords ?? []).join(' ')].join(' ')
+
+export interface Shelf { collection: Collection; reading: ReadingItem[]; isSaved: (p: Paper) => boolean }
+
+/** The weekly papers, and Collections (newest added first). */
+export function makeRows(data: WeeklyData, settings: Settings, triage: Triage, shelf: Shelf): { weekly: Row[]; collection: Row[] } {
+  const current = currentPapers(data, settings)
+  const later = [...triage.later].sort((a, b) => a.date < b.date ? 1 : -1)
+  // The same paper from two sources counts once in Weekly.
+  const seen = new Set<string>()
+  const weekly = new Set(current.filter((p) => { const doi = doiOf(p).toLowerCase(); return !doi || (!seen.has(doi) && seen.add(doi)) }).map((p) => p.id))
+  const laterIds = new Set(triage.later.map((p) => p.id))
+  const dismissed = new Set(triage.dismissed), restored = new Set(triage.restored)
+  const members = FIELD_IDS.map((field) => ({ field, ids: new Set(data.fieldMembers[field]) }))
+  const excluded = new Set(settings.excludedFields)
+  // Topic → the papers its searches found.
+  const found = new Map(settings.topics.map((t) => [t.id, new Set(TOPIC_SOURCES.flatMap((s) =>
+    usesSource(settings, s, t) ? (data.topicPapers[s][t.id] ?? []).map((p) => p.id) : []))]))
+
+  const collectedCopy = collectionFinder(shelf.collection)
+  const reading = new Map(shelf.reading.map((i) => [i.id, i.read ? 'read' as const : 'unread' as const]))
+  const now = Date.now()
+
+  const row = (p: Paper): Row => {
+    const copy = collectedCopy(p)
+    const removing = copy && shelf.collection.removing[copy.id]
+    const text = searchText(data, p)
+    const chosen = settings.typeOverrides[overrideKey(p)]
+    const type = chosen ?? automaticType(data, p)
+    const label = p.journal === 'pubmed' || chosen ? undefined : data.details[p.id]?.articleType || p.feedType
+    const fields = members.filter((m) => m.ids.has(p.id) || data.openAlex[p.id]?.fields.includes(m.field))
+    const abstract = abstractOf(data, p)
+    return {
+      id: p.id,
+      journal: p.journal,
+      journalName: displayJournal(p),
+      title: p.title,
+      authors: p.authors,
+      date: p.date,
+      // Cell's editors write a short summary that reads better than the abstract.
+      summary: (p.journal === 'cell' && p.feedSummary) || abstract || p.feedSummary || '',
+      type,
+      typeLabel: label || TYPE_TITLES[type].singular,
+      openAccess: p.isOpenAccess,
+      topics: settings.topics.filter((t) => found.get(t.id)!.has(p.id) || topicMatches(t, text)).map((t) => t.id),
+      skipped: fields.length > 0 && fields.every((m) => excluded.has(m.field)) && !restored.has(p.id),
+      later: laterIds.has(p.id),
+      dismissed: dismissed.has(p.id),
+      weekly: weekly.has(p.id) || laterIds.has(p.id),
+      collected: copy !== undefined,
+      saved: shelf.isSaved(copy ?? p),
+      labels: copy ? labelsOf(shelf.collection, copy.id) : [],
+      reading: copy && reading.get(copy.id),
+      daysLeft: removing === undefined ? undefined : daysLeft(removing, now),
+      text,
+    }
+  }
+  return { weekly: uniqueBy([...current, ...later], (p) => p.id).map(row), collection: newestAdded(shelf.collection).map(row) }
+}
+
+const SHORT_MONTH = /^(\d+ [A-Z][a-z]{2})[a-z]*( \d{4})$/
+
+export const issueLabel = (issue: Issue) => ({
+  journal: issue.journal,
+  name: JOURNALS[issue.journal].name,
+  label: `Vol ${issue.volume} · Issue ${issue.number}`,
+  date: issue.dateText.replace(SHORT_MONTH, '$1$2'),
+})

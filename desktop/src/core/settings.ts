@@ -1,0 +1,49 @@
+import { FLAGSHIP, PUBMED_JOURNALS, type JournalID } from './journals'
+import { CONTENT_TYPES, type ContentType, type Field } from './papers'
+import type { Schedules } from './schedule'
+import type { TopicGroup } from './topics'
+
+/** Names and values are those of App/AppSettings.swift, ready for syncing with a Mac. */
+export interface Settings {
+  enabledJournals: JournalID[]
+  topics: TopicGroup[]
+  excludedFields: Field[]
+  /** Papers the field filters skip: dimmed at the bottom, or left out. */
+  filteredDisplay: 'dim' | 'hide'
+  listTypes: ContentType[]
+  pubmedEnabled: boolean
+  biorxivEnabled: boolean
+  medrxivEnabled: boolean
+  arxivEnabled: boolean
+  pubmedJournalsOff: string[]
+  customPubmedJournals: string[]
+  /** By DOI, or by id for papers without one. */
+  typeOverrides: Record<string, ContentType>
+  updateSchedules: Schedules
+  titleFont: TitleFont
+}
+
+export type TitleFont = 'newYork' | 'charter' | 'iowan' | 'georgia' | 'baskerville'
+
+export const defaultSettings = (): Settings => ({
+  enabledJournals: FLAGSHIP,
+  topics: [
+    { id: newId(), name: 'Mitochondria', keywords: 'mitochondri*, mtDNA, oxidative phosphorylation' },
+    { id: newId(), name: 'Copper', keywords: 'copper, cuproptosis' },
+  ],
+  excludedFields: [],
+  filteredDisplay: 'dim',
+  listTypes: [...CONTENT_TYPES],
+  pubmedEnabled: true, biorxivEnabled: true, medrxivEnabled: true, arxivEnabled: true,
+  pubmedJournalsOff: [],
+  customPubmedJournals: [],
+  typeOverrides: {},
+  updateSchedules: {},
+  titleFont: 'charter',
+})
+
+/** Upper case, as Swift writes them. */
+export const newId = () => crypto.randomUUID().toUpperCase()
+
+export const activePubMedJournals = (s: Settings) =>
+  [...PUBMED_JOURNALS.filter((j) => !s.pubmedJournalsOff.includes(j)), ...s.customPubmedJournals]

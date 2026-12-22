@@ -1,0 +1,159 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { addFeed, fetchCurrentIssue, makeIssue, parseTocFeed, type CrossrefItem } from '../src/core/crossref'
+import { openAlexInfo, parseSpringer } from '../src/core/details'
+import { setFetch } from '../src/core/http'
+import { articleURL, classify, suggestedFileName, type Paper } from '../src/core/papers'
+import { isDue, lastSlot, lastWeek, isoDay, type FetchLog } from '../src/core/schedule'
+import { defaultSettings } from '../src/core/settings'
+import { htmlText } from '../src/core/text'
+import { paperFromEuropePMC, parseArXiv, searchPubMed } from '../src/core/topicSearch'
+import { topicMatches } from '../src/core/topics'
+import { emptyData, makeRows } from '../src/core/weekly'
+import { emptyCollection } from '../src/core/collection'
+
+afterEach(() => setFetch((url, init) => fetch(url, init)))
+
+const paper = (extra: Partial<Paper> = {}): Paper => ({ id: 'x', journal: 'cell', title: 'T', authors: [], date: '2026-01-02', isOpenAccess: false, ...extra })
+const item = (doi: string, extra: Partial<CrossrefItem> = {}): CrossrefItem => ({ DOI: doi, title: [doi], volume: '10', issue: '1', ...extra })
+const day = (y: number, m: number, d: number) => ({ 'date-parts': [[y, m, d]] })
+
+describe('Crossref issues', () => {
+  it('takes the newest volume before the highest issue number', () => {
+    const issue = makeIssue([item('10.1016/old', { volume: '9', issue: '52' }), item('10.1016/new')], 'cell')!
+    expect(issue).toMatchObject({ volume: '10', number: '1' })
+    expect(issue.papers.map((p) => p.id)).toEqual(['new'])
+  })
+
+  it('drops corrections and reads names, licences and dates', () => {
+    const issue = makeIssue([
+      item('10.1016/A', {
+        title: ['Ca<sup>2+</sup> &amp; copper'], author: [{ given: 'Ana', family: 'Gómez', ORCID: 'https://orcid.org/0000-0001' }, { name: 'The Consortium' }],
+        license: [{ URL: 'http://creativecommons.org/licenses/by/4.0/' }], 'published-online': day(2026, 1, 5), abstract: '<jats:title>Abstract</jats:title> Text.',
+      }),
+      item('10.1016/b', { title: ['Author Correction: A'] }),
+      item('10.1016/c', { 'published-print': { 'date-parts': [[2026, 1]] } }),
+    ], 'cell')!
+    expect(issue.dateText).toBe('5 January 2026')
+    expect(issue.papers).toHaveLength(2)
+    expect(issue.papers[0]).toMatchObject({
+      id: 'a', title: 'Ca 2+ & copper', authors: ['Ana Gómez', 'The Consortium'], firstAuthorFamily: 'Gómez', date: '2026-01-05', isOpenAccess: true, crossrefAbstract: 'Text.',
+    })
+    expect(issue.papers[0].authorDetails![0].orcid).toBe('0000-0001')
+  })
+
+  it('adds labels from the feed and leaves out corrections it marks', () => {
+    const feed = parseTocFeed(`<item rdf:about="x"><dc:type>Preview</dc:type><prism:doi>10.1016/A</prism:doi><description><![CDATA[<p>Short.</p>]]></description>
+      <link>S0092-8674(26)01199-2</link><prism:issueIdentifier>S0092-8674(25)X0025-8</prism:issueIdentifier></item>
+      <item><dc:type>Correction</dc:type><dc:identifier>doi:10.1016/b</dc:identifier><description>Cell, Volume 1, Issue 2</description></item>`)
+    expect(feed.get('10.1016/b')!.summary).toBeUndefined()
+    const issue = addFeed(makeIssue([item('10.1016/a'), item('10.1016/b')], 'cell')!, feed)
+    expect(issue.papers).toHaveLength(1)
+    expect(issue.papers[0]).toMatchObject({ feedType: 'Preview', feedSummary: 'Short.', pii: 'S0092-8674(26)01199-2' })
+    expect(issue.tocPageURL).toBe('https://www.cell.com/cell/issue?pii=S0092-8674%2825%29X0025-8')
+  })
+
+  it('goes by online dates for journals without print dates', async () => {
+    const asked: string[] = []
+    setFetch(async (url) => {
+      asked.push(url)
+      return Response.json({ message: { items: url.includes('from-online') ? [item('10.1371/p')] : [] } })
+    })
+    expect((await fetchCurrentIssue('plosbiology')).papers[0].id).toBe('p')
+    expect(asked).toHaveLength(2)
+  })
+})
+
+describe('other sources', () => {
+  it('reads Europe PMC records and preprints', () => {
+    const record = { title: 'Copper.', pmid: '7', doi: '10.1/ABC', pubTypeList: { pubType: ['Review', 'Journal Article'] }, authorList: { author: [{ firstName: 'A', lastName: 'B' }] }, isOpenAccess: 'N' }
+    expect(paperFromEuropePMC(record)).toMatchObject({ id: 'pmid-7', journal: 'pubmed', title: 'Copper', authors: ['A B'], storedDOI: '10.1/abc', isOpenAccess: false })
+    expect(paperFromEuropePMC({ title: 'P', source: 'PPR', doi: '10.1101/2026.01', bookOrReportDetails: { publisher: 'medRxiv' } })).toMatchObject({ id: 'medrxiv-2026.01', journal: 'medrxiv', isOpenAccess: true })
+    expect(paperFromEuropePMC({ ...record, pubTypeList: { pubType: ['Published Erratum'] } })).toBeUndefined()
+  })
+
+  it('searches PubMed by keyword, journal and week', async () => {
+    let body = ''
+    setFetch(async (url, init) => {
+      if (url.includes('esearch')) { body = String(init!.body); return Response.json({ esearchresult: { idlist: ['7'] } }) }
+      return Response.json({ resultList: { result: [{ title: 'T', pmid: '7' }] } })
+    })
+    const found = await searchPubMed(['mitochondri*', 'copper ion'], ['Mol Cell'], { from: new Date(2026, 0, 4), to: new Date(2026, 0, 10) })
+    expect(found.map((p) => p.id)).toEqual(['pmid-7'])
+    const sent = new URLSearchParams(body)
+    expect(sent.get('term')).toBe('(mitochondri*[tiab] OR "copper ion"[tiab]) AND ("Mol Cell"[ta])')
+    expect([sent.get('mindate'), sent.get('maxdate')]).toEqual(['2026/01/04', '2026/01/10'])
+  })
+
+  it('reads arXiv’s feed', () => {
+    const [found, ...others] = parseArXiv(`<?xml version="1.0"?><feed><title>Search</title><entry><id>http://arxiv.org/abs/hep-th/0601001v2</id><published>2026-01-03T00:00:00Z</published>
+      <title>A &lt; B\n  again</title><summary> Some\n text </summary><author><name>Ada B. Lovelace</name></author><arxiv:primary_category term="q-bio.SC"/></entry></feed>`)
+    expect(others).toEqual([])
+    expect(found).toMatchObject({ id: 'arxiv-hep-th_0601001', title: 'A < B again', firstAuthorFamily: 'Lovelace', date: '2026-01-03', crossrefAbstract: 'Some text', feedType: 'Preprint · q-bio.SC' })
+    expect(articleURL(found)).toBe('https://arxiv.org/abs/hep-th/0601001')
+  })
+
+  it('reads Springer and OpenAlex answers', () => {
+    const detail = parseSpringer({ records: [{ identifier: 'doi:10.1038/A', abstract: { h1: 'Abstract', p: 'Text' }, genre: ['NewsAndViews'], subjects: ['Science', 'Cells'] }] }).get('10.1038/a')
+    expect(detail).toEqual({ abstract: 'Text', keywords: ['Cells'], articleType: 'News & Views' })
+    expect(openAlexInfo({ type: 'article', topics: [{ field: { display_name: 'Physics and Astronomy' }, subfield: { display_name: 'Astronomy and Astrophysics' } }], abstract_inverted_index: { world: [1], Hello: [0] } }))
+      .toEqual({ type: 'article', fields: ['astronomy-and-planetary-science'], abstract: 'Hello world' })
+  })
+})
+
+describe('papers', () => {
+  it('are named as on the Mac', () => {
+    expect(suggestedFileName(paper({ firstAuthorFamily: 'Gómez-Banoy', title: 'α-Synuclein in naïve T cells: Ærø' }))).toBe('Gomez-Banoy_2026_Cell_Synuclein-in-naive-T-cells-r.pdf')
+  })
+
+  it('are sorted by type', () => {
+    expect(classify(paper({ feedType: 'Preview' }))).toBe('other')
+    expect(classify(paper({ pages: '1-9.e3' }))).toBe('research')
+    expect(classify(paper({ journal: 'nature', id: 'd41586-1' }), 'News')).toBe('news')
+    expect(classify(paper({ journal: 'nature', id: 'd41586-1' }), 'News & Views')).toBe('other')
+    expect(classify(paper({ journal: 'nature', id: 's41586-1' }), undefined, 'review')).toBe('review')
+    expect(classify(paper({ journal: 'science', feedType: 'In Depth' }))).toBe('news')
+    expect(classify(paper({ journal: 'pubmed', feedType: 'Editorial|Journal Article' }))).toBe('other')
+  })
+
+  it('match topics at word starts, in any script', () => {
+    const topic = { id: '1', name: '', keywords: 'mitochondri*, copper, β-catenin' }
+    expect(topicMatches(topic, 'Mitochondrial DNA')).toBe(true)
+    expect(topicMatches(topic, 'coppery')).toBe(false)
+    expect(topicMatches(topic, 'the β-catenin pathway')).toBe(true)
+    expect(topicMatches({ ...topic, keywords: '' }, 'anything')).toBe(false)
+  })
+
+  it('show once in Weekly, and are skipped only when all their fields are unticked', () => {
+    const data = emptyData()
+    data.issues.cell = { journal: 'cell', volume: '1', number: '1', dateText: '', papers: [paper({ id: 'a' }), paper({ id: 'b' })] }
+    data.openAlex = { a: { fields: ['physics'] }, b: { fields: ['physics', 'ecology'] } }
+    data.topicPapers.biorxiv.T = [paper({ id: 'biorxiv-a', journal: 'biorxiv', storedDOI: '10.1016/a' })]
+    const settings = { ...defaultSettings(), topics: [{ id: 'T', name: 'T', keywords: 'zzz' }], excludedFields: ['physics' as const] }
+    const shelf = { collection: emptyCollection(), reading: [], isSaved: () => false }
+    const rows = makeRows(data, settings, { later: [], dismissed: [], restored: [] }, shelf).weekly
+    expect(rows.map((r) => [r.id, r.skipped, r.weekly])).toEqual([['a', true, true], ['b', false, true], ['biorxiv-a', false, false]])
+    expect(rows[2].topics).toEqual(['T'])
+    expect(makeRows(data, settings, { later: [], dismissed: [], restored: ['a'] }, shelf).weekly[0].skipped).toBe(false)
+  })
+})
+
+describe('schedule', () => {
+  const wednesday = new Date(2026, 11, 16, 13)
+  it('finds the latest slot and last week', () => {
+    expect(lastSlot('nature', wednesday)).toEqual(new Date(2026, 11, 16, 12))
+    expect(lastSlot('science', wednesday)).toEqual(new Date(2026, 11, 10, 18))
+    const week = lastWeek(wednesday)
+    expect([isoDay(week.from), isoDay(week.to)]).toEqual(['2026-12-06', '2026-12-12'])
+  })
+
+  it('waits an hour after a failure', () => {
+    const log = (attempted?: number): FetchLog => ({ fetched: { nature: +new Date(2026, 11, 16, 11) }, attempted: attempted ? { nature: attempted } : {} })
+    expect(isDue('nature', log(), wednesday)).toBe(true)
+    expect(isDue('nature', log(+wednesday - 60_000), wednesday)).toBe(false)
+    expect(isDue('nature', { fetched: { nature: +wednesday }, attempted: {} }, wednesday)).toBe(false)
+  })
+})
+
+it('decodes entities once', () => {
+  expect(htmlText('a&#x3b2; &#946; &amp;lt; <i>b</i>.')).toBe('aβ β &lt; b.')
+})

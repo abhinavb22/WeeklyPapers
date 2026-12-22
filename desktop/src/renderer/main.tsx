@@ -1,7 +1,8 @@
 import { createRoot } from 'react-dom/client'
 import type { Api } from '../preload'
-import { Reader } from './Reader'
 
 declare global { interface Window { api: Api } }
 
-createRoot(document.getElementById('root')!).render(<Reader />)
+// Loaded separately: the reader starts the PDF engine.
+const Page = location.search === '?reader' ? (await import('./Reader')).Reader : (await import('./App')).App
+createRoot(document.getElementById('root')!).render(<Page />)

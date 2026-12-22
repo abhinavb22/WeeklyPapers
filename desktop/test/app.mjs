@@ -1,18 +1,21 @@
 // Drives the built app: node test/app.mjs <marks|close|scroll> <pdf> <output folder>. Changes the PDF.
+// node test/app.mjs weekly [executable] checks the weekly window with saved papers, without the network.
+// node test/app.mjs library [executable] does the same for the folder, Collections, labels and reading list.
 // node test/app.mjs smoke [executable] makes its own PDF and can test the packaged app.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron } from 'playwright'
+import { BACKUP } from './backup.ts'
 import { makePdf } from './makePdf.ts'
 
 const scenario = process.argv[2]
-const smoke = scenario === 'smoke'
+const smoke = ['smoke', 'weekly', 'library'].includes(scenario)
 const executablePath = smoke ? process.argv[3] : undefined
 const shots = smoke ? mkdtempSync(join(tmpdir(), 'weekly-papers-')) : process.argv[4]
 const pdf = smoke ? join(shots, 'smoke.pdf') : process.argv[3]
-if (smoke) writeFileSync(pdf, makePdf())
+if (scenario === 'smoke') writeFileSync(pdf, makePdf())
 const launch = async () => {
   const start = Date.now()
   const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${shots}/profile-${scenario}`, pdf] })
@@ -122,7 +125,7 @@ if (scenario === 'scroll') {
   console.log('after Ctrl+wheel:', await page.textContent('#zoom'), await page.textContent('#page'))
   await app.close()
 }
-if (smoke) {
+if (scenario === 'smoke') {
   const { app, page } = await launch()
   await drag(page, 0.1, 0.31, 0.6, 0.31)
   const before = await app.evaluate(({ clipboard }) => clipboard.readText())
@@ -137,4 +140,153 @@ if (smoke) {
   await closed
   assert.match(readFileSync(pdf, 'latin1'), /\(wp-[0-9a-f]{8}-0\)/)
   console.log('opened, copied, marked, saved and closed')
+}
+if (scenario === 'weekly') {
+  const now = Date.now()
+  const paper = (id, journal, title, extra = {}) => ({ id, journal, title, authors: ['Ada Lovelace'], date: '2026-01-02', isOpenAccess: true, ...extra })
+  const profile = join(shots, 'profile')
+  mkdirSync(profile)
+  const save = (name, value) => writeFileSync(join(profile, name), JSON.stringify(value))
+  const read = (name) => JSON.parse(readFileSync(join(profile, name), 'utf8'))
+  save('settings.json', {
+    enabledJournals: ['science'], topics: [{ id: 'T1', name: 'Copper', keywords: 'copper' }],
+    biorxivEnabled: false, medrxivEnabled: false, arxivEnabled: false, fromANewerVersion: 1,
+  })
+  // Everything was just fetched, so nothing is due.
+  save('weekly.json', {
+    issues: { science: { journal: 'science', volume: '1', number: '2', dateText: '1 January 2026', papers: [
+      paper('science.a', 'science', 'Copper in cells', { feedType: 'Research Article' }), paper('science.b', 'science', 'Budget news', { feedType: 'In Depth' })] } },
+    topicPapers: { pubmed: { T1: [paper('pmid-1', 'pubmed', 'A PubMed paper', { storedDOI: '10.1/x', journalName: 'Mol Cell' })] }, biorxiv: {}, medrxiv: {}, arxiv: {} },
+    log: { fetched: { science: now, pubmed: now }, attempted: {} },
+  })
+  const open = async () => {
+    const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${profile}`] })
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', (e) => { throw e })
+    await page.waitForSelector('article')
+    return { app, page }
+  }
+  const titles = (page, section) => page.locator(`section[aria-label="${section}"] h3`).allTextContents()
+  const shows = (page, section, count) => page.waitForFunction(([s, n]) => document.querySelectorAll(`section[aria-label="${s}"] article`).length === n, [section, count])
+  let { app, page } = await open()
+  assert.deepEqual(await titles(page, 'Research articles'), ['Copper in cells', 'A PubMed paper'])
+  assert.deepEqual(await titles(page, 'News'), ['Budget news'])
+  await page.click('.chip:has-text("Copper")')
+  await shows(page, 'News', 0)
+  await page.click('.chip:has-text("Copper")')
+  await page.fill('input[type=search]', 'budget')
+  await shows(page, 'Research articles', 0)
+  await page.fill('input[type=search]', '')
+  await page.click('[data-id="science.b"] [aria-label=Dismiss]')
+  await shows(page, 'Dismissed', 1)
+  await page.click('[data-id="science.a"] [aria-label="Come back later"]')
+  await shows(page, 'Come back later', 1)
+  await page.click('nav button:has-text("Settings")')
+  await page.click('[role=tab]:has-text("Topics")')
+  await page.fill('[aria-label="Topic name"]', 'Metals')
+  await page.click('#settings button:has-text("Done")')
+  await page.waitForSelector('.chip:has-text("Metals")')
+  const quit = async () => {
+    const main = app.process()
+    const exited = new Promise((resolve) => { main.once('exit', resolve) })
+    await app.evaluate(({ BrowserWindow }) => { setTimeout(() => BrowserWindow.getAllWindows()[0].close()) })
+    assert.notEqual(await Promise.race([exited, new Promise((resolve) => { setTimeout(resolve, 8000, 'still running') })]), 'still running')
+  }
+  await quit()
+  assert.deepEqual(read('triage.json').dismissed, ['science.b'])
+  assert.equal(read('triage.json').later[0].title, 'Copper in cells')
+  assert.equal(read('settings.json').fromANewerVersion, 1)
+  ;({ app, page } = await open())
+  await shows(page, 'Dismissed', 1)
+  await page.click('[data-id="science.b"] [aria-label="Bring back"]')
+  await shows(page, 'News', 1)
+  await quit()
+  console.log('filtered, searched, set aside, renamed a topic, quit and remembered')
+}
+if (scenario === 'library') {
+  const profile = join(shots, 'profile'), folder = join(shots, 'Folder'), download = join(shots, 'download.pdf')
+  for (const d of [profile, join(folder, '.weeklypapers'), join(folder, 'Papers')]) mkdirSync(d, { recursive: true })
+  writeFileSync(join(folder, '.weeklypapers', 'backup.plist'), BACKUP)
+  writeFileSync(join(folder, 'Papers', 'Lovelace_2026_Nature-Methods_Boltz-test.pdf'), makePdf())
+  writeFileSync(download, makePdf())
+  const now = Date.now()
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ enabledJournals: ['science'], topics: [], pubmedEnabled: false, biorxivEnabled: false, medrxivEnabled: false, arxivEnabled: false }))
+  writeFileSync(join(profile, 'weekly.json'), JSON.stringify({
+    issues: { science: { journal: 'science', volume: '1', number: '2', dateText: '1 January 2026', papers: [
+      { id: 'science.a', journal: 'science', title: 'Weekly paper', authors: ['Ada Lovelace'], date: '2026-01-02', isOpenAccess: true, pmid: '1', feedType: 'Report' }] } },
+    log: { fetched: { science: now, pubmed: now, biorxiv: now, medrxiv: now }, attempted: {} },
+  }))
+  const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${profile}`] })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(8000)
+  page.on('pageerror', (e) => { throw e })
+  await page.waitForSelector('article')
+  /** Answers the next file dialog and every question with its first button. */
+  const answer = (path) => app.evaluate(({ dialog }, p) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] })
+    dialog.showMessageBox = async (...args) => { globalThis.asked = args.at(-1).message; return { response: 0, checkboxChecked: false } }
+  }, path)
+  const read = (name) => JSON.parse(readFileSync(join(profile, name), 'utf8'))
+  const go = (name) => page.click(`nav button:has-text("${name}")`)
+  const row = '[data-id="manual-1"]'
+
+  await answer(folder)
+  await go('Settings')
+  await page.click('[role=tab]:has-text("Folder")')
+  await page.click('button:has-text("Choose Folder…")')
+  await page.waitForSelector('.path')
+  assert.match(await app.evaluate(() => globalThis.asked), /Bring in/)
+  await page.click('#settings button:has-text("Done")')
+  await go('Collections')
+  await page.waitForSelector(`${row} .tag:has-text("Saved")`)
+  assert.equal(await page.locator('article').count(), 2)
+  assert.equal(await page.locator(`${row} .label`).textContent(), 'AI › Biology')
+
+  // A group shows what's inside it.
+  await page.click('#filter-labels')
+  await page.locator('.choices label').first().click()
+  await page.click('.picker button:has-text("Done")')
+  await page.waitForFunction(() => document.querySelectorAll('article').length === 1)
+  await page.click('button:has-text("Clear")')
+
+  await page.click(`${row} .add-label`)
+  await page.fill('.picker input', 'To cite')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector(`${row} .label:has-text("To cite")`)
+  await page.click('.picker button:has-text("Done")')
+
+  await go('My reading list')
+  await page.click(`${row} input[type=checkbox]`)
+  await page.waitForSelector('section[aria-label="Read"] article')
+
+  // Collect a weekly paper, give it a PDF, and take it out again.
+  await go('All papers')
+  await page.click('[data-id="science.a"] [aria-label=Collect]')
+  await page.waitForSelector('[data-id="science.a"] [aria-label=Collect][aria-pressed=true]')
+  await answer(download)
+  await app.evaluate(({ Menu }) => { Menu.prototype.popup = function () { globalThis.menu = this } })
+  await page.click('[data-id="science.a"] [aria-label=More]')
+  await page.waitForTimeout(200)
+  await app.evaluate(({ BrowserWindow }) => { globalThis.menu.items.find((i) => i.label.startsWith('Save a Downloaded')).click(null, BrowserWindow.getAllWindows()[0]) })
+  const pdfs = () => readdirSync(join(folder, 'Papers')).sort()
+  await page.waitForFunction(() => document.querySelector('[data-id="science.a"] h3 button').title === 'Open the PDF')
+  assert.deepEqual(pdfs(), ['Lovelace_2026_Nature-Methods_Boltz-test.pdf', 'Lovelace_2026_Science_Weekly-paper.pdf'])
+  const reader = app.waitForEvent('window')
+  await page.click('[data-id="science.a"] h3 button')
+  await (await reader).waitForSelector('#page')
+  await (await reader).close()
+  await app.evaluate(({ shell }) => { shell.trashItem = async (path) => { process.getBuiltinModule('node:fs').rmSync(path) } })
+  await page.click('[data-id="science.a"] [aria-label=Collect]')
+  await page.waitForSelector('[data-id="science.a"] [aria-label=Collect][aria-pressed=false]')
+  assert.deepEqual(pdfs(), ['Lovelace_2026_Nature-Methods_Boltz-test.pdf'])
+
+  await page.waitForTimeout(300)
+  await app.close()
+  assert.deepEqual(read('collection.json').members, { 'AI:Biology': ['manual-1'], 'To cite': ['manual-1'] })
+  assert.equal(read('reading-list.json').items[0].read, true)
+  assert.equal(read('settings.json').topics[0].name, 'Folding')
+  assert.deepEqual(readFileSync(join(folder, '.weeklypapers', 'backup.plist')), BACKUP)
+  assert.equal(existsSync(join(folder, 'Collections')), false)
+  console.log('chose a folder, brought in its Collections, labelled, read, saved and removed a paper')
 }
