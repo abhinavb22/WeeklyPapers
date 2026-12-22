@@ -41,6 +41,8 @@ export interface Row {
   authors: string[]
   date: string
   summary: string
+  /** "My summary" from the user's own note. */
+  mine?: string
   type: ContentType
   typeLabel: string
   openAccess: boolean
@@ -96,7 +98,7 @@ export const abstractOf = (data: WeeklyData, p: Paper) =>
 export const searchText = (data: WeeklyData, p: Paper) =>
   [p.title, abstractOf(data, p), p.feedSummary ?? '', (data.details[p.id]?.keywords ?? []).join(' ')].join(' ')
 
-export interface Shelf { collection: Collection; reading: ReadingItem[]; isSaved: (p: Paper) => boolean }
+export interface Shelf { collection: Collection; reading: ReadingItem[]; isSaved: (p: Paper) => boolean; noteSummary: (p: Paper) => string | undefined }
 
 /** The weekly papers, and Collections (newest added first). */
 export function makeRows(data: WeeklyData, settings: Settings, triage: Triage, shelf: Shelf): { weekly: Row[]; collection: Row[] } {
@@ -135,6 +137,7 @@ export function makeRows(data: WeeklyData, settings: Settings, triage: Triage, s
       date: p.date,
       // Cell's editors write a short summary that reads better than the abstract.
       summary: (p.journal === 'cell' && p.feedSummary) || abstract || p.feedSummary || '',
+      mine: copy && shelf.noteSummary(copy),
       type,
       typeLabel: label || TYPE_TITLES[type].singular,
       openAccess: p.isOpenAccess,

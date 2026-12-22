@@ -3,6 +3,7 @@ import type { Command } from '../main/menu'
 import type { ReaderView } from '../main/reader'
 import { ColumnsIcon, Icon, MarkIcon } from './Icon'
 import { MarksPane } from './MarksPane'
+import { ReaderNotes } from './notes/ReaderNotes'
 import { COLORS, isEditing, ReaderSession, type ColorName, type ReaderState } from './session'
 
 const mac = navigator.platform.startsWith('Mac')
@@ -68,6 +69,7 @@ export function Reader() {
           {state.name && <output id="page">Page {state.page + 1} of {state.pageCount}</output>}
         </div>
         {view.stage.at !== 'pdf' ? <Arriving view={view} /> : state.pane && state.name && <MarksPane session={session} state={state} pane={state.pane} />}
+        {view.stage.at === 'pdf' && state.name && state.notes && view.paper && <ReaderNotes session={session} paperId={view.paper.id} />}
       </div>
       {state.commenting && <CommentDialog comment={'mark' in state.commenting ? state.commenting.mark.comment : ''} />}
     </>
@@ -118,6 +120,7 @@ function Toolbar({ state }: { state: ReaderState }) {
         {button('find', <Icon name="find" />, 'Find', keys('Ctrl+F', '⌘F'), { pressed: !!state.finding })}
         {paper && <button id="browser" aria-label="Open in browser" title="Open the paper’s page in your browser" onClick={() => window.api.reader.openInBrowser()}><Icon name="browser" /></button>}
         {paper && button('saveFile', <><Icon name={paper.saved ? 'saved' : 'save'} /><span>{paper.saved ? 'Saved' : 'Save File'}</span></>, paper.saved ? 'Saved' : 'Save File', keys('Ctrl+S', '⌘S'), { hint: paper.saved ? ' in your folder' : ' in your folder’s Papers, with your marks', off: paper.saved })}
+        {paper && button('notes', <Icon name="note" />, 'Notes', keys('Ctrl+Shift+N', '⇧⌘N'), { pressed: state.notes })}
         {button('marks', <><Icon name="pane" />{state.marks.length > 0 && <span className="count">{state.marks.length}</span>}</>, 'Comments and marks', '', { pressed: !!state.pane })}
       </div>
     </header>

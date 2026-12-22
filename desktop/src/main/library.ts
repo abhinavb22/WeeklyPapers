@@ -15,6 +15,8 @@ export class Library {
   folder?: Folder
   /** The chosen folder can't be found: a disk or cloud drive isn't there. */
   missing = false
+  /** From the paper's note. */
+  noteSummary: (p: Paper) => string | undefined = () => undefined
   collection: Collection
   reading: ReadingItem[]
   private lookedUp = new Set<string>()

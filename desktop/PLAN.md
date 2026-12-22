@@ -26,7 +26,7 @@ what gets built, in what order, and when each step counts as done.
 | Interface | React + TypeScript | Large ecosystem, good fit for lists and panes |
 | PDF | PDFium compiled to WebAssembly (`@embedpdf/pdfium`, MIT) | One engine can draw pages and write annotations |
 | PDF fallback | PDF.js to draw, a separate library to write | Only if PDFium fails step 1. `pdf-lib` has had no release since 2022 |
-| Notes editor | CodeMirror 6 | Can hide Markdown markers away from the cursor, like the Mac's Live mode |
+| Notes editor | CodeMirror 6, in a shadow root so it can add styles under the strict content policy | Can hide Markdown markers away from the cursor, like the Mac's Live mode |
 | Storage | JSON files, as on the Mac | Matches the Mac's data model; no database needed |
 | Tests | Vitest; Playwright for a few whole-app checks | |
 
@@ -115,7 +115,8 @@ Findings: the Swift files and this port were run side by side on live data for 7
 - [x] Folder choice and `Papers/`. Asked for when it's first needed, not at launch.
 - [x] PDFs fetched for reading, deleted after 30 days. In the app's own folder, not the shared `tmp/` (the Mac app does the
       same while syncing), and counted from the last change, so recently marked copies stay.
-- [ ] `Notes/` (step 7), `Citations/` (item 12).
+- [x] `Notes/`, with pictures in `Notes/attachments/`.
+- [ ] `Citations/` (item 12).
 - [x] Collections, labels (including nested ones), dismissed, come back later, reading list, as the Mac's JSON files in
       the app's own folder.
 - [x] Safe writes (write to a temporary file, then replace), Trash / Recycle Bin instead of deleting.
@@ -123,7 +124,7 @@ Findings: the Swift files and this port were run side by side on live data for 7
 
 Findings: a folder the Mac app uses is brought in once, from its `.weeklypapers/backup.plist` (which item 18 covers for
 reading; it is never written). Until step 8 nothing goes back to the Mac except PDFs in `Papers/`: ones saved here
-appear there, and ones moved to the Trash here are gone there. So papers waiting for deletion on the Mac aren't brought in, or
+appear there, and ones moved to the Trash here are gone there; and notes, which are the same files. So papers waiting for deletion on the Mac aren't brought in, or
 this app could delete a PDF the Mac has since kept. Tested with a copy of a real folder holding the Boltz-1 paper
 (`sample/`): nothing in it changed, and highlights made on the Mac show in the reader.
 
@@ -153,10 +154,15 @@ nature.com (21 December 2026): an open-access paper opened by itself, and a payw
 **Done when:** a Nature paper and a Science paper can each be opened, marked up and saved.
 
 ### Step 7. Notes
-- [ ] Notes pane beside the PDF and the Notes page, with Source, Live and Reading modes.
-- [ ] Properties block, summaries, quotes from the PDF, pictures, tables, task boxes.
-- [ ] Linked and standalone notes; the same note open in two places stays in step.
-- [ ] Opening an existing note without editing it must not change a single byte.
+- [x] Notes pane beside the PDF and the Notes page, with Source, Live and Reading modes.
+- [x] Properties block, summaries, quotes from the PDF, pictures, tables, task boxes.
+- [x] Linked and standalone notes; the same note open in two places stays in step.
+- [x] Opening an existing note without editing it must not change a single byte.
+- [ ] Edit a note here, in the Mac app and in Obsidian in turn.
+
+Findings: a note changed elsewhere during typing is never overwritten: the editor asks which version to keep, or, when its
+window is closing, saves its own as "… (my version).md". Windows line ends are kept. Detached notes are item 15; notes as
+PDF, item 16. The Notes page has a paper picker instead of the Mac's Collections panel.
 
 **Done when:** notes made on a Mac or in Obsidian open, edit and save correctly here, and the reverse.
 
@@ -206,7 +212,8 @@ Ordered by how much they are likely to be missed.
 
 `npm run dev` in `desktop/` opens the weekly window; `npm run package:local` makes an app called WeeklyPapers-electron
 in `dist/local/`, to tell it from the Mac app. Titles open the reader, which finds or
-fetches the PDF. Next: notes (step 7), and what's left of step 5.
+fetches the PDF. Notes open beside the PDF and on the Notes page. Next: sync with Macs
+(step 8), and what's left of step 5.
 
 ## Decisions for the owner
 

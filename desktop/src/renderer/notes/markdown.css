@@ -1,0 +1,27 @@
+/* Markdown in notes, for the Reading view and the editor. markdown.ts keeps it to those two. */
+.bold { font-weight: 650; }
+.italic { font-style: italic; }
+.strike { text-decoration: line-through; color: var(--note-secondary); }
+.mark { background: var(--note-mark); border-radius: 2px; }
+.code { font: 0.88em ui-monospace, Menlo, Consolas, monospace; background: var(--note-code); border-radius: 4px; padding: 1px 4px; }
+.wiki, .link, .accent { color: var(--note-accent); }
+.link { text-decoration: underline; text-underline-offset: 2px; }
+.faint { color: var(--note-faint); }
+.marker { color: var(--note-accent); font-weight: 700; }
+input[type='checkbox'] { accent-color: var(--note-accent); margin: 0 6px 0 0; vertical-align: -1px; }
+
+.picture { padding: 6px 0; }
+.picture img { display: block; max-width: 100%; height: auto; border-radius: 4px; }
+.table { padding: 6px 0; overflow-x: auto; }
+table { border-collapse: collapse; font-size: 13px; }
+:is(th, td) { border: 1px solid var(--note-line); padding: 4px 9px; text-align: left; vertical-align: top; min-width: 40px; height: 1.4em; }
+th { background: var(--note-code); font-weight: 600; }
+.properties { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0; padding: 0 0 14px; font-size: 11.5px; line-height: 1.4; color: var(--note-secondary); }
+.properties dt { color: var(--note-faint); font-weight: 500; }
+.properties dd { margin: 0; overflow-wrap: anywhere; }
+
+:is(h1, .h1) { font: 700 24px/1.3 Charter, 'Bitstream Charter', Georgia, 'Noto Serif', serif; }
+:is(h2, .h2) { font: 700 20px/1.35 Charter, 'Bitstream Charter', Georgia, 'Noto Serif', serif; }
+:is(h3, .h3) { font-size: 17.5px; font-weight: 600; }
+:is(h4, .h4) { font-size: 15.5px; font-weight: 600; }
+:is(h5, h6, .h5, .h6) { font-size: 14.5px; font-weight: 600; }

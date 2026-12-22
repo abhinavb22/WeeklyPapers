@@ -14,9 +14,12 @@
     "lint": "oxlint --deny-warnings src test",
     "package": "npm run build && electron-builder --publish never",
     "package:local": "npm run build && electron-builder --publish never -c.productName=WeeklyPapers-electron -c.directories.output=dist/local",
-    "test:app": "node test/app.mjs smoke && node test/app.mjs weekly && node test/app.mjs library && node test/app.mjs reader"
+    "test:app": "node test/app.mjs smoke && node test/app.mjs weekly && node test/app.mjs library && node test/app.mjs reader && node test/app.mjs notes"
   },
   "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
     "@embedpdf/pdfium": "^2.15.1",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",

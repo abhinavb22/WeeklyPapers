@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Icon } from './Icon'
 import type { Row } from '../core/weekly'
 
 const { weekly } = window.api
@@ -19,11 +20,12 @@ export function ReadingList({ rows, order }: { rows: Row[]; order: string[] }) {
       <div className="paper">
         <p className="tags"><span className="journal">{r.journalName}</span>{!r.saved && <span className="tag">No PDF yet</span>}<time>{r.date}</time></p>
         <h3><button onClick={() => weekly.open(r.id)}>{r.title}</button></h3>
+        {r.mine && <p className="mine folded">{r.mine}</p>}
         {r.reading === 'unread' && r.summary && <p className="summary folded">{r.summary}</p>}
       </div>
       <div className="actions">
-        {r.reading === 'unread' && index > 0 && <button aria-label="Move to top" title="Move to top" onClick={() => weekly.moveUnread(r.id)}>⤒</button>}
-        <button aria-label="Take off the list" title="Take off the list" onClick={() => weekly.toggleListed(r.id)}>✕</button>
+        {r.reading === 'unread' && index > 0 && <button aria-label="Move to top" title="Move to top" onClick={() => weekly.moveUnread(r.id)}><Icon name="up" /></button>}
+        <button aria-label="Take off the list" title="Take off the list" onClick={() => weekly.toggleListed(r.id)}><Icon name="close" /></button>
       </div>
     </article>
   )

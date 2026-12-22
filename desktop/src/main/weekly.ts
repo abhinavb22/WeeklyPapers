@@ -85,6 +85,9 @@ export class Weekly {
     currentPapers(this.data, this.settings).find((p) => p.id === id) ?? this.triage.later.find((p) => p.id === id)
     ?? this.library.collection.papers.find((p) => p.id === id)
 
+  /** Every paper the app knows, Collections first. */
+  known = (): Paper[] => [...this.library.collection.papers, ...this.triage.later, ...currentPapers(this.data, this.settings)]
+
   get proxyPrefix() { return this.settings.proxyPrefix }
 
   current = () => currentPapers(this.data, this.settings)

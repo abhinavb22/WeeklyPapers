@@ -9,6 +9,7 @@ import { Fetched } from './fetched'
 import { replaceFile } from './files'
 import { createMenu, type Command } from './menu'
 import { Library } from './library'
+import { Notes } from './notes'
 import { Publishers } from './publishers'
 import { Reader } from './reader'
 import { Secret } from './secrets'
@@ -17,12 +18,15 @@ import { Weekly } from './weekly'
 
 const PDF_FILTER = [{ name: 'PDF', extensions: ['pdf'] }]
 const CONTENT_POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'"
+/** Pictures in notes: app://weeklypapers/note-picture/<as written in the note> */
+const NOTE_PICTURE = '/note-picture/'
 const CHECK_EVERY = 15 * 60_000
 const rendererFolder = join(import.meta.dirname, '../renderer')
 
 let main: BrowserWindow | undefined
 let weekly: Weekly
 let library: Library
+let notes: Notes
 let fetched: Fetched
 let publishers: Publishers
 const readers = new Map<WebContents, Reader>()
@@ -85,19 +89,26 @@ async function run(command: Command) {
   else if (command === 'folder') await chooseFolder(window)
   else if (command === 'refresh') void weekly.refresh(true)
   else if (command === 'settings') {
-    const opening = !main
     showMain()
-    if (opening) main!.webContents.once('did-finish-load', () => main?.webContents.send('command', command))
-    else main!.webContents.send('command', command)
+    sendWhenLoaded(command)
   }
   else if (command === 'open') {
     const path = await choosePdf(window)
     if (path) openReader({ path })
   }
   else if (window && readers.has(window.webContents)) window.webContents.send('command', command)
-  else if (command === 'undo' || command === 'redo') window?.webContents[command]()
-  else if (command === 'find') window?.webContents.send('command', command)
+  else if (command === 'notes') {
+    showMain()
+    sendWhenLoaded(command)
+  }
+  else if (command === 'find' || command === 'undo' || command === 'redo') window?.webContents.send('command', command)
   else if (window && command in ZOOM) window.webContents.zoomLevel = command === 'fit' ? 0 : window.webContents.zoomLevel + ZOOM[command as keyof typeof ZOOM]
+}
+
+function sendWhenLoaded(command: Command) {
+  const { webContents } = main!
+  if (webContents.isLoading()) webContents.once('did-finish-load', () => webContents.send('command', command))
+  else webContents.send('command', command)
 }
 
 /** The weekly window zooms as a whole, like a web page. */
@@ -151,6 +162,54 @@ ipcMain.handle('reader:drop', async (event, path: string) => {
   if (reader.paper && !reader.file) await reader.use(path)
   else if (path.toLowerCase().endsWith('.pdf')) openReader({ path })
 })
+
+// MARK: Notes
+
+const tell = (channel: string, ...args: unknown[]) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send(channel, ...args) }
+
+ipcMain.handle('notes:list', () => notes.list())
+ipcMain.handle('notes:read', (_, file: string) => notes.read(file))
+ipcMain.handle('notes:write', (_, file: string, text: string, known: string | undefined, editor: string, leaving?: boolean) => notes.write(file, text, known, editor, leaving))
+ipcMain.handle('notes:of-paper', async (event) => {
+  const { paper } = readerOf(event)
+  return paper && notes.forPaper(paper)
+})
+ipcMain.handle('notes:papers', () => notes.choices())
+ipcMain.handle('notes:create', async (event, title: string) => {
+  if (!library.folder && !await chooseFolder(windowOf(event))) return
+  let file: string | undefined
+  await attempt(windowOf(event), 'Couldn’t create the note', async () => { file = await notes.create(title) })
+  return file
+})
+ipcMain.handle('notes:rename', async (event, from: string, title: string) => {
+  let file: string | undefined
+  await attempt(windowOf(event), 'Couldn’t rename the note', async () => { file = await notes.rename(from, title) })
+  return file
+})
+ipcMain.handle('notes:remove', async (event, file: string) => {
+  if (!await confirm(windowOf(event), `Move this note to the ${TRASH}?`, `“${file}” can be put back from there.`, 'Move')) return false
+  let gone = false
+  await attempt(windowOf(event), 'Couldn’t move the note', async () => { await notes.remove(file); gone = true })
+  return gone
+})
+ipcMain.handle('notes:show', (_, file: string) => shell.showItemInFolder(notes.path(file)))
+ipcMain.handle('notes:has-obsidian', () => app.getApplicationNameForProtocol('obsidian://') !== '')
+ipcMain.handle('notes:obsidian', (_, file: string) => shell.openExternal(`obsidian://open?path=${encodeURIComponent(notes.path(file))}`))
+ipcMain.handle('notes:choose-pictures', async (event) => {
+  const { filePaths } = await dialog.showOpenDialog(windowOf(event), {
+    message: 'Choose pictures for this note. They’re copied into Notes/attachments.', properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'] }],
+  })
+  return addPictures(windowOf(event), filePaths)
+})
+ipcMain.handle('notes:add-pictures', (event, sources: (string | Uint8Array)[]) => addPictures(windowOf(event), sources))
+ipcMain.handle('notes:link', (_, url: string) => { if (/^(https?|mailto):/i.test(url)) return shell.openExternal(url) })
+
+async function addPictures(window: BrowserWindow, sources: (string | Uint8Array)[]): Promise<string[]> {
+  const names: string[] = []
+  for (const source of sources) await attempt(window, 'Couldn’t add the picture', async () => { names.push(await notes.addPicture(source)) })
+  return names
+}
 
 // MARK: Weekly
 
@@ -287,6 +346,10 @@ function start() {
   protocol.handle('app', async (request) => {
     // URL parsing resolves "..", so the path can't leave the folder.
     const path = decodeURIComponent(new URL(request.url).pathname)
+    if (path.startsWith(NOTE_PICTURE)) {
+      const picture = await notes.picture(path.slice(NOTE_PICTURE.length))
+      return picture ? net.fetch(pathToFileURL(picture).href) : new Response(null, { status: 404 })
+    }
     const file = await net.fetch(pathToFileURL(join(rendererFolder, path)).href)
     const headers = new Headers(file.headers)
     headers.set('Content-Security-Policy', CONTENT_POLICY)
@@ -299,6 +362,11 @@ function start() {
   weekly = new Weekly({ settings: stored('settings.json'), data: stored('weekly.json'), triage: stored('triage.json') }, new Secret(stored('keys.json'), 'springerKey'), library)
   fetched = new Fetched(join(app.getPath('userData'), 'Fetched PDFs'))
   publishers = new Publishers(new Secret(stored('sign-in.json'), 'cookies'))
+  notes = new Notes(library, () => weekly.known(), (path) => shell.trashItem(path))
+  notes.onSaved = (...saved) => tell('notes:saved', ...saved)
+  notes.onRenamed = (...names) => tell('notes:renamed', ...names)
+  notes.onChange = () => tell('notes:changed')
+  library.noteSummary = notes.summary
   sendChanges()
 
   Menu.setApplicationMenu(createMenu((command) => void run(command)))
@@ -311,7 +379,10 @@ function start() {
     fetched.cleanUp(new Set([...readers.values()].flatMap((r) => r.file?.path ?? []))).catch((e) => console.error('Couldn’t clean up fetched PDFs:', e))
   }
   check()
-  const tidy = () => void library.tidy(weekly.current())
+  const tidy = () => {
+    void library.tidy(weekly.current())
+    notes.list().then(notes.onChange).catch((e) => console.error('Couldn’t read the notes:', e))   // for the summaries, and edits made in Obsidian
+  }
   tidy()
   app.on('browser-window-focus', tidy)   // PDFs may have come or gone
   setInterval(check, CHECK_EVERY)
@@ -330,7 +401,7 @@ if (app.requestSingleInstanceLock()) {
     if (!weekly) return
     event.preventDefault()
     // Every window is closed by now. Quitting again from here would hang.
-    void Promise.all([weekly.saved(), publishers.saved()]).finally(() => app.exit())
+    void Promise.all([weekly.saved(), publishers.saved(), notes.saved()]).finally(() => app.exit())
   })
   void app.whenReady().then(start)
 } else {

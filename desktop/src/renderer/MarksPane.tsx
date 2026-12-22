@@ -1,23 +1,17 @@
 // Beside the PDF: comments next to their text, or a list of every mark. Ported from MarksPane in App/Views/WebAndPDF.swift.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Mark } from '../pdf/types'
+import { Edge } from './Edge'
 import { Icon } from './Icon'
 import { KIND_NAMES, type Pane, type ReaderSession, type ReaderState } from './session'
-
-const MIN_WIDTH = 200
-const MAX_WIDTH = 460
 
 export function MarksPane({ session, state: { marks, zoom }, pane }: { session: ReaderSession; state: ReaderState; pane: Pane }) {
   const [width, setWidth] = useState(270)
   const comments = marks.filter((m) => m.comment)
   const tab = (id: Pane, label: string) => <button role="tab" aria-selected={pane === id} onClick={() => session.showPane(id)}>{label}</button>
-  const resize = (to: number) => setWidth(Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, to)))
   return (
     <aside id="marks-pane" aria-label="Marks" style={{ width }}>
-      <div className="divider" role="separator" aria-orientation="vertical" aria-label="Pane width" aria-valuenow={width} aria-valuemin={MIN_WIDTH} aria-valuemax={MAX_WIDTH} tabIndex={0}
-        onKeyDown={(e) => { if (e.key === 'ArrowLeft') resize(width + 20); if (e.key === 'ArrowRight') resize(width - 20) }}
-        onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-        onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(innerWidth - e.clientX) }} />
+      <Edge side="left" label="Pane width" width={width} min={200} max={460} resize={setWidth} />
       <div className="tabs" role="tablist">
         {tab('comments', `Comments (${comments.length})`)}
         {tab('marks', `All Marks (${marks.length})`)}

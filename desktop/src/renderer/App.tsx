@@ -5,10 +5,12 @@ import { TOPIC_SOURCES, usesSource, type Row } from '../core/weekly'
 import type { View } from '../main/weekly'
 import { Icon } from './Icon'
 import { LabelBar, LabelPicker, usePaperFilter } from './Labels'
+import { NotesPage, notesSubtitle, useNotes } from './notes/NotesPage'
+import { undoTyping } from './notes/editor'
 import { ReadingList } from './ReadingList'
 import { SettingsDialog, type SettingsTab } from './Settings'
 
-type Selection = 'weekly' | 'collections' | 'reading' | JournalID
+type Selection = 'weekly' | 'collections' | 'reading' | 'notes' | JournalID
 const { weekly } = window.api
 
 /** The added journals take the colour of their publisher's flagship. */
@@ -24,6 +26,7 @@ export function App() {
   const [search, setSearch] = useState('')
   const [settingsTab, setSettingsTab] = useState<SettingsTab>()
   const filter = usePaperFilter(view?.labels ?? [])
+  const notes = useNotes()
   const searchBox = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -31,6 +34,8 @@ export function App() {
     void weekly.view().then(setView)
     window.api.onCommand((command) => {
       if (command === 'settings') setSettingsTab((tab) => tab ?? 'journals')
+      if (command === 'notes') setSelection('notes')
+      if (command === 'undo' || command === 'redo') undoTyping(command)
       if (command === 'find') searchBox.current?.select()
     })
     window.addEventListener('keydown', (e) => {
@@ -43,7 +48,7 @@ export function App() {
   if (!view || !lists) return null
   const { settings } = view
   // A journal or source that was just switched off.
-  const own = selection === 'collections' || selection === 'reading'
+  const own = selection === 'collections' || selection === 'reading' || selection === 'notes'
   const current = own || lists.some((l) => l.id === selection) ? selection : 'weekly'
   const inList = own ? view.collection : lists.find((l) => l.id === current)!.rows
   const chosen = topics.filter((id) => settings.topics.some((t) => t.id === id))
@@ -55,7 +60,7 @@ export function App() {
   const unread = view.collection.filter((r) => r.reading === 'unread').length
   const item = (id: Selection, name: string, count: number, sub = false) => (
     <button key={id} className={sub ? 'sub' : undefined} aria-current={current === id ? 'page' : undefined} onClick={() => setSelection(id)}>
-      {id === 'collections' || id === 'reading' ? <Icon name={id === 'reading' ? 'list' : 'bookmark'} /> : <span className="dot" data-accent={sub ? accent(id as JournalID) : undefined} />}
+      {id === 'collections' || id === 'reading' || id === 'notes' ? <Icon name={({ collections: 'bookmark', reading: 'list', notes: 'note' } as const)[id]} /> : <span className="dot" data-accent={sub ? accent(id as JournalID) : undefined} />}
       <span className="name">{name}</span>
       <span className="count">{count || ''}</span>
     </button>
@@ -69,14 +74,15 @@ export function App() {
         <h2>Library</h2>
         {item('collections', 'Collections', view.collection.filter((r) => r.daysLeft === undefined).length)}
         {item('reading', 'My reading list', unread)}
+        {item('notes', 'Notes', notes.length)}
         <span className="spring" />
         <button onClick={() => setSettingsTab('journals')}><Icon name="settings" /><span className="name">Settings…</span></button>
       </nav>
       <div id="content">
         <div className="bar" id="title-bar">
           <div className="titles">
-            <h1>{current === 'weekly' ? 'Weekly' : current === 'collections' ? 'Collections' : current === 'reading' ? 'My reading list' : JOURNALS[current].name}</h1>
-            <p>{current === 'collections' ? librarySubtitle(view) : current === 'reading' ? `${unread} to read` : subtitle(view, current)}</p>
+            <h1>{current === 'weekly' ? 'Weekly' : current === 'collections' ? 'Collections' : current === 'reading' ? 'My reading list' : current === 'notes' ? 'Notes' : JOURNALS[current].name}</h1>
+            <p>{current === 'collections' ? librarySubtitle(view) : current === 'reading' ? `${unread} to read` : current === 'notes' ? notesSubtitle(notes) : subtitle(view, current)}</p>
           </div>
           <span className="spring" />
           <input ref={searchBox} type="search" placeholder="Search" aria-label="Search this list" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -84,7 +90,7 @@ export function App() {
             <Icon name="refresh" /> {view.refreshing ? 'Refreshing…' : 'Refresh'}
           </button>
         </div>
-        {current !== 'reading' && <div className="bar" role="group" aria-label="Types">
+        {current !== 'reading' && current !== 'notes' && <div className="bar" role="group" aria-label="Types">
           {CONTENT_TYPES.map((type) => (
             <Chip key={type} on={settings.listTypes.includes(type)} count={base.filter((r) => r.type === type).length} label={TYPE_TITLES[type].title}
               toggle={() => weekly.change({ listTypes: toggled(settings.listTypes, type) })} />
@@ -101,13 +107,13 @@ export function App() {
           <span className="spring" />
           <button className="link" onClick={() => setSettingsTab('topics')}>Edit topics</button>
         </div>}
-        <main id="list" tabIndex={-1} key={current}>
+        {current === 'notes' ? <NotesPage entries={notes} search={search} /> : <main id="list" tabIndex={-1} key={current}>
           {[...(own ? [] : view.errors), ...folderNote(view, own), ...(view.abstractsNote && (current === 'weekly' || current === 'nature') ? [view.abstractsNote] : [])]
             .map((message) => <p key={message} className="notice" role="status">{message}</p>)}
           {current === 'reading' ? <ReadingList rows={searched} order={view.reading} />
             : rows.length ? <Sections rows={rows} view={view} own={own} />
             : <p className="empty">{current === 'collections' ? collectionsEmpty(view) : emptyText(view, current, inList.length > 0, chosen.length > 0 || query !== '')}</p>}
-        </main>
+        </main>}
       </div>
       {settingsTab && <SettingsDialog view={view} tab={settingsTab} show={setSettingsTab} close={() => setSettingsTab(undefined)} />}
     </div>
@@ -199,6 +205,7 @@ function PaperRow({ row, view, own }: { row: Row; view: View; own: boolean }) {
           <time>{row.date}</time>
         </p>
         <h3><button onClick={click(() => void weekly.open(row.id))} title={row.saved ? 'Open the saved PDF' : 'Get the PDF and read it'}>{row.title}</button></h3>
+        {own && row.mine && <p className={expanded ? 'mine' : 'mine folded'} onClick={click(() => setExpanded(!expanded))}>{row.mine}</p>}
         {row.summary && <p className={expanded ? 'summary' : 'summary folded'} title={expanded ? 'Show less' : 'Show all of it'} onClick={click(() => setExpanded(!expanded))}>{row.summary}</p>}
         {row.authors.length > 0 && <p className={expanded ? 'authors' : 'authors folded'}>{row.authors.join(', ')}</p>}
       </div>

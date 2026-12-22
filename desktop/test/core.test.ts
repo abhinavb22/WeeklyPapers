@@ -130,7 +130,7 @@ describe('papers', () => {
     data.openAlex = { a: { fields: ['physics'] }, b: { fields: ['physics', 'ecology'] } }
     data.topicPapers.biorxiv.T = [paper({ id: 'biorxiv-a', journal: 'biorxiv', storedDOI: '10.1016/a' })]
     const settings = { ...defaultSettings(), topics: [{ id: 'T', name: 'T', keywords: 'zzz' }], excludedFields: ['physics' as const] }
-    const shelf = { collection: emptyCollection(), reading: [], isSaved: () => false }
+    const shelf = { collection: emptyCollection(), reading: [], isSaved: () => false, noteSummary: () => undefined }
     const rows = makeRows(data, settings, { later: [], dismissed: [], restored: [] }, shelf).weekly
     expect(rows.map((r) => [r.id, r.skipped, r.weekly])).toEqual([['a', true, true], ['b', false, true], ['biorxiv-a', false, false]])
     expect(rows[2].topics).toEqual(['T'])

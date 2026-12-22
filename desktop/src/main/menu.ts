@@ -1,7 +1,7 @@
 import { Menu, type MenuItemConstructorOptions } from 'electron'
 
 export type Command = 'open' | 'saveCopy' | 'highlight' | 'underline' | 'comment' | 'erase' | 'undo' | 'redo' | 'zoomIn' | 'zoomOut' | 'fit' | 'columns' | 'marks'
-  | 'saveFile' | 'findNext' | 'findPrevious'
+  | 'notes' | 'saveFile' | 'findNext' | 'findPrevious'
   | 'folder' | 'weekly' | 'refresh' | 'find' | 'settings'
 
 const mac = process.platform === 'darwin'
@@ -51,6 +51,7 @@ export function createMenu(run: (command: Command) => void): Menu {
       item('&Fit', 'CmdOrCtrl+0', 'fit'),
       item('Co&lumn View', '', 'columns'),
       item('Comments and &Marks', '', 'marks'),
+      item('&Notes', 'CmdOrCtrl+Shift+N', 'notes', true),
       { type: 'separator' },
       { role: 'togglefullscreen' },
       { role: 'toggleDevTools' },

@@ -2,6 +2,7 @@
 // node test/app.mjs weekly [executable] checks the weekly window with saved papers, without the network.
 // node test/app.mjs library [executable] does the same for the folder, Collections, labels and reading list.
 // node test/app.mjs reader [executable] signs in to a pretend library, then finds, marks, undoes and saves.
+// node test/app.mjs notes [executable] writes notes in the reader and on the Notes page.
 // node test/app.mjs smoke [executable] makes its own PDF and can test the packaged app.
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
@@ -15,7 +16,7 @@ import { makePdf } from './makePdf.ts'
 const scenario = process.argv[2]
 /** Gives a dying app time to say how it ended before the test does. */
 process.once('uncaughtException', (error) => { console.error(error); setTimeout(() => process.exit(1), 3000) })
-const smoke = ['smoke', 'weekly', 'library', 'reader'].includes(scenario)
+const smoke = ['smoke', 'weekly', 'library', 'reader', 'notes'].includes(scenario)
 const executablePath = smoke ? process.argv[3] : undefined
 const shots = smoke ? mkdtempSync(join(tmpdir(), 'weekly-papers-')) : process.argv[4]
 const pdf = smoke ? join(shots, 'smoke.pdf') : process.argv[3]
@@ -466,4 +467,105 @@ if (scenario === 'reader') {
   await quit(running)
   server.close()
   console.log(`signed in, found, marked, undid, saved, picked up a download and remembered (${shots})`)
+}
+if (scenario === 'notes') {
+  const profile = join(shots, 'profile'), folder = join(shots, 'Folder'), attachments = join(folder, 'Notes', 'attachments')
+  for (const d of [profile, join(folder, 'Papers'), attachments]) mkdirSync(d, { recursive: true })
+  const paper = { id: 'manual-1', journal: 'manual', title: 'Copper paper', authors: ['Ada Lovelace', 'B C'], date: '2026-01-02', isOpenAccess: false, pmid: '1', journalName: 'Cell' }
+  const name = 'Lovelace_2026_Cell_Copper-paper'
+  const note = join(folder, 'Notes', `${name}.md`)
+  writeFileSync(join(folder, 'Papers', `${name}.pdf`), makePdf())
+  // As Obsidian on Windows might have left it.
+  const original = '---\r\ntitle: "Copper paper"\r\ndate: 2026-01-02\r\ndoi: "10.1/x"\r\n---\r\n\r\n# Copper paper\r\n\r\n## My summary\r\nCopper **matters**.\r\n\r\n## Notes\r\n- [ ] read it\r\n![[dot.png]]\r\n| a | b |\r\n| --- | --- |\r\n| 1 | 2 |\r\n\r\nEnd'
+  writeFileSync(note, original)
+  writeFileSync(join(attachments, 'dot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'))
+  writeFileSync(join(profile, 'folder.json'), JSON.stringify({ path: folder }))
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ enabledJournals: ['science'], topics: [], pubmedEnabled: false, biorxivEnabled: false, medrxivEnabled: false, arxivEnabled: false }))
+  writeFileSync(join(profile, 'collection.json'), JSON.stringify({ papers: [paper], labels: [], members: {}, added: { 'manual-1': 1 }, removing: {} }))
+  const now = Date.now()
+  writeFileSync(join(profile, 'weekly.json'), JSON.stringify({ issues: { science: { journal: 'science', volume: '1', number: '1', dateText: '1 January 2026', papers: [] } }, log: { fetched: { science: now }, attempted: {} } }))
+  const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${profile}`] })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(8000)
+  page.on('pageerror', (e) => { throw e })
+  page.on('console', (m) => console.log('  console:', m.text()))
+  const until = async (what, check) => { for (let i = 0; !await check(); i++) { assert(i < 60, `timed out: ${what}`); await page.waitForTimeout(100) } }
+  const content = () => readFileSync(note, 'utf8')
+
+  // The summary shows in Collections. Opening and reading a note changes nothing.
+  await page.click('nav button:has-text("Collections")')
+  assert.equal(await page.textContent('.mine'), 'Copper matters.')
+  await page.click('nav button:has-text("Notes")')
+  await page.click('#notes-list .open-note')
+  await page.waitForSelector('.note-text .cm-line.h1:has-text("Copper paper")')
+  await page.waitForFunction(() => document.querySelector('.note-text').shadowRoot.querySelector('.picture img')?.naturalWidth === 1)
+  assert.equal(await page.locator('.note-text table td').count(), 2)
+  assert.equal(await page.locator('.note-text .bold').textContent(), 'matters')
+  await page.screenshot({ path: `${shots}/live.png` })
+  await page.click('[role=radio]:has-text("Reading")')
+  await page.waitForSelector('.note-reading h1:has-text("Copper paper")')
+  await page.screenshot({ path: `${shots}/reading.png` })
+  await page.click('[role=radio]:has-text("Source")')
+  await page.waitForSelector('.note-text .cm-line:has-text("# Copper paper")')
+  await page.click('[role=radio]:has-text("Live")')
+  await page.waitForTimeout(900)
+  assert.equal(content(), original)
+
+  // Ticking a box changes one character.
+  await page.click('.note-text input.task')
+  await until('the box is ticked', () => content() === original.replace('[ ]', '[x]'))
+
+  // In the reader: the same note, a quote, and both editors stay together.
+  const windows = new Set(app.windows())
+  await page.click('#notes-list .pdf')
+  let reader
+  await until('the reader opens', () => (reader = app.windows().find((w) => !windows.has(w) && w.url().endsWith('?reader'))))
+  reader.on('pageerror', (e) => { throw e })
+  await reader.waitForSelector('.page canvas')
+  await reader.waitForTimeout(500)
+  await reader.click('#notes')
+  await reader.waitForSelector('#notes-pane .cm-content')
+  await drag(reader, 0.1, 0.31, 0.7, 0.31)
+  await reader.click('[aria-label=Quote]')
+  await until('the quote is saved', () => content().endsWith('End\r\n\r\n> Hello brave world (p. 1)\r\n\r\n'))
+  await page.waitForSelector('.note-text .cm-line.quote:has-text("Hello brave world")')
+  await reader.screenshot({ path: `${shots}/reader-notes.png` })
+
+  // A standalone note, with a list that goes on, a paper, and a quote with its source.
+  await reader.click('[role=radio]:has-text("Standalone")')
+  await reader.click('button:has-text("New Standalone Note…")')
+  await reader.fill('.note-dialog input', 'Copper: a theme')
+  await reader.click('.note-dialog button.main')
+  await reader.click('#notes-pane .cm-content')
+  await reader.keyboard.type('- one')
+  await reader.keyboard.press('Enter')
+  await reader.keyboard.type('two')
+  await reader.click('[aria-label="Add a paper"]')
+  await reader.click('.note-dialog .choices button')
+  await drag(reader, 0.1, 0.44, 0.7, 0.44)
+  await reader.click('[aria-label=Quote]')
+  const theme = join(folder, 'Notes', 'Copper- a theme.md')
+  await until('the standalone note is saved', () => readFileSync(theme, 'utf8').endsWith('# Copper: a theme\n\n- one\n- two\n- **Lovelace et al. 2026, Cell**: Copper paper\n> Second line here\n> — Lovelace et al. 2026, Cell, p. 1\n\n'))
+  await page.waitForSelector('#notes-list li:has-text("Copper: a theme")')
+
+  // Someone else changes the note while there's typing here.
+  await page.click('#notes-list .note-title:text-is("Copper paper")')
+  await page.click('.note-text .cm-content')
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type('mine')
+  writeFileSync(note, 'theirs')
+  await page.click('.note .banner button:has-text("The Other")')
+  await page.waitForSelector('.note-text .cm-line:has-text("theirs")')
+  assert.equal(content(), 'theirs')
+
+  // Closing straight after typing still saves.
+  await page.click('.note-text .cm-content')
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type(' and mine')
+  const exited = new Promise((resolve) => { app.process().once('exit', resolve) })
+  await app.evaluate(({ BrowserWindow }) => { setTimeout(() => { for (const w of BrowserWindow.getAllWindows()) w.close() }) })
+  await exited
+  assert.equal(content(), 'theirs and mine')
+  assert.deepEqual(readdirSync(join(folder, 'Notes')).filter((f) => !f.startsWith('.')).sort(), ['Copper- a theme.md', `${name}.md`, 'attachments'].sort())
+  console.log(`read, ticked, quoted, kept in step, made a standalone note and saved on closing (${shots})`)
 }

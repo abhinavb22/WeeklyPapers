@@ -1,0 +1,12 @@
+/* Lines in the editor. */
+.cm-line.h1 { padding-top: 8px; }
+.cm-line.h2 { padding-top: 14px; }
+.cm-line:is(.h3, .h4) { padding-top: 8px; }
+.cm-line.quote { border-left: 3px solid var(--note-accent); padding-left: 13px; color: var(--note-secondary); font-style: italic; }
+.cm-line.codeline { font: 12.5px/1.5 ui-monospace, Menlo, Consolas, monospace; background: var(--note-code); }
+.cm-line.tableline { font: 12.5px/1.6 ui-monospace, Menlo, Consolas, monospace; }
+.cm-line.yaml { font: 11px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--note-secondary); }
+.cm-line.rule { height: 1.4em; background: linear-gradient(var(--note-line), var(--note-line)) center / 100% 1px no-repeat; }
+.cm-line.listline { padding-left: 1.5em; text-indent: -1.1em; }
+.cm-line.listline input { text-indent: 0; }
+.cm-content .properties, .cm-content .table, .cm-content .picture { cursor: text; }

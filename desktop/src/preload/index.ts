@@ -1,9 +1,18 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { Command } from '../main/menu'
 import type { OpenedPdf, SaveResult } from '../main/files'
+import type { NoteEntry } from '../core/notes'
+import type { NoteSaved, PaperChoice, PaperNote } from '../main/notes'
 import type { ReaderView } from '../main/reader'
 import type { View } from '../main/weekly'
 import type { Settings } from '../core/settings'
+
+/** Returns how to stop listening. */
+function listen<A extends unknown[]>(channel: string, listener: (...args: A) => void): () => void {
+  const wrapped = (_: unknown, ...args: unknown[]) => listener(...args as A)
+  ipcRenderer.on(channel, wrapped)
+  return () => { ipcRenderer.removeListener(channel, wrapped) }
+}
 
 const api = {
   run: (command: Command): Promise<void> => ipcRenderer.invoke('run', command),
@@ -27,6 +36,33 @@ const api = {
     drop: (file: File): Promise<void> => ipcRenderer.invoke('reader:drop', webUtils.getPathForFile(file)),
     /** Where the sign-in page goes. */
     place: (area: { x: number; y: number; width: number; height: number }): Promise<void> => ipcRenderer.invoke('reader:place', area),
+  },
+
+  notes: {
+    list: (): Promise<NoteEntry[]> => ipcRenderer.invoke('notes:list'),
+    /** Undefined when there's no such note yet. */
+    read: (file: string): Promise<string | undefined> => ipcRenderer.invoke('notes:read', file),
+    /** known: the text last read or saved. leaving: the editor is closing. */
+    write: (file: string, text: string, known: string | undefined, editor: string, leaving?: boolean): Promise<NoteSaved> =>
+      ipcRenderer.invoke('notes:write', file, text, known, editor, leaving),
+    /** The note of the paper in this reader window. */
+    ofPaper: (): Promise<PaperNote | undefined> => ipcRenderer.invoke('notes:of-paper'),
+    papers: (): Promise<PaperChoice[]> => ipcRenderer.invoke('notes:papers'),
+    create: (title: string): Promise<string | undefined> => ipcRenderer.invoke('notes:create', title),
+    rename: (file: string, title: string): Promise<string | undefined> => ipcRenderer.invoke('notes:rename', file, title),
+    /** Asks first. Returns whether it went. */
+    remove: (file: string): Promise<boolean> => ipcRenderer.invoke('notes:remove', file),
+    show: (file: string): Promise<void> => ipcRenderer.invoke('notes:show', file),
+    hasObsidian: (): Promise<boolean> => ipcRenderer.invoke('notes:has-obsidian'),
+    openInObsidian: (file: string): Promise<void> => ipcRenderer.invoke('notes:obsidian', file),
+    /** Names of the pictures now in Notes/attachments. */
+    choosePictures: (): Promise<string[]> => ipcRenderer.invoke('notes:choose-pictures'),
+    addPictures: async (files: File[]): Promise<string[]> => ipcRenderer.invoke('notes:add-pictures',
+      await Promise.all(files.map(async (f) => webUtils.getPathForFile(f) || new Uint8Array(await f.arrayBuffer())))),
+    openLink: (url: string): Promise<void> => ipcRenderer.invoke('notes:link', url),
+    onSaved: (saved: (file: string, text: string, editor: string) => void) => listen('notes:saved', saved),
+    onRenamed: (renamed: (from: string, to: string) => void) => listen('notes:renamed', renamed),
+    onChanged: (changed: () => void) => listen('notes:changed', changed),
   },
 
   weekly: {

@@ -2,6 +2,7 @@ import type { Command } from '../main/menu'
 import type { ReaderView } from '../main/reader'
 import { createPdfClient } from '../pdf/client'
 import type { Mark, NewMark, RGB } from '../pdf/types'
+import { undoTyping } from './notes/editor'
 import { Viewer } from './viewer'
 
 /** MarkColor in App/Views/WebAndPDF.swift. */
@@ -40,6 +41,8 @@ export interface ReaderState {
   /** The find bar is open. focus goes up each time it's asked for again. */
   finding?: { query: string; searching: boolean; count: number; current: number; focus: number }
   pane?: Pane
+  /** The notes are beside the PDF. */
+  notes: boolean
   columns: boolean
   /** The page or column follows the window's width. */
   fitting: boolean
@@ -56,6 +59,7 @@ export class ReaderSession {
     view: { stage: { at: 'loading' } }, status: '', marks: [], canUndo: false, canRedo: false, fitting: true, zoom: 1, page: 0, pageCount: 0,
     color: Object.keys(COLORS).find((c) => c.toLowerCase() === remembered('markColor')) as ColorName | undefined ?? 'Yellow',
     pane: remembered('showCommentsPane') === 'false' ? undefined : this.lastPane,
+    notes: remembered('showPaperNotes') === 'true',
     columns: remembered('pdfViewMode') === 'column',
   }
   viewer!: Viewer
@@ -301,6 +305,20 @@ export class ReaderSession {
     this.set({ pane })
   }
 
+  private toggleNotes() {
+    if (!this.state.view.paper) return this.set({ status: 'Notes belong to papers in the app. Open this one from Collections.' })
+    const notes = !this.state.notes
+    remember('showPaperNotes', String(notes))
+    // An empty marks pane would only take room from the PDF.
+    this.set({ notes, pane: notes && !this.state.marks.length ? undefined : this.state.pane })
+  }
+
+  /** The selected text on one line, and its page, for a quote. */
+  quote(): { text: string; page: number } | undefined {
+    const text = this.viewer.selectedText().replace(/\s+/g, ' ').trim()
+    return text ? { text, page: this.viewer.selectedLines()[0].page + 1 } : undefined
+  }
+
   private toggleColumns() {
     const columns = !this.state.columns
     remember('pdfViewMode', columns ? 'column' : 'page')
@@ -349,7 +367,7 @@ export class ReaderSession {
 
   run = (command: Command) => {
     if (!isReaderCommand(command)) return void window.api.run(command)
-    if ((command === 'undo' || command === 'redo') && isEditing()) return void document.execCommand(command)
+    if ((command === 'undo' || command === 'redo') && isEditing()) return undoTyping(command)
     if (this.state.commenting || !this.state.name) return
     const { viewer } = this
     const actions: Record<ReaderCommand, () => unknown> = {
@@ -368,6 +386,7 @@ export class ReaderSession {
       zoomOut: () => viewer.setZoom(viewer.zoom / 1.2),
       fit: () => viewer.fit(),
       columns: () => this.toggleColumns(),
+      notes: () => this.toggleNotes(),
       marks: () => this.showPane(this.state.pane ? undefined : this.lastPane),
     }
     void actions[command]()
@@ -382,4 +401,4 @@ export class ReaderSession {
 
 export const KIND_NAMES = { highlight: 'Highlight', underline: 'Underline', note: 'Note', drawing: 'Drawing', other: 'Markup' }
 
-export const isEditing = () => document.activeElement?.matches('input, textarea') ?? false
+export const isEditing = () => document.activeElement?.matches('input, textarea, .note-text') ?? false
