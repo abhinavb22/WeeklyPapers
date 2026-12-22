@@ -16,6 +16,8 @@ jobs:
         include:
           - { os: ubuntu-latest, app: dist/linux-unpacked/weekly-papers, package: 'desktop/dist/*.tar.gz', run: xvfb-run -a }
           - { os: windows-latest, app: 'dist/win-unpacked/Weekly Papers.exe', package: 'desktop/dist/*.zip', run: '' }
+          # Only for development, so nothing to download.
+          - { os: macos-latest, app: 'dist/mac-arm64/Weekly Papers.app/Contents/MacOS/Weekly Papers', package: '', run: '' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
@@ -38,7 +40,8 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Open the packaged app
         run: ${{ matrix.run }} node test/app.mjs smoke "${{ matrix.app }}"
-      - uses: actions/upload-artifact@v4
+      - if: matrix.package
+        uses: actions/upload-artifact@v4
         with:
           name: weekly-papers-${{ runner.os }}
           path: ${{ matrix.package }}

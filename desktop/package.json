@@ -48,6 +48,9 @@
       "category": "Science",
       "executableName": "weekly-papers"
     },
+    "mac": {
+      "target": "dir"
+    },
     "win": {
       "target": "zip"
     }

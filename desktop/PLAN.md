@@ -12,6 +12,11 @@ what gets built, in what order, and when each step counts as done.
   readable and writable by both. This matters more than any single feature.
 - Same data rules as the Mac app: public APIs and feeds only, no scraping, no getting around bot checks,
   paywalled PDFs only when the user asks for them.
+- **Development happens on a Mac**, with the same code. The Mac build is for development only; the Swift app
+  stays the Mac app. GitHub builds and tests Windows, Linux and Mac on every push, so fix a failure on any of
+  them before going on. Use a copy of the library (`desktop/sample/`), never the live one.
+- Check on real computers now and then: PDF scrolling and sharpness on Windows (now), folder and locked files
+  (after step 4), sync between a Mac and a PC (after step 8), installers and passwords (step 9).
 - Steps are done in order. Step 1 is a gate: if it fails, the approach changes before more is built.
 
 ## Choices
@@ -87,8 +92,8 @@ is passed: the check in Preview, the Mac app and Zotero, and a run on a real Win
 - [ ] Security defaults: context isolation and sandbox on, no Node in pages, a narrow typed bridge between
       page and system, publisher sites in their own isolated session.
       (All done except the publisher session, which comes with the built-in browser in step 6.)
-- [x] Window, menus, keyboard shortcuts (Ctrl instead of ⌘), light and dark colours from `Palette.swift`.
-- [x] GitHub Actions builds and tests on Windows and Linux for every push to this branch.
+- [x] Window, menus, keyboard shortcuts (Ctrl on Windows and Linux; on a Mac, the Swift app's), light and dark colours from `Palette.swift`.
+- [x] GitHub Actions builds and tests on Windows, Linux and Mac for every push to this branch.
 
 **Done when:** every push produces an app that opens on both systems.
 

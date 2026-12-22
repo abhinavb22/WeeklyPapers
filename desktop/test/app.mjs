@@ -34,12 +34,17 @@ const drag = async (page, x1, y1, x2, y2) => {
   await page.mouse.up(); await page.waitForTimeout(150)
 }
 
+const clickMarkup = (app, index) => app.evaluate(({ Menu }, i) =>
+  Menu.getApplicationMenu().items.find((m) => m.label === '&Markup').submenu.items[i].click(), index)
+/** By keyboard, except on a Mac, where the menu bar owns the keys and Playwright can't reach it. */
+const markup = (app, page, key) => process.platform === 'darwin' ? clickMarkup(app, 'hu'.indexOf(key)) : page.keyboard.press(`Control+Alt+${key}`)
+
 if (scenario === 'marks') {
   const { app, page } = await launch()
   console.log('opens at:', await page.evaluate(() => document.querySelector('#scroller').scrollTop))
   await drag(page, 0.4, 0.43, 0.8, 0.45)
   await page.screenshot({ path: `${shots}/2-selected.png` })
-  await page.keyboard.press('Control+Alt+h')
+  await markup(app, page, 'h')
   await page.click('#underline')
   await drag(page, 0.4, 0.50, 0.8, 0.50)
   await page.keyboard.press('Escape')
@@ -75,7 +80,7 @@ if (scenario === 'marks') {
   await page.waitForTimeout(100)
   utimesSync(pdf, new Date(), new Date())
   await drag(page, 0.4, 0.47, 0.7, 0.47)
-  await page.keyboard.press('Control+Alt+h')
+  await markup(app, page, 'h')
   await page.waitForSelector('#error', { timeout: 10000 })
   console.log('conflict:', await page.textContent('#error span'))
   await page.click('#error-discard')
@@ -85,7 +90,7 @@ if (scenario === 'close') {
   // Closing straight after a mark must still save it.
   const { app, page } = await launch()
   await drag(page, 0.4, 0.50, 0.7, 0.50)
-  await page.keyboard.press('Control+Alt+u')
+  await markup(app, page, 'u')
   const closed = app.waitForEvent('close', { timeout: 10000 })
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
   await closed
@@ -125,7 +130,7 @@ if (smoke) {
   await page.waitForTimeout(200)
   assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), 'Hello brave world')
   await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), before)
-  await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items[2].submenu.items[0].click())
+  await clickMarkup(app, 0)
   await page.waitForFunction(() => document.querySelector('#status').textContent === 'Edited')
   const closed = app.waitForEvent('close', { timeout: 10000 })
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())

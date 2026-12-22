@@ -44,7 +44,7 @@ export class Viewer {
   constructor(private pdf: PdfClient, private scroller: HTMLElement, private container: HTMLElement) {
     scroller.addEventListener('scroll', () => this.update(), { passive: true })
     scroller.addEventListener('wheel', (e) => {
-      if (!e.ctrlKey) return
+      if (!e.ctrlKey && !e.metaKey) return   // a trackpad pinch arrives with ctrlKey set
       e.preventDefault()
       const pixels = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 30 : e.deltaY
       this.setZoom(this.zoom * Math.exp(-Math.max(-60, Math.min(60, pixels)) / 250), e.clientX, e.clientY)
@@ -243,7 +243,7 @@ export class Viewer {
   }
 
   private async mouseDown(e: MouseEvent) {
-    if (e.button !== 0 || !this.pages.length) return
+    if (e.button !== 0 || e.ctrlKey || !this.pages.length) return   // Control-click is a right-click on a Mac
     this.scroller.focus({ preventScroll: true })
     e.preventDefault()
     const { document, scroller } = this

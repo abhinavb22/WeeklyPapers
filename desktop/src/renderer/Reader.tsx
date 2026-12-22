@@ -2,6 +2,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Command } from '../main/menu'
 import { COLORS, ReaderSession, type ColorName, type ReaderState } from './session'
 
+const mac = navigator.platform.startsWith('Mac')
+const keys = (other: string, onMac: string) => mac ? onMac : other
+
+/** Windows and Linux; on a Mac the menu bar handles the keys. */
 const SHORTCUTS: Record<string, Command> = {
   'ctrl+o': 'open', 'ctrl+shift+s': 'saveCopy', 'ctrl+alt+h': 'highlight', 'ctrl+alt+u': 'underline', 'ctrl+alt+m': 'comment',
   'ctrl+-': 'zoomOut', 'ctrl+=': 'zoomIn', 'ctrl++': 'zoomIn', 'ctrl+shift++': 'zoomIn', 'ctrl+0': 'fit',
@@ -20,6 +24,7 @@ export function Reader() {
     window.addEventListener('keydown', (e) => {
       if (session.state.commenting) return
       if (e.key === 'Escape') return session.escape()
+      if (mac) return
       const key = `${e.ctrlKey ? 'ctrl+' : ''}${e.shiftKey ? 'shift+' : ''}${e.altKey ? 'alt+' : ''}${e.key.toLowerCase()}`
       if (!SHORTCUTS[key]) return
       e.preventDefault()
@@ -54,19 +59,19 @@ function Toolbar({ state }: { state: ReaderState }) {
   )
   return (
     <header>
-      {button('open', 'Open…', 'Open a PDF (Ctrl+O)')}
-      {button('saveCopy', 'Save a Copy…', 'Save a copy with your marks (Ctrl+Shift+S)')}
+      {button('open', 'Open…', `Open a PDF (${keys('Ctrl+O', '⌘O')})`)}
+      {button('saveCopy', 'Save a Copy…', `Save a copy with your marks (${keys('Ctrl+Shift+S', '⇧⌘S')})`)}
       <span className="gap" />
-      {button('highlight', 'Highlight', 'Highlight (Ctrl+Alt+H). With nothing selected it stays on; Esc turns it off')}
-      {button('underline', 'Underline', 'Underline (Ctrl+Alt+U). With nothing selected it stays on; Esc turns it off')}
-      {button('comment', 'Comment…', 'Comment on the selected text (Ctrl+Alt+M)')}
+      {button('highlight', 'Highlight', `Highlight (${keys('Ctrl+Alt+H', '⌃⌘H')}). With nothing selected it stays on; Esc turns it off`)}
+      {button('underline', 'Underline', `Underline (${keys('Ctrl+Alt+U', '⌃⌘U')}). With nothing selected it stays on; Esc turns it off`)}
+      {button('comment', 'Comment…', `Comment on the selected text (${keys('Ctrl+Alt+M', '⌃⌘M')})`)}
       <select aria-label="Mark colour" value={state.color} onChange={(e) => session.setColor(e.target.value as ColorName)}>
         {Object.keys(COLORS).map((name) => <option key={name}>{name}</option>)}
       </select>
       <span className="gap" />
-      {button('zoomOut', '−', 'Zoom out (Ctrl+−)', 'Zoom out')}
-      {button('fit', 'Fit', 'Fit the page width (Ctrl+0)')}
-      {button('zoomIn', '+', 'Zoom in (Ctrl++)', 'Zoom in')}
+      {button('zoomOut', '−', `Zoom out (${keys('Ctrl+−', '⌘−')})`, 'Zoom out')}
+      {button('fit', 'Fit', `Fit the page width (${keys('Ctrl+0', '⌘0')})`)}
+      {button('zoomIn', '+', `Zoom in (${keys('Ctrl++', '⌘+')})`, 'Zoom in')}
       {state.name && <output id="zoom">{Math.round(state.zoom * 100)}%</output>}
       <span className="spring" />
       {state.name && <output id="page">Page {state.page + 1} of {state.pageCount}</output>}
