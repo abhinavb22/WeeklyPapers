@@ -1340,6 +1340,8 @@ if (scenario === 'panes') {
   // Or by dragging it onto the reader and holding it there. (A drag that starts there doesn't count.)
   const dragged = async (from) => {
     await opened(() => reader.click('[aria-label="Open the notes in their own window"]'))
+    // It's found by its title, which comes a moment later.
+    for (let i = 0; !await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.getTitle().startsWith('Notes: '))); i++) { assert(i < 80, 'the notes’ window has no title'); await main.waitForTimeout(100) }
     await app.evaluate(({ BrowserWindow, screen }, start) => {
       const windows = BrowserWindow.getAllWindows(), own = windows.find((w) => w.getTitle().startsWith('Notes: ')), b = windows.find((w) => w.webContents.getURL().endsWith('?reader')).getBounds()
       const inside = { x: b.x + 50, y: b.y + 50 }
