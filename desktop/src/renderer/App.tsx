@@ -7,6 +7,7 @@ import { TOPIC_SOURCES, usesSource, type Row } from '../core/weekly'
 import type { View } from '../main/weekly'
 import { CitationExport } from './CitationExport'
 import { Icon, type IconName } from './Icon'
+import { ImportsPage, useImports } from './Imports'
 import { LabelBar, usePaperFilter } from './Labels'
 import { NotesPage, notesSubtitle, useNotes } from './notes/NotesPage'
 import { undoTyping } from './notes/editor'
@@ -20,8 +21,8 @@ import { Sidebar, type Selection, type WeeklyList } from './Sidebar'
 const { weekly } = window.api
 /** In the order of the buttons above the list. */
 const TYPE_CHIPS: ContentType[] = ['news', 'research', 'review', 'other']
-const TITLES: Partial<Record<Selection, string>> = { weekly: 'Weekly', collections: 'Collections', readingList: 'My reading list', notes: 'Notes', people: 'People', weeklyPeople: 'People this week' }
-const isOwn = (s: Selection) => s === 'collections' || s === 'readingList' || s === 'notes'
+const TITLES: Partial<Record<Selection, string>> = { weekly: 'Weekly', collections: 'Collections', readingList: 'My reading list', notes: 'Notes', people: 'People', weeklyPeople: 'People this week', imports: 'Imports' }
+const isOwn = (s: Selection) => s === 'collections' || s === 'readingList' || s === 'notes' || s === 'imports'
 
 export function App() {
   const [view, setView] = useState<View>()
@@ -35,6 +36,7 @@ export function App() {
   const [readingLabel, setReadingLabel] = useRemembered<string>('readingListLabel', '')
   const filter = usePaperFilter(view?.labels ?? [])
   const notes = useNotes()
+  const imports = useImports()
   const searchBox = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -53,7 +55,7 @@ export function App() {
   }, [])
 
   const lists = useMemo(() => view && listsOf(view), [view])
-  if (!view || !lists) return null
+  if (!view || !lists || !imports) return null
   const { settings } = view
   // A journal or source that was just switched off.
   const current: Selection = isOwn(selection) || (selection === 'people' && settings.people.length) || lists.some((l) => l.id === selection) ? selection : 'weekly'
@@ -86,7 +88,7 @@ export function App() {
         <header id="title-bar">
           <div className="titles">
             <h1>{TITLES[current] ?? JOURNALS[current as JournalID].name}</h1>
-            <p>{current === 'collections' ? librarySubtitle(view) : current === 'readingList' ? `${unread} to read · ${reading.length - unread} read` : current === 'notes' ? notesSubtitle(notes) : subtitle(view, current)}</p>
+            <p>{current === 'collections' ? librarySubtitle(view) : current === 'readingList' ? `${unread} to read · ${reading.length - unread} read` : current === 'notes' ? notesSubtitle(notes) : current === 'imports' ? 'Search PubMed, bioRxiv, medRxiv and arXiv, or drop PDFs you already have' : subtitle(view, current)}</p>
           </div>
           <span className="spring" />
           {current === 'readingList' && <LabelChoice labels={readingLabels} chosen={readingOnly} choose={setReadingLabel} />}
@@ -95,9 +97,9 @@ export function App() {
               title={`Check for new issues and papers${view.lastRefresh ? ` (last checked ${new Date(view.lastRefresh).toLocaleString()})` : ''}`}><Icon name="refresh" /></button>
             {current === 'collections' && <button id="export-citations" aria-label="Export Citations" title="Export citations for the papers shown (or all of Collections) for EndNote, Zotero and others, or as a reference list" onClick={() => setExporting(true)}><Icon name="quotes" /></button>}
           </div>
-          <label className="search"><Icon name="find" /><input ref={searchBox} type="search" placeholder="Search titles and summaries" aria-label="Search this list" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+          {current !== 'imports' && <label className="search"><Icon name="find" /><input ref={searchBox} type="search" placeholder="Search titles and summaries" aria-label="Search this list" value={search} onChange={(e) => setSearch(e.target.value)} /></label>}
         </header>
-        {current !== 'readingList' && current !== 'notes' && <div className="bar types" role="group" aria-label="Types">
+        {!['readingList', 'notes', 'imports'].includes(current) && <div className="bar types" role="group" aria-label="Types">
           {TYPE_CHIPS.map((type) => (
             <Chip key={type} on={settings.listTypes.includes(type)} count={base.filter((r) => r.type === type).length} label={TYPE_TITLES[type].title} {...TYPE_LOOK[type]}
               toggle={() => weekly.change({ listTypes: toggled(settings.listTypes, type) })} />
@@ -118,7 +120,7 @@ export function App() {
           <span className="spring" />
           <button className="link" onClick={() => setSettingsTab('topics')}><Icon name="settings" />Edit topics</button>
         </div>}
-        {current === 'notes' ? <NotesPage entries={notes} search={search} /> : <main id="list" tabIndex={-1} key={current}>
+        {current === 'notes' ? <NotesPage entries={notes} search={search} /> : current === 'imports' ? <ImportsPage view={imports} /> : <main id="list" tabIndex={-1} key={current}>
           {[...(own ? [] : view.errors), ...(onPeople && view.peopleNote ? [view.peopleNote] : []), ...folderNote(view, own)].map((message) => <p key={message} className="notice" role="status">{message}</p>)}
           {view.abstractsNote && (current === 'weekly' || current === 'nature') && <p className="notice mild" role="status">{view.abstractsNote}<span className="spring" /><button className="plain" onClick={() => setSettingsTab('journals')}>Open Settings</button></p>}
           {current === 'readingList' ? <ReadingList rows={searched} order={view.reading} labels={view.labels} only={readingOnly} />

@@ -1,6 +1,6 @@
-/** A PDF with two lines of text, the same on every page, optionally rotated and cropped. */
-export function makePdf(page = '/MediaBox [0 0 400 300]', pages = 1): Uint8Array {
-  const content = 'BT /F1 20 Tf 50 200 Td (Hello brave world) Tj 0 -40 Td (Second line here) Tj ET'
+/** A PDF with a few lines of text, the same on every page, optionally rotated and cropped. info: entries for its metadata, "/Title (…)". */
+export function makePdf(page = '/MediaBox [0 0 400 300]', pages = 1, lines = ['Hello brave world', 'Second line here'], info = ''): Uint8Array {
+  const content = `BT /F1 20 Tf 50 200 Td ${lines.map((l) => `(${l}) Tj`).join(' 0 -40 Td ')} ET`
   const onePage = `<< /Type /Page /Parent 2 0 R ${page} /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>`
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -9,6 +9,7 @@ export function makePdf(page = '/MediaBox [0 0 400 300]', pages = 1): Uint8Array
     `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
     ...Array<string>(pages - 1).fill(onePage),
+    ...(info ? [`<< ${info} >>`] : []),
   ]
   let pdf = '%PDF-1.7\n'
   const offsets = objects.map((o, i) => {
@@ -18,6 +19,6 @@ export function makePdf(page = '/MediaBox [0 0 400 300]', pages = 1): Uint8Array
   })
   const xref = pdf.length
   pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R${info && ` /Info ${objects.length} 0 R`} >>\nstartxref\n${xref}\n%%EOF\n`
   return new TextEncoder().encode(pdf)
 }

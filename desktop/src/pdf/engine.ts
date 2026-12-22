@@ -1,6 +1,6 @@
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium'
-import { textIn } from './selection'
-import type { Mark, MarkKind, NewMark, PageSize, PageText, Rect, RGB } from './types'
+import { plainText, textIn } from './selection'
+import type { Mark, MarkKind, NewMark, PageSize, PageText, PdfAbout, Rect, RGB } from './types'
 
 /** The package leaves the memory views out of its types. */
 type Pdfium = WrappedPdfiumModule & { pdfium: { HEAPU8: Uint8Array<ArrayBuffer>; HEAPF32: Float32Array; HEAPF64: Float64Array } }
@@ -65,6 +65,16 @@ export class PdfEngine {
         const [width, height] = this.floats(ptr, 2)
         return { width, height }
       }))
+  }
+
+  /** Opens a PDF only to read what it says about itself. */
+  about(bytes: Uint8Array): PdfAbout {
+    const pages = this.open(bytes)
+    const [title, author, subject, keywords, created] = ['Title', 'Author', 'Subject', 'Keywords', 'CreationDate'].map((key) =>
+      this.utf16((ptr, size) => this.p.FPDF_GetMetaText(this.doc, key, ptr, size)))
+    const text = pages.slice(0, 2).map((_, i) => { const page = this.text(i); return plainText(page, 0, page.chars.length) }).join('\n')
+    this.close()
+    return { title, author, subject, keywords, created, text }
   }
 
   close() {
@@ -312,12 +322,16 @@ export class PdfEngine {
   }
 
   private getString(annot: number, key: string): string {
-    const { p } = this
-    const size = p.FPDFAnnot_GetStringValue(annot, key, 0, 0)
+    return this.utf16((ptr, size) => this.p.FPDFAnnot_GetStringValue(annot, key, ptr, size))
+  }
+
+  /** read fills the space it's given, and returns how many bytes the text takes. */
+  private utf16(read: (ptr: number, size: number) => number): string {
+    const size = read(0, 0)
     if (size <= 2) return ''
     return this.scratch(size, (ptr) => {
-      p.FPDFAnnot_GetStringValue(annot, key, ptr, size)
-      return p.pdfium.UTF16ToString(ptr)
+      read(ptr, size)
+      return this.p.pdfium.UTF16ToString(ptr)
     })
   }
 

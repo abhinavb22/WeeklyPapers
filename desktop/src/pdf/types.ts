@@ -21,6 +21,18 @@ export interface PageSize { width: number; height: number }
 /** boxes holds left, top, right, bottom per character, in display points from the page's top left. */
 export interface PageText { chars: string[]; boxes: Float32Array }
 
+/** What a PDF says about itself, for finding out which paper it is. */
+export interface PdfAbout {
+  title: string
+  author: string
+  subject: string
+  keywords: string
+  /** "D:20240315…" */
+  created: string
+  /** Of the first pages. */
+  text: string
+}
+
 export interface NewMark {
   kind: 'highlight' | 'underline'
   color: RGB

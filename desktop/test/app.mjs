@@ -2,6 +2,7 @@
 // node test/app.mjs weekly [executable] checks the weekly window with saved papers, without the network.
 // node test/app.mjs library [executable] does the same for the folder, Collections, labels and reading list.
 // node test/app.mjs people [executable] follows people and filters their papers, with pretend answers from the network.
+// node test/app.mjs imports [executable] searches, imports PDFs and adds a paper by hand, with pretend answers from the network.
 // node test/app.mjs reader [executable] signs in to a pretend library, then finds, marks, undoes and saves.
 // node test/app.mjs notes [executable] writes notes in the reader and on the Notes page.
 // node test/app.mjs smoke [executable] makes its own PDF and can test the packaged app.
@@ -17,7 +18,7 @@ import { makePdf } from './makePdf.ts'
 const scenario = process.argv[2]
 /** Gives a dying app time to say how it ended before the test does. */
 process.once('uncaughtException', (error) => { console.error(error); setTimeout(() => process.exit(1), 3000) })
-const smoke = ['smoke', 'weekly', 'people', 'library', 'reader', 'notes'].includes(scenario)
+const smoke = ['smoke', 'weekly', 'people', 'imports', 'library', 'reader', 'notes'].includes(scenario)
 const executablePath = smoke ? process.argv[3] : undefined
 const shots = smoke ? mkdtempSync(join(tmpdir(), 'weekly-papers-')) : process.argv[4]
 const pdf = smoke ? join(shots, 'smoke.pdf') : process.argv[3]
@@ -300,6 +301,73 @@ if (scenario === 'people') {
   await shows(['By Ada 2'])
   await app.close()
   console.log('followed two people, filtered, collected, dismissed and stopped following', shots)
+}
+if (scenario === 'imports') {
+  const profile = join(shots, 'profile'), folder = join(shots, 'Folder')
+  mkdirSync(profile)
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ enabledJournals: [], topics: [], pubmedEnabled: false, biorxivEnabled: false, medrxivEnabled: false, arxivEnabled: false }))
+  const file = (name, ...makes) => { const path = join(shots, name); writeFileSync(path, makePdf(undefined, 1, ...makes)); return path }
+  const known = file('known.pdf', ['Copper drives', 'mitochondrial respiration', 'doi:10.1000/x'])
+  const report = file('report.pdf', ['A report'], '/Title (Annual report on copper mining) /Author (Ada Lovelace) /CreationDate (D:20230405)')
+  const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${profile}`] })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(8000)
+  page.on('pageerror', (e) => { throw e })
+  await app.evaluate(({ net, dialog }, chosen) => {
+    const { fetch } = net
+    const record = (pmid, title) => ({ pmid, title, doi: `10.1/${pmid}`, firstPublicationDate: '2025-05-05', isOpenAccess: 'Y', authorList: { author: [{ firstName: 'Ada', lastName: 'Lovelace' }] }, journalInfo: { journal: { medlineAbbreviation: 'Mol Cell' } } })
+    net.fetch = async (url, init) => {
+      if (!url.startsWith('http')) return fetch(url, init)
+      if (url.includes('esearch')) return Response.json({ esearchresult: { idlist: String(init.body).includes('10.1000%2Fx') ? ['7'] : ['1', '2'] } })
+      if (url.includes('efetch')) return new Response('<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>7</PMID><Article><ArticleTitle>Copper drives mitochondrial respiration</ArticleTitle></Article><MedlineJournalInfo><MedlineTA>Mol Cell</MedlineTA></MedlineJournalInfo></MedlineCitation></PubmedArticle></PubmedArticleSet>')
+      if (url.includes('arxiv')) return new Response('<feed><entry><id>http://arxiv.org/abs/2401.12345v1</id><published>2024-01-03T00:00:00Z</published><title>Copper on arXiv</title><author><name>Bob Babbage</name></author></entry></feed>')
+      if (url.includes('europepmc')) return Response.json({ resultList: { result: url.includes('PPR') ? [] : [record('1', 'Copper one'), record('2', 'Copper two')] } })
+      return new Response('{}', { status: 404 })
+    }
+    // The folder for papers, or the PDF to import.
+    dialog.showOpenDialog = async (...args) => ({ filePaths: [args.at(-1).properties.includes('openDirectory') ? chosen.folder : chosen.known] })
+  }, { folder, known })
+  mkdirSync(folder)
+
+  await page.click('nav button:has-text("Imports")')
+  await page.waitForSelector('text=Find a paper')
+  assert(await page.isDisabled('#imports button:has-text("Search")'))
+  await page.fill('#imports [name=title]', 'copper')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('section[aria-label="arXiv preprints"] article')
+  assert.deepEqual(await page.locator('section[aria-label="PubMed"] h3').allTextContents(), ['Copper one', 'Copper two'])
+  await page.click('article:has-text("Copper two") button:has-text("Add to Collections")')
+  await page.waitForSelector('article:has-text("Copper two"):has-text("Added")')
+  await page.click('button:has-text("Import PDFs…")')
+  await page.waitForSelector('section[aria-label="From your PDFs"] article:has-text("Copper drives mitochondrial respiration")')
+  // Dropped on the page.
+  await page.evaluate(() => { const input = document.createElement('input'); input.type = 'file'; input.id = 'test-file'; document.body.append(input) })
+  await page.setInputFiles('#test-file', report)
+  await page.evaluate(() => {
+    const input = document.querySelector('#test-file'), dataTransfer = new DataTransfer()
+    dataTransfer.items.add(input.files[0])
+    document.querySelector('#list').dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
+    input.remove()
+  })
+  await page.waitForSelector('article:has-text("report.pdf"):has-text("Not imported")')
+  await page.screenshot({ path: `${shots}/imports.png` })
+  await page.click('button:has-text("Add all (1)")')
+  await page.waitForSelector('section[aria-label="From your PDFs"] article:has-text("Already in Collections")')
+  await page.click('article:has-text("report.pdf") button:has-text("Add Manually…")')
+  await page.waitForFunction(() => document.querySelector('#manual-title').value === 'Annual report on copper mining')
+  assert.equal(await page.inputValue('#manual-date'), '2023')
+  await page.fill('#manual-date', '2023-15')
+  assert(await page.isDisabled('#manual button.main'))
+  await page.fill('#manual-date', '2023-04')
+  await page.screenshot({ path: `${shots}/imports-manual.png` })
+  await page.click('#manual button:has-text("Add and Save PDF")')
+  await page.waitForSelector('#manual', { state: 'detached' })
+  await page.waitForFunction(() => !document.querySelector('#imports').textContent.includes('report.pdf'))
+  assert.deepEqual(readdirSync(join(folder, 'Papers')).sort(), ['Anon_n.d._Mol-Cell_Copper-drives-mitochondrial-respiration.pdf', 'Lovelace_2023_Technical-report_Annual-report-on-copper-mining.pdf'])
+  await page.click('nav button:has-text("Collections")')
+  await page.waitForFunction(() => document.querySelectorAll('article').length === 3)
+  await app.close()
+  console.log('searched, added, imported a chosen and a dropped PDF, and added one by hand', shots)
 }
 if (scenario === 'library') {
   const profile = join(shots, 'profile'), folder = join(shots, 'Folder'), download = join(shots, 'download.pdf')

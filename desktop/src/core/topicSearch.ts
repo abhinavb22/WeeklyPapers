@@ -6,6 +6,7 @@ import { isoDay, type DateWindow } from './schedule'
 import { htmlText, uniqueBy, walkXml } from './text'
 
 export const EUROPE_PMC = 'https://www.ebi.ac.uk/europepmc/webservices/rest/search'
+export const ARXIV = 'https://export.arxiv.org/api/query'
 /** A topic searched in every PubMed journal keeps the newest ones only. */
 const ALL_JOURNALS_LIMIT = 100
 
@@ -18,13 +19,13 @@ export async function searchPubMed(keywords: string[], journals: string[] | unde
 }
 
 /** PMIDs, of papers added in the window if there is one. */
-export async function searchPubMedIds(term: string, limit: number, window?: DateWindow): Promise<string[]> {
+export async function searchPubMedIds(term: string, limit: number, window?: DateWindow, sort?: 'relevance' | 'pub_date'): Promise<string[]> {
   // POST: a journal list makes the query too long for a URL.
   const answer = await request('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi', 'PubMed', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
-      db: 'pubmed', term, retmax: String(limit), retmode: 'json', tool: 'WeeklyPapers',
+      db: 'pubmed', term, retmax: String(limit), retmode: 'json', tool: 'WeeklyPapers', ...(sort && { sort }),
       ...(window && { mindate: isoDay(window.from, '/'), maxdate: isoDay(window.to, '/'), datetype: 'edat' }),
     }).toString(),
   })
@@ -40,8 +41,8 @@ export async function fetchDetails(pmids: string[]): Promise<Paper[]> {
   return papers
 }
 
-async function europePMC(query: string, pageSize: number): Promise<Paper[]> {
-  const answer = await request(withQuery(EUROPE_PMC, { query, format: 'json', resultType: 'core', pageSize }), 'Europe PMC')
+export async function europePMC(query: string, pageSize: number, sort?: string): Promise<Paper[]> {
+  const answer = await request(withQuery(EUROPE_PMC, { query, format: 'json', resultType: 'core', pageSize, ...(sort && { sort }) }), 'Europe PMC')
   return ((JSON.parse(answer).resultList?.result ?? []) as EuropePMCRecord[]).flatMap((r) => paperFromEuropePMC(r) ?? [])
 }
 
@@ -60,7 +61,7 @@ export async function searchEuropePMC(query: string): Promise<Paper[]> {
 }
 
 /** Quotes anything that isn't one plain word: unquoted, "protein-protein" is searched as just "protein". */
-const quoted = (word: string) => /^[\p{L}\p{M}\p{N}*]*$/u.test(word) ? word : `"${word}"`
+export const quoted = (word: string) => /^[\p{L}\p{M}\p{N}*]*$/u.test(word) ? word : `"${word}"`
 
 /** bioRxiv or medRxiv preprints posted in the window. */
 export async function searchPreprints(keywords: string[], window: DateWindow, server: 'biorxiv' | 'medrxiv'): Promise<Paper[]> {
@@ -122,7 +123,7 @@ export function paperFromEuropePMC(r: EuropePMCRecord): Paper | undefined {
 export async function searchArXiv(keywords: string[], window: DateWindow): Promise<Paper[]> {
   const terms = keywords.map((k) => k.replaceAll('"', '').replace(/[()]/g, ' ').trim()).filter(Boolean).map((k) => `ti:${quoted(k)} OR abs:${quoted(k)}`)
   if (!terms.length) return []
-  return parseArXiv(await request(withQuery('https://export.arxiv.org/api/query', {
+  return parseArXiv(await request(withQuery(ARXIV, {
     search_query: `(${terms.join(' OR ')}) AND submittedDate:[${isoDay(window.from, '')}0000 TO ${isoDay(window.to, '')}2359]`,
     start: 0, max_results: 200, sortBy: 'submittedDate', sortOrder: 'descending',
   }), 'arXiv'))

@@ -5,13 +5,16 @@ import { setFetch } from '../core/http'
 import type { Person } from '../core/people'
 import { searchOrcid } from '../core/peopleSearch'
 import { FORMATS, isStyle, writeCitations, type CitationFormat } from '../core/citations'
-import { articleURL, CONTENT_TYPES, doiURL, emailURL, TYPE_TITLES, type Paper } from '../core/papers'
+import { articleURL, arxivIdOf, CONTENT_TYPES, displayJournal, doiOf, doiURL, emailURL, plainTitle, pmidOf, TYPE_TITLES, type Paper } from '../core/papers'
+import type { ImportFields, ManualDraft } from '../core/imports'
 import type { Settings } from '../core/settings'
+import type { PdfAbout } from '../pdf/types'
 import { Folder } from './folder'
 import { Fetched } from './fetched'
 import { replaceFile } from './files'
 import { createMenu, styleItem, type Command } from './menu'
 import { Citations } from './citations'
+import { Imports } from './imports'
 import { Library } from './library'
 import { Notes } from './notes'
 import { Publishers } from './publishers'
@@ -34,6 +37,7 @@ let notes: Notes
 let fetched: Fetched
 let publishers: Publishers
 let citations: Citations
+let imports: Imports
 const readers = new Map<WebContents, Reader>()
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
@@ -83,10 +87,11 @@ function openReader(what: { paper: Paper } | { path: string }) {
 
 const pdfArgument = (args: string[]) => args.slice(1).find((a) => a.toLowerCase().endsWith('.pdf'))
 
-async function choosePdf(window?: BrowserWindow): Promise<string | undefined> {
-  const options = { filters: PDF_FILTER, properties: ['openFile' as const] }
-  return (await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))).filePaths[0]
+async function choosePdfs(window: BrowserWindow | undefined, several: boolean): Promise<string[]> {
+  const options = { filters: PDF_FILTER, properties: ['openFile' as const, ...(several ? ['multiSelections' as const] : [])] }
+  return (await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))).filePaths
 }
+const choosePdf = async (window?: BrowserWindow): Promise<string | undefined> => (await choosePdfs(window, false))[0]
 
 async function run(command: Command) {
   const window = BrowserWindow.getFocusedWindow() ?? undefined
@@ -295,6 +300,50 @@ ipcMain.handle('library:list', (_, id: string) => library.toggleListed(id))
 ipcMain.handle('library:read', (_, id: string) => library.toggleRead(id))
 ipcMain.handle('library:move', (_, id: string, before?: string) => library.moveUnread(id, before))
 
+// MARK: Imports
+
+ipcMain.handle('imports:view', () => imports.view())
+ipcMain.handle('imports:search', (_, fields: ImportFields) => imports.search(fields))
+ipcMain.handle('imports:clear-search', () => imports.clearSearch())
+ipcMain.handle('imports:choose', async (event) => imports.list(await choosePdfs(windowOf(event), true)))
+ipcMain.handle('imports:drop', (_, paths: string[]) => imports.list(paths))
+ipcMain.handle('imports:read', (_, id: string) => imports.read(id))
+ipcMain.handle('imports:identify', (_, id: string, about: PdfAbout | string) => imports.identify(id, about))
+ipcMain.handle('imports:add', async (event, id: string) => {
+  if (!library.folder && !await chooseFolder(windowOf(event))) return false
+  let added = false
+  await attempt(windowOf(event), 'Couldn’t add the paper', async () => { await imports.add(id); added = true })
+  return added
+})
+ipcMain.handle('imports:add-all', async (event) => {
+  if (!library.folder && !await chooseFolder(windowOf(event))) return
+  await attempt(windowOf(event), 'Some papers couldn’t be added', async () => {
+    const problems = await imports.addAll()
+    if (problems.length) throw new Error(problems.join('\n'))
+  })
+})
+ipcMain.handle('imports:dismiss', async (_, id: string) => { await imports.dismiss([id]) })
+ipcMain.handle('imports:clear-pdfs', async () => { await imports.clearPdfs() })
+ipcMain.handle('imports:stage-chosen', async (event) => { const path = await choosePdf(windowOf(event)); return path && imports.stage(path) })
+ipcMain.handle('imports:stage-dropped', (_, path: string) => imports.stage(path))
+ipcMain.handle('imports:unstage', (_, id: string) => imports.unstage(id))
+ipcMain.handle('imports:add-manual', async (event, draft: ManualDraft, pdf?: string) => {
+  if (pdf && !library.folder && !await chooseFolder(windowOf(event))) return false
+  const existing = await imports.addManual(draft, pdf)
+  if (existing) void ask(windowOf(event), { type: 'info', message: 'Already in Collections', detail: `“${plainTitle(existing)}” has the same DOI, so it wasn’t added twice.` })
+  return true
+})
+ipcMain.handle('imports:menu', (event, id: string) => {
+  const paper = weekly.paper(id)
+  if (!paper) return
+  const [name, value] = pmidOf(paper) ? ['PMID', pmidOf(paper)!] : arxivIdOf(paper) ? ['arXiv ID', arxivIdOf(paper)!] : ['DOI', doiOf(paper)]
+  Menu.buildFromTemplate([
+    { label: 'Open', click: () => openReader({ paper }) },
+    { label: `Open on ${pmidOf(paper) ? 'PubMed' : displayJournal(paper)}`, click: () => void openSite(pmidOf(paper) ? `https://pubmed.ncbi.nlm.nih.gov/${pmidOf(paper)}/` : articleURL(paper)) },
+    { label: `Copy ${name}`, click: () => clipboard.writeText(value) },
+  ]).popup({ window: windowOf(event) })
+})
+
 const TRASH = process.platform === 'win32' ? 'Recycle Bin' : 'Trash'
 
 const ask = (window: BrowserWindow | undefined, options: Electron.MessageBoxOptions) => window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options)
@@ -386,6 +435,7 @@ function sendChanges() {
       waiting = false
       showStyle()
       main?.webContents.send('view', weekly.view(publishers.savedAt))
+      main?.webContents.send('imports', imports.view())
       for (const reader of readers.values()) reader.changed()
     }, 50)
   }
@@ -425,6 +475,11 @@ function start() {
   notes.onChange = () => tell('notes:changed')
   library.noteSummary = notes.summary
   citations = new Citations(library)
+  imports = new Imports(join(app.getPath('userData'), 'Importing'), library, fetched)
+  imports.onChange = () => weekly.onChange()
+  // Marks made from now on go into the saved PDF.
+  imports.onMoved = async (from, to) => { for (const reader of readers.values()) if (reader.file?.path === from) await reader.moveTo(to) }
+  weekly.others = imports.papers
   sendChanges()
 
   Menu.setApplicationMenu(createMenu((command) => void run(command), (style) => weekly.changeSettings({ defaultCitationStyle: style })))

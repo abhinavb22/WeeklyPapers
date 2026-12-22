@@ -48,6 +48,8 @@ interface Files { settings: JsonFile<Settings>; data: JsonFile<WeeklyData>; tria
 
 export class Weekly {
   onChange = () => {}
+  /** Papers shown elsewhere, such as search results. */
+  others: () => Paper[] = () => []
   private settings: Settings
   private data: WeeklyData
   private triage: Triage
@@ -97,7 +99,7 @@ export class Weekly {
 
   paper = (id: string): Paper | undefined =>
     this.current().find((p) => p.id === id) ?? this.triage.later.find((p) => p.id === id)
-    ?? this.library.collection.papers.find((p) => p.id === id)
+    ?? this.library.collection.papers.find((p) => p.id === id) ?? this.others().find((p) => p.id === id)
 
   /** Every paper the app knows, Collections first. */
   known = (): Paper[] => [...this.library.collection.papers, ...this.triage.later, ...this.current()]

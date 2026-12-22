@@ -196,7 +196,9 @@ Ordered by how much they are likely to be missed.
 10. [x] **People**: following researchers, ORCID search, weekly merge. The rules are those in `SPEC.md` ▸ People.
     Different here: each person is fetched and remembered separately (`people.json`), so adding someone doesn't fetch
     everyone again, and a failure affects only that person. The widget choices don't apply.
-11. [ ] **Imports**: PubMed, bioRxiv and arXiv search, import from PDFs, add manually.
+11. [x] **Imports**: PubMed, bioRxiv and arXiv search, import from PDFs, add manually. The rules are those in `SPEC.md`.
+    Different here: a PDF that couldn't be looked up for lack of a connection says so; and a PDF fetched earlier is
+    never replaced by an imported one, as it may have marks.
 12. [x] **Citations**: `citations.json`, copy citation, export to RIS, BibTeX, CSL-JSON and styles. Compared with the Swift
     code on 233 real records in all nine formats: the same but for backslashes in BibTeX, which Swift escapes wrongly.
     Different here: doi.org's type names are turned into CSL's (`journal-article` → `article-journal`); a lookup that
@@ -219,8 +221,8 @@ Ordered by how much they are likely to be missed.
 23. [ ] Update `README.md`, `SPEC.md` (a Windows and Linux section) and `SYNC.md`, then merge into `main`.
 24. [x] **Same look as the Mac app**: sidebar, header, filters, paper rows, reading list, notes list and the reader's
     toolbar (its paperclip and pane buttons come with items 14 and 15). Icons are
-    our own drawings, as Apple's may only be used on Apple's systems. The buttons for Export ZIP,
-    Imports and the ? tours come with those features.
+    our own drawings, as Apple's may only be used on Apple's systems. The buttons for Export ZIP
+    and the ? tours come with those features.
 
 ## Where it stands
 

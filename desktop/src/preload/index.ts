@@ -2,6 +2,9 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { Command } from '../main/menu'
 import type { OpenedPdf, SaveResult } from '../main/files'
 import type { NoteEntry } from '../core/notes'
+import type { ImportFields, ManualDraft } from '../core/imports'
+import type { ImportsView, StagedPdf } from '../main/imports'
+import type { PdfAbout } from '../pdf/types'
 import type { NoteSaved, PaperChoice, PaperNote } from '../main/notes'
 import type { ReaderView } from '../main/reader'
 import type { View } from '../main/weekly'
@@ -68,6 +71,31 @@ const api = {
     onSaved: (saved: (file: string, text: string, editor: string) => void) => listen('notes:saved', saved),
     onRenamed: (renamed: (from: string, to: string) => void) => listen('notes:renamed', renamed),
     onChanged: (changed: () => void) => listen('notes:changed', changed),
+  },
+
+  imports: {
+    view: (): Promise<ImportsView> => ipcRenderer.invoke('imports:view'),
+    onView: (show: (view: ImportsView) => void) => listen('imports', show),
+    search: (fields: ImportFields): Promise<void> => ipcRenderer.invoke('imports:search', fields),
+    clearSearch: (): Promise<void> => ipcRenderer.invoke('imports:clear-search'),
+    /** Both list the PDFs and return the ids of those to read and identify. */
+    choosePdfs: (): Promise<string[]> => ipcRenderer.invoke('imports:choose'),
+    dropPdfs: (files: File[]): Promise<string[]> => ipcRenderer.invoke('imports:drop', files.map((f) => webUtils.getPathForFile(f))),
+    read: (id: string): Promise<Uint8Array> => ipcRenderer.invoke('imports:read', id),
+    /** about: what the PDF says, or why it can't be read. */
+    identify: (id: string, about: PdfAbout | string): Promise<void> => ipcRenderer.invoke('imports:identify', id, about),
+    /** Returns whether it was added. */
+    add: (id: string): Promise<boolean> => ipcRenderer.invoke('imports:add', id),
+    addAll: (): Promise<void> => ipcRenderer.invoke('imports:add-all'),
+    dismiss: (id: string): Promise<void> => ipcRenderer.invoke('imports:dismiss', id),
+    clearPdfs: (): Promise<void> => ipcRenderer.invoke('imports:clear-pdfs'),
+    /** A PDF for a paper added by hand. */
+    stageChosen: (): Promise<StagedPdf | undefined> => ipcRenderer.invoke('imports:stage-chosen'),
+    stageDropped: (file: File): Promise<StagedPdf> => ipcRenderer.invoke('imports:stage-dropped', webUtils.getPathForFile(file)),
+    unstage: (id: string): Promise<void> => ipcRenderer.invoke('imports:unstage', id),
+    /** Returns whether it's in Collections now. */
+    addManual: (draft: ManualDraft, pdf?: string): Promise<boolean> => ipcRenderer.invoke('imports:add-manual', draft, pdf),
+    menu: (id: string): Promise<void> => ipcRenderer.invoke('imports:menu', id),
   },
 
   weekly: {

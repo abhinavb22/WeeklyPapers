@@ -4,7 +4,7 @@ import { Icon, type IconName } from './Icon'
 import { useRemembered } from './remembered'
 import { accent } from './Row'
 
-export type Selection = 'weekly' | 'collections' | 'readingList' | 'notes' | 'people' | 'weeklyPeople' | JournalID
+export type Selection = 'weekly' | 'collections' | 'readingList' | 'notes' | 'people' | 'imports' | 'weeklyPeople' | JournalID
 export interface WeeklyList { id: JournalID | 'weeklyPeople'; name: string; caption: string; count: number }
 
 const SOURCE_ICONS: Partial<Record<WeeklyList['id'], IconName>> = { weeklyPeople: 'people', pubmed: 'books', biorxiv: 'page', medrxiv: 'medical', arxiv: 'plainPage' }
@@ -14,11 +14,11 @@ export function Sidebar({ current, select, lists, counts, people, openSettings }
   counts: Record<'weekly' | 'collections' | 'readingList' | 'notes' | 'people', number>; people?: string; openSettings: () => void
 }) {
   const [open, setOpen] = useRemembered<'1' | '0'>('sidebarWeeklyOpen', '1')
-  const main = (id: keyof typeof counts, name: string, icon: IconName, color: string, caption?: string) => (
+  const main = (id: keyof typeof counts | 'imports', name: string, icon: IconName, color: string, caption?: string) => (
     <button className="top" aria-current={current === id ? 'page' : undefined} onClick={() => select(id)}>
       <span className="symbol" data-color={color}><Icon name={icon} /></span>
       <span className="name">{name}{caption && <small>{caption}</small>}</span>
-      <span className="count">{counts[id] || ''}</span>
+      <span className="count">{(id !== 'imports' && counts[id]) || ''}</span>
     </button>
   )
   return (
@@ -39,6 +39,7 @@ export function Sidebar({ current, select, lists, counts, people, openSettings }
         {main('readingList', 'My reading list', 'checklist', 'red')}
         {main('notes', 'Notes', 'notes', 'orange')}
         {people && main('people', 'People', 'people', 'purple', people)}
+        {main('imports', 'Imports', 'imports', 'indigo')}
       </div>
       <button className="settings" title="Settings" onClick={openSettings}><Icon name="gear" />Settings</button>
     </nav>

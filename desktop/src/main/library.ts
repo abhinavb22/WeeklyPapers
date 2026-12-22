@@ -5,6 +5,7 @@ import {
 } from '../core/collection'
 import { doiOf, pmidOf, type Paper } from '../core/papers'
 import { fetchPmids } from '../core/pubmed'
+import { fetchDetails } from '../core/topicSearch'
 import { Folder, type Backup } from './folder'
 import type { JsonFile } from './store'
 
@@ -100,6 +101,13 @@ export class Library {
   add(p: Paper) {
     this.set(addPaper(this.collection, p, Date.now()))
     void this.findPmids()
+  }
+
+  /** PubMed's own records don't say what's open access; Europe PMC's do. */
+  async complete({ id }: Paper) {
+    const pmid = pmidOf(this.collection.papers.find((p) => p.id === id) ?? { id } as Paper)
+    const [full] = pmid ? await fetchDetails([pmid]).catch(() => []) : []
+    if (full) this.set({ ...this.collection, papers: this.collection.papers.map((p) => p.id === id ? { ...p, isOpenAccess: full.isOpenAccess, pmcid: p.pmcid ?? full.pmcid } : p) })
   }
 
   async remove(p: Paper) {

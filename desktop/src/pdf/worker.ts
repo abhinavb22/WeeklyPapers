@@ -2,7 +2,7 @@ import { init } from '@embedpdf/pdfium'
 import wasmUrl from '@embedpdf/pdfium/pdfium.wasm?url'
 import { PdfEngine } from './engine'
 
-type Method = 'open' | 'render' | 'text' | 'marks' | 'addMark' | 'setComment' | 'setRemoved' | 'save'
+type Method = 'open' | 'render' | 'text' | 'marks' | 'addMark' | 'setComment' | 'setRemoved' | 'save' | 'about'
 export interface Request { id: number; method: Method; args: unknown[] }
 
 const ready = fetch(wasmUrl)
