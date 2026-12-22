@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Command } from '../main/menu'
 import type { ReaderView } from '../main/reader'
+import { SupplementButton } from './Files'
 import { ColumnsIcon, Icon, MarkIcon } from './Icon'
 import { LabelPicker } from './Labels'
 import { MarksPane } from './MarksPane'
@@ -73,7 +74,7 @@ export function Reader() {
           {state.name && <output id="page">Page {state.page + 1} of {state.pageCount}</output>}
         </div>
         {view.stage.at !== 'pdf' ? <Arriving view={view} /> : state.pane && state.name && <MarksPane session={session} state={state} pane={state.pane} />}
-        {view.stage.at === 'pdf' && state.name && state.notes && view.paper && <ReaderNotes session={session} paperId={view.paper.id} />}
+        {view.stage.at === 'pdf' && state.name && state.notes && view.paper && <ReaderNotes session={session} paperId={view.paper.id} pages={view.supplement ? `${view.supplement.pages} p.` : 'p.'} />}
       </div>
       {state.commenting && <CommentDialog comment={'mark' in state.commenting ? state.commenting.mark.comment : ''} />}
     </>
@@ -84,7 +85,7 @@ const rgb = (name: ColorName) => `rgb(${COLORS[name].join(' ')})`
 
 /** In the order of the Swift app's. label opens the label list. */
 function Toolbar({ state, labelling, label }: { state: ReaderState; labelling: boolean; label: () => void }) {
-  const { paper } = state.view
+  const { paper, supplement } = state.view
   const { color, name } = state
   const button = (command: Command, face: ReactNode, label: string, shortcut: string, options: { hint?: string; pressed?: boolean; off?: boolean } = {}) => (
     <button id={command} title={`${label}${shortcut && ` (${shortcut})`}${options.hint ?? ''}`} aria-label={label} aria-pressed={options.pressed}
@@ -101,8 +102,8 @@ function Toolbar({ state, labelling, label }: { state: ReaderState; labelling: b
   return (
     <header className="toolbar">
       <div className="titles">
-        <h1>{paper?.title ?? name ?? 'PDF'}</h1>
-        <p>{paper && <span>{paper.journal} · {paper.type}</span>}<output id="status" aria-live="polite">{state.status}</output></p>
+        <h1>{supplement?.name ?? paper?.title ?? name ?? 'PDF'}</h1>
+        <p>{paper && <span>{supplement ? `Supplementary · ${paper.title}` : `${paper.journal} · ${paper.type}`}</span>}<output id="status" aria-live="polite">{state.status}</output></p>
       </div>
       {name && <>
         <div className="group">
@@ -131,14 +132,16 @@ function Toolbar({ state, labelling, label }: { state: ReaderState; labelling: b
         </div>
         {paper && <div className={state.notes ? 'group on' : 'group'}>{button('notes', <Icon name="note" />, 'Notes', keys('Ctrl+Shift+N', '⇧⌘N'), { pressed: state.notes })}</div>}
       </>}
-      {paper && !paper.saved && <div className="group">
+      {paper && supplement && <div className="group"><button id="main-paper" title={`Open the paper: ${paper.title}`} onClick={() => api.weekly.open(paper.id)}><Icon name="page" /><span>Main Paper</span></button></div>}
+      {paper && !supplement && !paper.saved && <div className="group">
         <button id="collect" aria-label="Collect" aria-pressed={paper.collected} title={paper.collected ? 'Remove from Collections' : 'Add to Collections'} onClick={() => api.weekly.toggleCollected(paper.id)}><Icon name={paper.collected ? 'bookmarked' : 'bookmark'} /></button>
       </div>}
-      {paper && <div className="group">
+      {paper && !supplement && <div className="group">
         {paper.saved
           ? <button id="saveFile" aria-haspopup="menu" aria-expanded={labelling} title="Saved in your folder. Labels, or remove" onClick={() => void savedMenu()}><Icon name="ticked" /><span>Saved</span><Icon name="down" /></button>
           : button('saveFile', <><Icon name="save" /><span>Save File</span></>, 'Save File', keys('Ctrl+S', '⌘S'), { hint: ' in your folder’s Papers, with your marks' })}
       </div>}
+      {paper && <div className="group"><SupplementButton id={paper.id} supplements={paper.supplements} className={paper.supplements.length ? 'has' : ''}><Icon name="clip" />{paper.supplements.length > 1 && <span>{paper.supplements.length}</span>}</SupplementButton></div>}
       {(paper || name) && <div className="group">
         {paper && <button id="browser" aria-label="Open in browser" title="Open on the publisher’s site" onClick={() => api.reader.openInBrowser()}><Icon name="compass" /></button>}
         {name && button('marks', <Icon name="pane" />, `Comments and highlights (${state.marks.length})`, '', { pressed: !!state.pane })}
@@ -165,7 +168,7 @@ function FindBar({ finding }: { finding: NonNullable<ReaderState['finding']> }) 
 }
 
 /** What's shown until there's a PDF. */
-function Arriving({ view: { stage, paper } }: { view: ReaderView }) {
+function Arriving({ view: { stage, paper, supplement } }: { view: ReaderView }) {
   const { reader } = window.api
   const choose = <button onClick={() => reader.choosePdf()}>Use a Downloaded PDF…</button>
   if (stage.at === 'signIn') return <SignIn journal={paper!.journal} choose={choose} />
@@ -187,7 +190,7 @@ function Arriving({ view: { stage, paper } }: { view: ReaderView }) {
         <>
           <h2>Couldn’t open this paper</h2>
           <p>{stage.message}</p>
-          <menu><button onClick={() => reader.tryAgain()}>Try Again</button><button onClick={() => reader.openInBrowser()}>Open in Browser</button>{choose}</menu>
+          <menu hidden={!!supplement}><button onClick={() => reader.tryAgain()}>Try Again</button><button onClick={() => reader.openInBrowser()}>Open in Browser</button>{choose}</menu>
         </>
       )}
     </div>

@@ -1,4 +1,5 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, net, powerMonitor, protocol, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import { stat } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { basename, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -13,11 +14,14 @@ import type { Wording } from '../core/email'
 import type { ImportFields, ManualDraft } from '../core/imports'
 import { opensInBrowser, proxied } from '../core/pdfs'
 import type { Settings } from '../core/settings'
+import { opensHere } from '../core/supplements'
 import type { TopicGroup } from '../core/topics'
 import type { PdfAbout } from '../pdf/types'
+import { Backups } from './backups'
 import { BrowserAdd } from './browserAdd'
 import { Downloads } from './downloads'
-import { Folder } from './folder'
+import { Drops } from './drops'
+import { Folder, type Backup } from './folder'
 import { Fetched } from './fetched'
 import { replaceFile } from './files'
 import { createMenu, styleItem, type Command } from './menu'
@@ -44,10 +48,12 @@ let main: BrowserWindow | undefined
 let weekly: Weekly
 let library: Library
 let sync: Sync
+let backups: Backups
 let widgets: Widgets | undefined
 let notes: Notes
 let fetched: Fetched
 let downloads: Downloads
+let drops: Drops
 let publishers: Publishers
 let citations: Citations
 let imports: Imports
@@ -87,9 +93,9 @@ function showMain() {
   main.on('closed', () => { main = undefined })
 }
 
-/** For a paper, or for any PDF. */
-function openReader(what: { paper: Paper } | { path: string }) {
-  const already = [...readers.values()].find((r) => 'path' in what ? r.file?.path === what.path : r.paper?.id === (library.copyOf(what.paper) ?? what.paper).id)
+/** For a paper, one of its supplementary PDFs, or any PDF. */
+function openReader(what: { paper: Paper; path?: string } | { path: string }) {
+  const already = [...readers.values()].find((r) => what.path ? r.file?.path === what.path : 'paper' in what && r.paper?.id === (library.copyOf(what.paper) ?? what.paper).id && r.supplement === undefined)
   if (already) {
     if (already.window.isMinimized()) already.window.restore()
     return already.window.focus()
@@ -97,7 +103,7 @@ function openReader(what: { paper: Paper } | { path: string }) {
   const window = openWindow('?reader', 1200)
   const { webContents } = window
   const sources = { library, fetched, downloads, publishers, proxyPrefix: () => weekly.proxyPrefix, typeLabel: weekly.labelOf }
-  readers.set(webContents, 'path' in what ? new Reader(window, sources, undefined, what.path) : new Reader(window, sources, what.paper))
+  readers.set(webContents, new Reader(window, sources, 'paper' in what ? what.paper : undefined, what.path))
   webContents.on('destroyed', () => readers.delete(webContents))
 }
 
@@ -202,7 +208,7 @@ ipcMain.handle('reader:choose', async (event) => {
 /** For the paper that's waiting for its PDF; otherwise it's just another PDF to read. */
 ipcMain.handle('reader:drop', async (event, path: string) => {
   const reader = readerOf(event)
-  if (reader.paper && !reader.file) await reader.use(path)
+  if (reader.paper && !reader.file && reader.supplement === undefined) await reader.use(path)
   else if (path.toLowerCase().endsWith('.pdf')) openReader({ path })
 })
 
@@ -257,7 +263,7 @@ async function addPictures(window: BrowserWindow, sources: (string | Uint8Array)
 
 // MARK: Weekly
 
-const view = (): View => ({ ...weekly.view(publishers.savedAt), downloading: downloads.left, sync: sync.view(), widgets: widgets?.view() })
+const view = (): View => ({ ...weekly.view(publishers.savedAt), downloading: downloads.left, sync: sync.view(), backup: backups.view(), widgets: widgets?.view() })
 
 ipcMain.handle('weekly:view', () => view())
 ipcMain.handle('weekly:refresh', () => weekly.refresh(true))
@@ -269,6 +275,17 @@ ipcMain.handle('weekly:test-key', (_, key: string) => weekly.testApiKey(key))
 ipcMain.handle('weekly:count-topic', (_, source: TopicCount, topic: TopicGroup) => weekly.countTopic(source, topic))
 ipcMain.handle('weekly:preview-email', (_, wording: Wording) => weekly.previewEmail(wording))
 ipcMain.handle('widgets:rewrite', () => widgets?.rewriteSummaries())
+ipcMain.handle('backup:list', () => backups.list())
+ipcMain.handle('backup:restore', async (event, id: string) => {
+  const window = windowOf(event), item = (await backups.list()).find((b) => b.id === id)
+  if (!item) return
+  const { response } = await ask(window, {
+    type: 'warning', message: `Go back to ${new Date(item.savedAt).toLocaleString()}?`, buttons: ['Restore', 'Cancel'], defaultId: 1, cancelId: 1,
+    detail: `Collections, labels, the reading list, Come back later, Dismissed and settings become what they were${item.here ? '' : ` on “${item.name}”`} (${papers(item.papers)}). What you have now is kept as a backup, so you can go back to it. PDFs and notes don’t change.${sync.on ? '\n\nSync is on, so your other devices change too.' : ''}`,
+  })
+  if (response === 0) await attempt(window, 'Couldn’t restore the backup', () => backups.restore(id))
+})
+const papers = (count: number) => `${count} ${count === 1 ? 'paper' : 'papers'}`
 ipcMain.handle('sync:turn', (_, on: boolean) => sync.turn(on))
 ipcMain.handle('sync:forget', (event, id: string) => attempt(windowOf(event), 'Couldn’t forget the device', () => sync.forget(id)))
 ipcMain.handle('weekly:dismiss', (_, id: string) => weekly.toggleDismissed(id))
@@ -343,6 +360,83 @@ ipcMain.handle('library:list', (_, id: string) => library.toggleListed(id))
 ipcMain.handle('library:read', (_, id: string) => library.toggleRead(id))
 ipcMain.handle('library:move', (_, id: string, before?: string) => library.moveUnread(id, before))
 
+// MARK: A paper's files
+
+/** The paper, as Collections has it. */
+function fileOwner(id: string): Paper {
+  const paper = weekly.paper(id)
+  if (!paper) throw new Error('that paper isn’t listed any more')
+  return library.copyOf(paper) ?? paper
+}
+
+const showInFolder = process.platform === 'darwin' ? 'Show in Finder' : 'Show in Folder'
+
+async function chooseSupplements(paper: Paper, window: BrowserWindow) {
+  if (!library.folder && !await chooseFolder(window)) return
+  // Windows and Linux let you choose files or folders, not both.
+  const { filePaths } = await dialog.showOpenDialog(window, {
+    message: `Choose the supplementary files for “${plainTitle(paper)}”. They’re copied into Papers/${basename(library.folder!.supplementFolder(paper))}.`,
+    buttonLabel: 'Add', properties: ['openFile', 'multiSelections', ...(process.platform === 'darwin' ? ['openDirectory' as const] : [])],
+  })
+  if (filePaths.length) await attempt(window, 'Couldn’t add the files', () => library.addSupplements(paper, filePaths))
+}
+
+async function openSupplement(paper: Paper, name: string) {
+  const path = library.folder!.supplement(paper, name), file = library.supplements(paper).find((f) => f.name === name)!
+  if (opensHere(file)) return openReader({ paper, path })
+  const problem = await shell.openPath(path)
+  if (problem) throw new Error(problem)
+}
+
+const supplementItems = (paper: Paper, window: BrowserWindow): MenuItemConstructorOptions[] => [
+  { label: 'Add Supplementary Files…', click: () => void chooseSupplements(paper, window) },
+  ...(library.supplements(paper).length ? [{ label: `Show Supplementary Files in ${process.platform === 'darwin' ? 'Finder' : 'Folder'}`, click: () => void shell.openPath(library.folder!.supplementFolder(paper)) }] : []),
+]
+
+ipcMain.handle('files:open', (event, id: string, name: string) => attempt(windowOf(event), 'Couldn’t open the file', () => openSupplement(fileOwner(id), name)))
+ipcMain.handle('files:add', (event, id: string) => chooseSupplements(fileOwner(id), windowOf(event)))
+ipcMain.handle('files:show-all', async (_, id: string) => { await shell.openPath(library.folder!.supplementFolder(fileOwner(id))) })
+ipcMain.handle('files:menu', (event, id: string) => Menu.buildFromTemplate(supplementItems(fileOwner(id), windowOf(event))).popup({ window: windowOf(event) }))
+/** The main PDF's name and size. */
+ipcMain.handle('files:main', async (_, id: string) => {
+  const paper = fileOwner(id)
+  if (!library.isSaved(paper)) return undefined
+  const path = library.folder!.file(paper)
+  return { name: basename(path), size: await stat(path).then((s) => s.size, () => undefined) }
+})
+/** name: the supplementary PDF to make the main one, or undefined to make the main one supplementary. */
+ipcMain.handle('files:set-main', (event, id: string, name?: string) => attempt(windowOf(event), 'Couldn’t change the files', () => library.setMain(fileOwner(id), name, moveReaders)))
+/** name: undefined for the main PDF. */
+ipcMain.handle('files:remove', (event, id: string, name?: string) => attempt(windowOf(event), `Couldn’t move the file to the ${TRASH}`, () => name === undefined ? library.unsave(fileOwner(id)) : library.removeSupplement(fileOwner(id), name)))
+ipcMain.handle('files:show', (_, id: string, name?: string) => shell.showItemInFolder(name === undefined ? library.folder!.file(fileOwner(id)) : library.folder!.supplement(fileOwner(id), name)))
+
+/** Files dropped on a row. Returns them when it's not clear what they are. */
+ipcMain.handle('files:drop', async (event, id: string, paths: string[]) => {
+  const paper = fileOwner(id), window = windowOf(event), hasMain = library.isSaved(paper)
+  const files = paths.filter((p) => p && !library.folder?.isOwn(paper, p))
+  let drop
+  if (files.length === 1 && hasMain) await attempt(window, 'Couldn’t add the file', () => library.addSupplements(paper, files))
+  else if (files.length) await attempt(window, 'Couldn’t read the files', async () => { drop = await drops.take(paper, hasMain, files) })
+  return drop
+})
+ipcMain.handle('files:drop-read', (_, id: string, index: number) => drops.read(id, index))
+ipcMain.handle('files:drop-looks', (_, id: string, about: PdfAbout) => drops.looksLikeMain(id, about))
+ipcMain.handle('files:drop-cancel', (_, id: string) => drops.forget(id))
+/** main: which one is the paper's PDF, if any. others: which to keep as supplementary files. */
+ipcMain.handle('files:drop-save', async (event, id: string, main: number | undefined, others: number[]) => {
+  const window = windowOf(event)
+  if (!library.folder && !await chooseFolder(window)) return false
+  let saved = false
+  await attempt(window, 'Couldn’t save the files', async () => {
+    const { paper, paths } = drops.of(id)
+    if (main !== undefined) await library.savePdf(paper, paths[main])
+    if (others.length) await library.addSupplements(paper, others.map((i) => paths[i]))
+    saved = true
+    await drops.forget(id)
+  })
+  return saved
+})
+
 // MARK: Imports
 
 ipcMain.handle('imports:view', () => imports.view())
@@ -412,6 +506,17 @@ async function attempt(window: BrowserWindow | undefined, problem: string, actio
   try { await action() } catch (e) { await ask(window, { type: 'error', message: problem, detail: (e as Error).message }) }
 }
 
+/** If the app's own files were gone or damaged at launch, and the folder has a backup. */
+async function offerBackup() {
+  const newest = await backups.rescue().catch((e) => console.error('Couldn’t look at the backup:', e))
+  if (!newest) return
+  const { response } = await ask(main, {
+    type: 'warning', message: 'Some of the app’s files are missing or damaged', buttons: ['Restore', 'Not Now'], defaultId: 0, cancelId: 1,
+    detail: `Restore your Collections, labels, reading list and settings from the backup of ${new Date(newest.savedAt).toLocaleString()} (${papers(newest.papers)})? You can also do this later, in Settings ▸ Folder.`,
+  })
+  if (response === 0) await attempt(main, 'Couldn’t restore the backup', () => backups.restore(newest.id))
+}
+
 /** Returns whether there's a folder now. */
 async function chooseFolder(window?: BrowserWindow): Promise<boolean> {
   const options = { message: 'Choose a folder for your papers. A folder the Mac app uses works too.', buttonLabel: 'Use Folder', properties: ['openDirectory' as const, 'createDirectory' as const] }
@@ -424,7 +529,10 @@ async function chooseFolder(window?: BrowserWindow): Promise<boolean> {
   }
   await attempt(window, 'Couldn’t use the folder', async () => {
     const others = await devicesIn(folder.path, sync.device)
-    const backup = others.length ? undefined : await folder.backup()
+    // The Mac app's, or this app's from another computer or an earlier install, whichever is newer.
+    const theirs = others.length ? undefined : await folder.backup(), own = others.length ? undefined : await backups.newestIn(folder.path)
+    const ownIsNewer = own && !(theirs && theirs.savedAt.getTime() > own.item.savedAt)
+    const backup: Backup | undefined = ownIsNewer ? { savedAt: new Date(own.item.savedAt), ...own.state, collection: { ...own.state.collection, removing: {} } } : theirs
     if (others.length && !sync.on) {
       const { response } = await ask(window, {
         type: 'question', buttons: ['Turn On Sync', 'Not Now', 'Cancel'], defaultId: 0, cancelId: 2,
@@ -434,11 +542,11 @@ async function chooseFolder(window?: BrowserWindow): Promise<boolean> {
       if (response === 2) return
       await library.use(folder)
       if (response === 0) await sync.turn(true)
-    } else if (backup) {
+    } else if (backup && !(ownIsNewer && own.item.here && library.folder?.path === folder.path)) {
       const { response } = await ask(window, {
         type: 'question', buttons: ['Bring In', 'Start Without', 'Cancel'], defaultId: 0, cancelId: 2,
         message: 'Bring in the Collections from this folder?',
-        detail: `The Mac app backed up ${backup.collection.papers.length} papers with their labels, the reading list and settings here on ${backup.savedAt.toLocaleString()}. To keep the two the same afterwards, turn on sync in both apps’ settings.`,
+        detail: `${ownIsNewer ? `Weekly Papers on “${own.item.name}”` : 'The Mac app'} backed up ${papers(backup.collection.papers.length)} with their labels, the reading list and settings here on ${backup.savedAt.toLocaleString()}. To keep several computers the same afterwards, turn on sync in each one’s settings.`,
       })
       if (response === 2) return
       await library.use(folder)
@@ -471,7 +579,7 @@ async function saveFile(paper: Paper, window: BrowserWindow) {
   })
 }
 
-/** Marks made from now on go into the saved PDF. */
+/** Marks made from now on go into the PDF where it is now. */
 async function moveReaders(from: string, to: string) {
   for (const reader of readers.values()) if (reader.file?.path === from) { await reader.moveTo(to); reader.changed() }
 }
@@ -495,11 +603,14 @@ function paperMenu(paper: Paper, window: BrowserWindow): Menu {
     { type: 'separator' },
     ...(saved ? [] : [{ label: direct ? 'Save File' : 'Save File…', click: () => direct ? void saveFile(copy, window) : openReader({ paper }) }]),
     saved
-      ? { label: process.platform === 'darwin' ? 'Show in Finder' : 'Show in Folder', click: () => shell.showItemInFolder(library.folder!.file(copy)) }
+      ? { label: showInFolder, click: () => shell.showItemInFolder(library.folder!.file(copy)) }
       : { label: 'Save a Downloaded PDF…', click: () => void savePdf(copy, window) },
     ...(saved ? [{ label: `Move PDF to ${TRASH}`, click: async () => {
       if (await confirm(window, `Move the PDF to the ${TRASH}?`, 'The paper stays in Collections with its labels.', 'Move')) await attempt(window, 'Couldn’t move the PDF', () => library.unsave(copy))
     } }] : []),
+    { type: 'separator' },
+    { label: 'Manage Files…', click: () => window.webContents.send('manage-files', paper.id) },
+    ...supplementItems(copy, window),
     { type: 'separator' },
     { label: 'Reassign', submenu: [
       ...types,
@@ -511,8 +622,9 @@ function paperMenu(paper: Paper, window: BrowserWindow): Menu {
 /** Changes often come in bursts, so the windows are told at most once every 50 ms. */
 function sendChanges() {
   let waiting = false, papers: Paper[] | undefined, folder: Folder | undefined
-  weekly.onChange = publishers.onChange = downloads.onChange = sync.onChange = () => {
+  weekly.onChange = publishers.onChange = downloads.onChange = sync.onChange = backups.onChange = () => {
     sync.changed()
+    backups.changed()
     widgets?.changed()
     if (library.collection.papers !== papers || library.folder !== folder) {
       ({ folder, collection: { papers } } = library)
@@ -557,11 +669,14 @@ function start() {
   const stored = <T extends object>(name: string) => new JsonFile<T>(join(app.getPath('userData'), name))
   library = new Library({ folder: stored('folder.json'), collection: stored('collection.json'), reading: stored('reading-list.json') }, (path) => shell.trashItem(path))
   weekly = new Weekly({ settings: stored('settings.json'), data: stored('weekly.json'), triage: stored('triage.json'), people: stored('people.json') }, new Secret(stored('keys.json'), 'springerKey'), library)
-  sync = new Sync({ sync: stored('sync.json'), ledger: stored('sync-ledger.json') }, library, weekly, hostname().replace(/\.local$/, ''), (path) => shell.trashItem(path))
+  const computer = hostname().replace(/\.local$/, '')
+  sync = new Sync({ sync: stored('sync.json'), ledger: stored('sync-ledger.json') }, library, weekly, computer, (path) => shell.trashItem(path))
+  backups = new Backups(library, weekly, sync.device, computer)
   fetched = new Fetched(join(app.getPath('userData'), 'Fetched PDFs'))
   publishers = new Publishers(new Secret(stored('sign-in.json'), 'cookies'))
   downloads = new Downloads(fetched, publishers, () => weekly.proxyPrefix, () => weekly.wanted())
   weekly.onReady = () => void downloads.start()
+  drops = new Drops(app.getPath('temp'))
   notes = new Notes(library, () => weekly.known(), (path) => shell.trashItem(path))
   notes.onSaved = (...saved) => tell('notes:saved', ...saved)
   notes.onRenamed = (...names) => tell('notes:renamed', ...names)
@@ -590,6 +705,8 @@ function start() {
   else showMain()
 
   sync.start()
+  if (!sync.on) void offerBackup()   // sync brings back what's lost by itself
+  backups.changed()
   const check = () => {
     void weekly.refresh(false)
     fetched.cleanUp(new Set([...readers.values()].flatMap((r) => r.file?.path ?? []))).catch((e) => console.error('Couldn’t clean up fetched PDFs:', e))
@@ -620,7 +737,7 @@ if (app.requestSingleInstanceLock()) {
     event.preventDefault()
     // Every window is closed by now. Quitting again from here would hang.
     // A cloud drive may be slow to answer. What isn't shared now is next time.
-    void Promise.race([Promise.all([sync.finish(), widgets?.finish()]), sleep(5000)]).then(() => Promise.all([weekly.saved(), publishers.saved(), notes.saved(), citations.saved()])).finally(() => app.exit())
+    void Promise.race([Promise.all([sync.finish(), backups.finish(), widgets?.finish()]), sleep(5000)]).then(() => Promise.all([drops.forgetAll(), weekly.saved(), publishers.saved(), notes.saved(), citations.saved()])).finally(() => app.exit())
   })
   void app.whenReady().then(start)
 } else {

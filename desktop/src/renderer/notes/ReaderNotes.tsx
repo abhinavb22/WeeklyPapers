@@ -11,7 +11,7 @@ import { NoteEditor, type NoteHandle } from './NoteEditor'
 const { notes, menu } = window.api
 const LAST = 'lastStandaloneNote'
 
-export function ReaderNotes({ session, paperId }: { session: ReaderSession; paperId: string }) {
+export function ReaderNotes({ session, paperId, pages }: { session: ReaderSession; paperId: string; /** Before a page number: "p." */ pages: string }) {
   const [width, setWidth] = useState(Number(localStorage.getItem('notesWidth')) || 400)
   const [own, setOwn] = useState<PaperNote>()
   const [others, setOthers] = useState<NoteEntry[]>([])
@@ -45,8 +45,8 @@ export function ReaderNotes({ session, paperId }: { session: ReaderSession; pape
     const selected = session.quote()
     if (!selected) return setHint('Select some text in the PDF first, then click the quote button.')
     setHint('')
-    if (standalone) editor.current!.insert(`> ${selected.text}\n> — ${own.citation}, p. ${selected.page}\n`)
-    else editor.current!.append(`> ${selected.text} (p. ${selected.page})\n\n`)
+    if (standalone) editor.current!.insert(`> ${selected.text}\n> — ${own.citation}, ${pages} ${selected.page}\n`)
+    else editor.current!.append(`> ${selected.text} (${pages} ${selected.page})\n\n`)
   }
   const addPaper = (reference: string) => {
     if (editor.current!.text().includes(reference)) setHint('That paper is already in this note.')

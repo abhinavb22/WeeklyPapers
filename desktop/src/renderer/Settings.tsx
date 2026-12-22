@@ -9,6 +9,7 @@ import { newId, type PaperSelection, type Settings, type TitleFont } from '../co
 import { termsOf, type TopicGroup } from '../core/topics'
 import { usesSource } from '../core/weekly'
 import { ROTATIONS } from '../core/widgets'
+import type { BackupItem } from '../main/backups'
 import type { TopicCount, View } from '../main/weekly'
 import { Icon, type IconName } from './Icon'
 import { PeopleSettings } from './PeopleSettings'
@@ -59,13 +60,37 @@ function Check({ label, on, set, disabled }: { label: string; on: boolean; set: 
 
 const included = <T,>(items: T[], item: T, on: boolean) => on ? [...items, item] : items.filter((i) => i !== item)
 
-function FolderPage({ view: { folder } }: { view: View }) {
+function FolderPage({ view: { folder, backup } }: { view: View }) {
   return (
     <>
       <h3>Your folder</h3>
       <p>{folder ? <><span className="path">{folder.path}</span>{folder.missing && ' (can’t be found)'}</> : 'None chosen yet.'}</p>
       <p>Saved PDFs go in its Papers folder. A folder the Mac app uses works too: its Collections, labels, reading list and settings can be brought in. To keep several computers the same, see Sync.</p>
       <button onClick={() => window.api.run('folder')}>{folder ? 'Change Folder…' : 'Choose Folder…'}</button>
+      {folder && <Backup last={backup?.last} problem={backup?.problem} />}
+    </>
+  )
+}
+
+function Backup({ last, problem }: { last?: number; problem?: string }) {
+  const [items, setItems] = useState<BackupItem[]>([])
+  const [chosen, setChosen] = useState('')
+  useEffect(() => { void window.api.weekly.backups().then(setItems) }, [last])
+  // The newest one here is what the app has now.
+  const earlier = items.filter((b) => !(b.here && b.id.endsWith('/latest.json')))
+  const id = earlier.some((b) => b.id === chosen) ? chosen : ''
+  return (
+    <>
+      <h3>Backup</h3>
+      <p>Collections, labels, the reading list, Come back later, Dismissed and settings are backed up in your folder after every change, with a copy for each of the last seven days that had changes. PDFs, notes and citations are in the folder already. Your API key and library sign-in aren’t backed up.</p>
+      {problem ? <p className="warn" role="status">{problem}</p> : last && <p role="status">Last backed up {new Date(last).toLocaleString()}</p>}
+      {earlier.length > 0 && <div className="line">
+        <select id="backup" aria-label="Earlier backups" value={id} onChange={(e) => setChosen(e.target.value)}>
+          <option value="" disabled>Earlier backups</option>
+          {earlier.map((b) => <option key={b.id} value={b.id}>{new Date(b.savedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} · {b.papers} {b.papers === 1 ? 'paper' : 'papers'}{b.here ? '' : ` · ${b.name}`}</option>)}
+        </select>
+        <button disabled={!id} onClick={() => void window.api.weekly.restoreBackup(id)}>Restore…</button>
+      </div>}
     </>
   )
 }

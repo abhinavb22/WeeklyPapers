@@ -6,6 +6,7 @@ import type { ContentType } from '../core/papers'
 import { personName } from '../core/people'
 import type { Row } from '../core/weekly'
 import type { View } from '../main/weekly'
+import { SupplementLink, useFileDrop } from './Files'
 import { Icon, type IconName } from './Icon'
 import { LabelPicker } from './Labels'
 
@@ -49,9 +50,10 @@ export function PaperRow({ row, view, own }: { row: Row; view: View; own: boolea
   // A drag that selects text isn't a click.
   const click = (action: () => void) => () => { if (!getSelection()?.toString()) action() }
   const expand = click(() => setExpanded(!expanded))
+  const drop = useFileDrop(row.id)
   const setAside = row.dismissed || (row.skipped && !row.later)
   return (
-    <article data-id={row.id} onContextMenu={(e) => { e.preventDefault(); void weekly.menu(row.id) }}>
+    <article data-id={row.id} data-over={drop.over || undefined} {...drop.on} onContextMenu={(e) => { e.preventDefault(); void weekly.menu(row.id) }}>
       <div className="paper">
         <div className="tags">
           <span className="journal" data-accent={accent(row.journal)}>{row.journalName}</span>
@@ -75,7 +77,10 @@ export function PaperRow({ row, view, own }: { row: Row; view: View; own: boolea
         {own && row.mine && <p className={expanded ? 'mine' : 'mine folded'} onClick={expand}>{row.mine}</p>}
         {row.summary && <p className={expanded ? 'summary' : 'summary folded'} title={expanded ? 'Show less' : 'Show the full description'} onClick={expand}>{row.summary}</p>}
         {row.authors.length > 0 && <div className="authors" title={expanded ? 'Show less' : 'Show every author'} onClick={expand}><Icon name="people" /><span className={expanded ? undefined : 'folded'}>{row.authors.join(', ')}</span></div>}
+        <SupplementLink id={row.id} supplements={row.supplements} saved={row.saved} />
       </div>
+      {drop.over && <span className="drop-hint"><Icon name="clip" />{row.saved ? 'Add as supplementary files' : 'Add the PDF or supplementary files'}</span>}
+      {drop.sheet}
       <div className="actions">
         {own ? <>
           <button className="doi quiet-action" title="Open the paper online" onClick={() => weekly.openDoi(row.id)}><span>DOI</span></button>

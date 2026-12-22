@@ -47,6 +47,7 @@ jobs:
           ${{ matrix.run }} node test/app.mjs reader "${{ matrix.app }}"
           ${{ matrix.run }} node test/app.mjs notes "${{ matrix.app }}"
           ${{ matrix.run }} node test/app.mjs sync "${{ matrix.app }}"
+          ${{ matrix.run }} node test/app.mjs files "${{ matrix.app }}"
       - if: matrix.package
         uses: actions/upload-artifact@v4
         with:

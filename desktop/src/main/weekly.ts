@@ -18,6 +18,7 @@ import {
 import type { Backup } from './folder'
 import type { Library } from './library'
 import { People } from './people'
+import type { BackupsView } from './backups'
 import type { SyncView } from './sync'
 import type { Secret } from './secrets'
 import type { JsonFile } from './store'
@@ -49,6 +50,7 @@ export interface View {
   /** When the library sign-in was last saved. */
   signedIn?: number
   sync?: SyncView
+  backup?: BackupsView
   /** Only where there are widgets. */
   widgets?: WidgetsView
 }

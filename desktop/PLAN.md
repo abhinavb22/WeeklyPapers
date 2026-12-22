@@ -231,12 +231,19 @@ Ordered by how much they are likely to be missed.
     pages on this computer or the local network are never fetched. The Mac widget's links are understood as well.
     `npm run extension` packs it for Chrome and Firefox (see `STORE.md`); links on Linux need the `.deb`.
     Still to do: publish both, and try Firefox and the `.deb` on real computers.
-14. [ ] **Supplementary files**, dropping files on a paper's row, the dropped-files sheet and Manage Files.
+14. [x] **Supplementary files**, dropping files on a paper's row, the dropped-files sheet and Manage Files. The rules are those in `SPEC.md`.
+    Different here: a PDF open in the reader stays open, with its marks, when Manage Files gives it another role; dropped files that can't be
+    read are reported; and on Windows and Linux "Add Supplementary Files…" takes files only (folders can be dropped). Exporting them in ZIPs
+    comes with item 16.
 15. [ ] **Several PDF panes**, layouts, pop-out PDF and detached notes.
 16. [ ] **Export**: ZIP exports, notes as PDF, Add Notes to Paper.
 17. [ ] **Cell full issues**. Emailing a paper works from its row, with the wording chosen in Settings ▸ Email (link only; mail
     links can't carry attachments, and on Windows a long abstract is cut short, as longer links don't open).
-18. [ ] **Backup and restore**. The Mac's `backup.plist` is a binary property list: read it, but don't overwrite it.
+18. [x] **Backup and restore**. The Mac's `backup.plist` is only read, never written. This app's own are in
+    `.weeklypapers/backups/<device>/`: `latest.json`, saved 5 seconds after a change, and a dated copy for each of the last seven days that had
+    changes. Each computer has its own, so two never write the same file. Different here: the dated copies; Settings ▸ Folder restores any of
+    them, from any computer, and keeps what was there first; and if the app's own files are missing or damaged at launch, it offers the backup
+    (while syncing, sync brings them back instead). Papers marked with ✕ get their week again after restoring, so no PDF goes to the Trash at once.
 19. [ ] **Quick start, page tours and Guide**, reworded for Windows and Linux.
 20. [ ] **Label folders** as Windows shortcuts or Linux links, only if risk 3 has a safe answer.
 
@@ -246,7 +253,7 @@ Ordered by how much they are likely to be missed.
 22. [ ] Decide on Windows code signing (unsigned installers show a SmartScreen warning), Microsoft Store and Flathub.
 23. [ ] Update `README.md`, `SPEC.md` (a Windows and Linux section) and `SYNC.md`, then merge into `main`.
 24. [x] **Same look as the Mac app**: sidebar, header, filters, paper rows, reading list, notes list and the reader's
-    toolbar (its paperclip and pane buttons come with items 14 and 15). Icons are
+    toolbar (its pane buttons come with item 15). Icons are
     our own drawings, as Apple's may only be used on Apple's systems. The buttons for Export ZIP
     and the ? tours come with those features.
 

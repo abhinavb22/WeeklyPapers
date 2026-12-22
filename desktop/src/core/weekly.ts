@@ -4,6 +4,7 @@ import { plainTitle, classify, displayJournal, doiOf, FIELD_IDS, TYPE_TITLES, ty
 import { isoDay, lastWeek, type FetchLog } from './schedule'
 import type { Settings } from './settings'
 import { collectionFinder, daysLeft, labelsOf, newestAdded, type Collection, type ReadingItem } from './collection'
+import type { SupplementFile } from './supplements'
 import { uniqueBy } from './text'
 import { termsOf, topicMatches, type TopicGroup } from './topics'
 
@@ -62,6 +63,7 @@ export interface Row {
   collected: boolean
   /** Its PDF is in Papers/. */
   saved: boolean
+  supplements: SupplementFile[]
   labels: string[]
   reading?: 'unread' | 'read'
   /** Taken out of Collections: days until it's gone. */
@@ -111,7 +113,7 @@ export const abstractOf = (data: WeeklyData, p: Paper) =>
 export const searchText = (data: WeeklyData, p: Paper) =>
   [p.title, abstractOf(data, p), p.feedSummary ?? '', (data.details[p.id]?.keywords ?? []).join(' ')].join(' ')
 
-export interface Shelf { collection: Collection; reading: ReadingItem[]; isSaved: (p: Paper) => boolean; noteSummary: (p: Paper) => string | undefined }
+export interface Shelf { collection: Collection; reading: ReadingItem[]; isSaved: (p: Paper) => boolean; noteSummary: (p: Paper) => string | undefined; supplements?: (p: Paper) => SupplementFile[] }
 
 /** Papers by the people followed, newest first, and which of those people wrote a paper. */
 export interface PeoplePapers { papers: Paper[]; authors: (p: Paper) => string[] }
@@ -176,6 +178,7 @@ export function makeRows(data: WeeklyData, settings: Settings, triage: Triage, s
       weekly: weekly.has(p.id) || laterIds.has(p.id),
       collected: copy !== undefined,
       saved: shelf.isSaved(copy ?? p),
+      supplements: shelf.supplements?.(copy ?? p) ?? [],
       labels: copy ? labelsOf(shelf.collection, copy.id) : [],
       reading: copy && reading.get(copy.id),
       daysLeft: removing === undefined ? undefined : daysLeft(removing, now),

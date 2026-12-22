@@ -11,6 +11,8 @@ import type { ReaderView } from '../main/reader'
 import type { TopicCount, View } from '../main/weekly'
 import type { Wording } from '../core/email'
 import type { TopicGroup } from '../core/topics'
+import type { BackupItem } from '../main/backups'
+import type { DropView } from '../main/drops'
 import type { CitationFormat } from '../core/citations'
 import type { Person } from '../core/people'
 import type { OrcidSearch } from '../core/peopleSearch'
@@ -115,6 +117,23 @@ const api = {
     showExtension: (): Promise<void> => ipcRenderer.invoke('browser:show-extension'),
   },
 
+  /** A paper's saved PDF and its supplementary files. name: undefined for the PDF. */
+  files: {
+    open: (id: string, name: string): Promise<void> => ipcRenderer.invoke('files:open', id, name),
+    add: (id: string): Promise<void> => ipcRenderer.invoke('files:add', id),
+    showAll: (id: string): Promise<void> => ipcRenderer.invoke('files:show-all', id),
+    menu: (id: string): Promise<void> => ipcRenderer.invoke('files:menu', id),
+    main: (id: string): Promise<{ name: string; size?: number } | undefined> => ipcRenderer.invoke('files:main', id),
+    setMain: (id: string, name?: string): Promise<void> => ipcRenderer.invoke('files:set-main', id, name),
+    remove: (id: string, name?: string): Promise<void> => ipcRenderer.invoke('files:remove', id, name),
+    show: (id: string, name?: string): Promise<void> => ipcRenderer.invoke('files:show', id, name),
+    onManage: (manage: (id: string) => void) => listen('manage-files', manage),
+    drop: (id: string, files: File[]): Promise<DropView | undefined> => ipcRenderer.invoke('files:drop', id, files.map((f) => webUtils.getPathForFile(f))),
+    readDropped: (id: string, index: number): Promise<Uint8Array> => ipcRenderer.invoke('files:drop-read', id, index),
+    looksLikeMain: (id: string, about: PdfAbout): Promise<boolean | undefined> => ipcRenderer.invoke('files:drop-looks', id, about),
+    saveDropped: (id: string, main: number | undefined, others: number[]): Promise<boolean> => ipcRenderer.invoke('files:drop-save', id, main, others),
+    cancelDrop: (id: string): Promise<void> => ipcRenderer.invoke('files:drop-cancel', id),
+  },
   weekly: {
     view: (): Promise<View> => ipcRenderer.invoke('weekly:view'),
     onView: (show: (view: View) => void) => { ipcRenderer.on('view', (_, view) => show(view)) },
@@ -128,6 +147,8 @@ const api = {
     previewEmail: (wording: Wording): Promise<{ subject: string; body: string } | undefined> => ipcRenderer.invoke('weekly:preview-email', wording),
     signIn: (through: 'library' | 'institution'): Promise<void> => ipcRenderer.invoke('weekly:sign-in', through),
     rewriteSummaries: (): Promise<void> => ipcRenderer.invoke('widgets:rewrite'),
+    backups: (): Promise<BackupItem[]> => ipcRenderer.invoke('backup:list'),
+    restoreBackup: (id: string): Promise<void> => ipcRenderer.invoke('backup:restore', id),
     turnSync: (on: boolean): Promise<void> => ipcRenderer.invoke('sync:turn', on),
     forgetDevice: (id: string): Promise<void> => ipcRenderer.invoke('sync:forget', id),
     toggleDismissed: (id: string): Promise<void> => ipcRenderer.invoke('weekly:dismiss', id),

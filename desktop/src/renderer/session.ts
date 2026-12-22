@@ -124,11 +124,11 @@ export class ReaderSession {
 
   // MARK: Opening and saving
 
-  private get pageKey() { return `lastPage.${this.state.view.paper?.id ?? this.state.name}` }
+  private get pageKey() { return `lastPage.${this.state.view.supplement ? `supp:${this.state.view.paper!.id}/` : this.state.view.paper?.id ?? ''}${this.state.view.supplement || !this.state.view.paper ? this.state.name : ''}` }
 
   private show = (view: ReaderView) => {
     this.set({ view })
-    if (view.paper) document.title = view.paper.title
+    if (view.paper) document.title = view.supplement?.name ?? view.paper.title
     if (view.stage.at === 'pdf' && view.stage.key !== this.shown) {
       this.shown = view.stage.key
       void this.load()
@@ -169,7 +169,7 @@ export class ReaderSession {
 
   /** Copies the PDF, with its marks, into the user's folder. */
   private async saveFile() {
-    if (!this.state.view.paper || this.state.view.paper.saved) return
+    if (!this.state.view.paper || this.state.view.paper.saved || this.state.view.supplement) return
     await this.save()
     if (!this.dirty) await (this.saving = this.saving.then(window.api.reader.save))
   }

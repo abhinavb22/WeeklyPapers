@@ -15,6 +15,7 @@ import { undoTyping } from './notes/editor'
 import { LabelChoice, ReadingList } from './ReadingList'
 import { FOLLOWED, PeopleBar } from './People'
 import { useRemembered } from './remembered'
+import { ManageFiles } from './Files'
 import { Empty, PaperRow, SectionHeader, TYPE_LOOK } from './Row'
 import { SettingsDialog, type SettingsTab } from './Settings'
 import { Sidebar, type Selection, type WeeklyList } from './Sidebar'
@@ -131,6 +132,7 @@ export function App() {
         </main>}
       </div>
       <BrowserSheet view={view} />
+      <ManageFiles view={view} />
       {exporting && <CitationExport shown={rows} all={view.collection} format={settings.citationFormat} close={() => setExporting(false)} />}
       {settingsTab && <SettingsDialog view={view} tab={settingsTab} show={setSettingsTab} close={() => setSettingsTab(undefined)} />}
     </div>

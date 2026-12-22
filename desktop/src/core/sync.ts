@@ -196,8 +196,8 @@ function read(key: string, v: string): unknown {
 }
 const understands = (key: string, v: string) => read(key, v) !== undefined
 
-/** table: so far. A setting nobody changed isn't in it, and stays out. */
-export function snapshot({ collection, reading, triage, settings }: State, table: Table): Map<string, string> {
+/** table: so far. A setting nobody changed isn't in it, and stays out, unless every one is wanted. */
+export function snapshot({ collection, reading, triage, settings }: State, table: Table, every = false): Map<string, string> {
   const out = new Map<string, string>()
   for (const paper of collection.papers) out.set(`c|${paper.id}`, spelled({ paper, added: collection.added[paper.id] }))
   // Swift writes this one as text: "5.0".
@@ -209,8 +209,10 @@ export function snapshot({ collection, reading, triage, settings }: State, table
   for (const id of triage.restored) out.set(`tr|${id}`, '1')
   // Labels are worked out from Collections.
   reading.forEach((item, pos) => out.set(`r|${item.id}`, spelled({ item: { ...item, labels: undefined }, pos })))
+  // Other settings may go by the first topics' ids.
+  const pickedTopics = settings.downloadSelection.topicIDs.length > 0 || settings.widgetSelection.topicIDs.length > 0
   for (const key of SHARED_SETTINGS) {
-    if (table.get(`s|${key}`)?.v !== undefined || !isDefault(key, settings[key])) out.set(`s|${key}`, settingText(settings[key]))
+    if (every || table.get(`s|${key}`)?.v !== undefined || !isDefault(key, settings[key]) || (key === 'topics' && pickedTopics)) out.set(`s|${key}`, settingText(settings[key]))
   }
   return out
 }

@@ -1,8 +1,10 @@
 // A reader window: finds or fetches its paper's PDF the way App/Views/ReaderView.swift does, then reads and writes the file.
 import { app, shell, type BrowserWindow, type WebContentsView } from 'electron'
+import { existsSync } from 'node:fs'
 import { readdir, rm, stat } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { labelsOf } from '../core/collection'
+import { pagePrefix, type SupplementFile } from '../core/supplements'
 import { articleURL, displayJournal, plainTitle, type Paper } from '../core/papers'
 import { browserReason, isNamedAfter, opensInBrowser, pdfRequestURL } from '../core/pdfs'
 import type { Downloads } from './downloads'
@@ -24,7 +26,9 @@ export type Stage =
   | { at: 'error'; message: string }
 
 export interface ReaderView {
-  paper?: { id: string; title: string; journal: string; type: string; collected: boolean; saved: boolean; labels: string[] }
+  paper?: { id: string; title: string; journal: string; type: string; collected: boolean; saved: boolean; labels: string[]; supplements: SupplementFile[] }
+  /** One of the paper's supplementary PDFs is shown, not the paper. pages: what goes before its page numbers. */
+  supplement?: { name: string; pages: string }
   /** Every label there is. */
   labels: string[]
   stage: Stage
@@ -43,8 +47,9 @@ export class Reader {
   private suggested?: string
   private pdfs = 0
 
-  constructor(readonly window: BrowserWindow, private sources: ReaderSources, private weeklyPaper?: Paper, path?: string) {
-    if (path) this.show(path)
+  constructor(readonly window: BrowserWindow, private sources: ReaderSources, private weeklyPaper?: Paper, private path?: string) {
+    if (path && (!weeklyPaper || existsSync(path))) this.show(path)
+    else if (path) this.stage = { at: 'error', message: `“${basename(path)}” was moved or deleted from the paper’s supplementary files.` }
     else void this.start()
     window.on('closed', () => this.leaveStage())
   }
@@ -52,12 +57,21 @@ export class Reader {
   /** Collections may hold the same paper under another name. */
   get paper() { return this.weeklyPaper && (this.sources.library.copyOf(this.weeklyPaper) ?? this.weeklyPaper) }
 
+  /** The name of the supplementary file shown, going by where the PDF is. */
+  get supplement(): string | undefined {
+    const { paper } = this, { folder } = this.sources.library
+    const path = this.file?.path ?? this.path
+    return paper && folder && path && dirname(path) === folder.supplementFolder(paper) ? basename(path) : undefined
+  }
+
   view(): ReaderView {
     const { paper, stage, problem } = this
     const { library, typeLabel } = this.sources
+    const { supplement } = this, supplements = paper ? library.supplements(paper) : []
     return {
+      supplement: supplement === undefined ? undefined : { name: supplement, pages: pagePrefix(supplements, supplement) },
       paper: paper && { id: paper.id, title: plainTitle(paper), journal: displayJournal(paper), type: typeLabel(this.weeklyPaper!),
-        collected: library.copyOf(paper) !== undefined, saved: library.isSaved(paper), labels: labelsOf(library.collection, paper.id) },
+        collected: library.copyOf(paper) !== undefined, saved: library.isSaved(paper), labels: labelsOf(library.collection, paper.id), supplements },
       labels: library.collection.labels,
       stage, problem,
     }

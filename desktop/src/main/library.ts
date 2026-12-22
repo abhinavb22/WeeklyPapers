@@ -6,6 +6,7 @@ import {
 import { doiOf, pmidOf, type Paper } from '../core/papers'
 import { fetchPmids } from '../core/pubmed'
 import { fetchDetails } from '../core/topicSearch'
+import { checkPdf } from './files'
 import { Folder, type Backup } from './folder'
 import type { JsonFile } from './store'
 
@@ -38,6 +39,7 @@ export class Library {
   get found() { return { collection: this.files.collection.found, reading: this.files.reading.found } }
   get failedToSave() { return Object.values(this.files).some((f) => f.failed) }
   isSaved = (p: Paper) => this.folder?.isSaved(p) ?? false
+  supplements = (p: Paper) => this.folder?.supplements(p) ?? []
   copyOf = (p: Paper) => collectionFinder(this.collection)(p)
 
   private set(collection: Collection) {
@@ -108,6 +110,40 @@ export class Library {
     this.onChange()
   }
 
+  // MARK: Supplementary files
+
+  /** The paper joins Collections. */
+  async addSupplements(p: Paper, paths: string[]) {
+    await this.folder!.addSupplements(p, paths)
+    if (this.supplements(p).length) this.add(p)
+    this.onChange()
+  }
+
+  /** What's now the main PDF, if anything, becomes supplementary, and the PDF named (if any) the main one. moved: from where to where. */
+  async setMain(p: Paper, name: string | undefined, moved: (from: string, to: string) => Promise<void>) {
+    const folder = this.folder!, main = folder.file(p)
+    // Checked first, so the main PDF stays when the other can't take its place.
+    const from = name === undefined ? undefined : folder.supplement(p, name)
+    if (from) await checkPdf(from)
+    try {
+      const demoted = await folder.demote(p)
+      if (demoted) await moved(main, demoted)
+      if (from) {
+        await folder.promote(p, name!)
+        await moved(from, main)
+        this.add(p)
+      }
+    } finally {
+      this.onChange()
+    }
+  }
+
+  async removeSupplement(p: Paper, name: string) {
+    await this.trash(this.folder!.supplement(p, name))
+    await this.folder!.tidySupplements(p)
+    this.onChange()
+  }
+
   // MARK: Collections
 
   add(p: Paper) {
@@ -124,7 +160,7 @@ export class Library {
 
   async remove(p: Paper) {
     if (this.isSaved(p)) await this.unsave(p)
-    if (await this.folder?.hasSupplements(p)) await this.trash(this.folder!.supplements(p))
+    if (await this.folder?.hasSupplements(p)) await this.trash(this.folder!.supplementFolder(p))
     this.set(removePaper(this.collection, p.id))
     if (this.reading.some((i) => i.id === p.id)) this.setReading(this.reading.filter((i) => i.id !== p.id))
   }

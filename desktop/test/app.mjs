@@ -7,6 +7,7 @@
 // node test/app.mjs reader [executable] signs in to a pretend library, then finds, marks, undoes and saves.
 // node test/app.mjs notes [executable] writes notes in the reader and on the Notes page.
 // node test/app.mjs sync [executable] joins a folder a Mac syncs through, and shares changes both ways.
+// node test/app.mjs files [executable] drops files on papers, manages them and reads a supplementary PDF.
 // node test/app.mjs widgets <executable> feeds the Mac's widgets and takes in ticks made there. Needs an app packaged with them.
 // node test/app.mjs smoke [executable] makes its own PDF and can test the packaged app.
 import assert from 'node:assert/strict'
@@ -21,7 +22,7 @@ import { makePdf } from './makePdf.ts'
 const scenario = process.argv[2]
 /** Gives a dying app time to say how it ended before the test does. */
 process.once('uncaughtException', (error) => { console.error(error); setTimeout(() => process.exit(1), 3000) })
-const smoke = ['smoke', 'weekly', 'people', 'imports', 'browser', 'library', 'reader', 'notes', 'sync', 'widgets'].includes(scenario)
+const smoke = ['smoke', 'weekly', 'people', 'imports', 'browser', 'library', 'reader', 'notes', 'sync', 'widgets', 'files'].includes(scenario)
 const executablePath = smoke ? process.argv[3] : undefined
 const shots = smoke ? mkdtempSync(join(tmpdir(), 'weekly-papers-')) : process.argv[4]
 const pdf = smoke ? join(shots, 'smoke.pdf') : process.argv[3]
@@ -546,6 +547,25 @@ if (scenario === 'library') {
   await page.waitForSelector('[data-id="science.a"] [aria-label=Collect][aria-pressed=false]')
   assert.deepEqual(pdfs(), ['Lovelace_2026_Nature-Methods_Boltz-test.pdf'])
 
+  // An earlier day's backup brings a deleted label back.
+  const kept = join(folder, '.weeklypapers', 'backups')
+  for (let i = 0; !existsSync(kept) || !readFileSync(join(kept, readdirSync(kept)[0], 'latest.json'), 'utf8').includes('m|To cite|manual-1'); i++) { assert(i < 120, 'nothing was backed up'); await page.waitForTimeout(100) }
+  const mine = join(kept, readdirSync(kept)[0])
+  const older = JSON.parse(readFileSync(join(mine, 'latest.json'), 'utf8'))
+  writeFileSync(join(mine, '2026-01-02 090000.json'), JSON.stringify({ ...older, savedAt: new Date(2026, 0, 2, 9).getTime() }))
+  await page.evaluate(() => window.api.weekly.deleteLabel('To cite'))
+  await page.waitForFunction(async () => !(await window.api.weekly.view()).labels.includes('To cite'))
+  await go('Settings')
+  await page.click('[role=tab]:has-text("Folder")')
+  const item = await page.locator('#backup option:has-text("2026"):has-text("2 papers")').last().getAttribute('value')
+  await page.selectOption('#backup', item)
+  await page.screenshot({ path: `${shots}/backup.png` })
+  await page.click('#settings button:has-text("Restore…")')
+  await page.waitForFunction(async () => (await window.api.weekly.view()).labels.includes('To cite'))
+  assert.match(await app.evaluate(() => globalThis.asked), /^Go back to /)
+  await page.click('#settings button:has-text("Done")')
+  console.log(`  pictures in ${shots}`)
+
   await page.waitForTimeout(300)
   await app.close()
   assert.deepEqual(read('collection.json').members, { 'AI:Biology': ['manual-1'], 'To cite': ['manual-1'] })
@@ -961,4 +981,114 @@ if (scenario === 'widgets') {
   await quit(app)
   assert.equal(list()[0].read, false)
   console.log(`fed the widgets, and took in ticks made while open and closed (${shots})`)
+}
+if (scenario === 'files') {
+  const profile = join(shots, 'profile'), folder = join(shots, 'Folder'), papers = join(folder, 'Papers'), from = join(shots, 'From')
+  for (const d of [profile, papers, join(from, 'Data')]) mkdirSync(d, { recursive: true })
+  const paper = (id, title) => ({ id, journal: 'science', title, authors: ['Ada Lovelace'], date: '2026-01-02', isOpenAccess: false, feedType: 'Report', pmid: id })
+  writeFileSync(join(profile, 'folder.json'), JSON.stringify({ path: folder }))
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ enabledJournals: ['science'], topics: [], pubmedEnabled: false, biorxivEnabled: false, medrxivEnabled: false, arxivEnabled: false }))
+  writeFileSync(join(profile, 'weekly.json'), JSON.stringify({ issues: { science: { journal: 'science', volume: '1', number: '2', dateText: '1 January 2026', papers: [paper('science.a', 'Hello brave world'), paper('science.b', 'Something else entirely different')] } },
+    log: { fetched: { science: Date.now() }, attempted: {} } }))
+  // makePdf's pages say "Hello brave world".
+  for (const name of ['main.pdf', 'extra.pdf']) writeFileSync(join(from, name), makePdf(undefined, 2))
+  writeFileSync(join(from, 'data.csv'), 'a,b'); writeFileSync(join(from, 'Data', 'inside.txt'), 'x')
+  const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${profile}`] })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(8000)
+  page.on('pageerror', (e) => { throw e })
+  await page.waitForSelector('article')
+  await app.evaluate(({ shell, Menu }) => {
+    shell.trashItem = async (path) => { process.getBuiltinModule('node:fs').rmSync(path, { recursive: true }) }
+    shell.openPath = async (path) => { globalThis.opened = path; return '' }
+    Menu.prototype.popup = function () { globalThis.menu = this }
+  })
+  /** Files keep where they came from only when chosen or dropped, so they're chosen first. */
+  const drop = async (id, names) => {
+    await page.evaluate(() => { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.id = 'test-files'; document.body.append(i) })
+    await page.setInputFiles('#test-files', names.map((n) => join(from, n)))
+    await page.evaluate((row) => {
+      const input = document.querySelector('#test-files'), dataTransfer = new DataTransfer()
+      for (const f of input.files) dataTransfer.items.add(f)
+      const target = document.querySelector(`[data-id="${row}"]`)
+      for (const type of ['dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }))
+      input.remove()
+    }, id)
+  }
+  const a = '[data-id="science.a"]', b = '[data-id="science.b"]', name = 'Lovelace_2026_Science_Hello-brave-world'
+  const inPapers = () => readdirSync(papers).sort(), extras = () => readdirSync(join(papers, `${name}_Supplementary`)).sort()
+
+  // One PDF that is the paper becomes its PDF, without asking.
+  await drop('science.a', ['main.pdf'])
+  await page.waitForSelector(`${a} [aria-label="Saved"]`)
+  assert.deepEqual(inPapers(), [`${name}.pdf`])
+  // With that there, a single file is supplementary.
+  await drop('science.a', ['extra.pdf'])
+  await page.waitForSelector(`${a} .supplements:has-text("Supplementary PDF")`)
+  await drop('science.a', ['data.csv', 'extra.pdf'])
+  await page.waitForSelector('.files-sheet:has-text("Dropped files (2)")')
+  await page.screenshot({ path: `${shots}/dropped.png` })
+  await page.click('.files-sheet button:has-text("Add as Supplementary")')
+  await page.waitForSelector(`${a} .supplements:has-text("3 files")`)
+  assert.deepEqual(extras(), ['data.csv', 'extra 2.pdf', 'extra.pdf'])
+
+  // A PDF that isn't the paper: asks, and can be left out.
+  await drop('science.b', ['main.pdf'])
+  await page.waitForSelector('.files-sheet:has-text("doesn’t seem to be the main text")')
+  await page.click('.files-sheet button:has-text("Cancel")')
+  await page.waitForSelector('.files-sheet', { state: 'detached' })
+  await drop('science.b', ['main.pdf', 'data.csv'])
+  await page.click('.files-sheet button:has-text("Save as Supplementary Only")')
+  await page.waitForSelector(`${b} .supplements:has-text("No main PDF saved")`)
+
+  // Other kinds open in their own apps, PDFs in the reader, where quotes say they're supplementary.
+  await page.click(`${a} .supplement`)
+  await page.waitForSelector('.popover .file >> nth=2')
+  await page.screenshot({ path: `${shots}/choose.png` })
+  await page.click('.popover .file:has-text("data.csv")')
+  await page.waitForTimeout(300)
+  assert.match(await app.evaluate(() => globalThis.opened), /data\.csv$/)
+  await page.click(`${a} .supplement`)
+  const opening = app.waitForEvent('window')
+  await page.click('.popover .file:has-text("extra 2.pdf")')
+  const reader = await opening
+  reader.setDefaultTimeout(8000)
+  reader.on('pageerror', (e) => { throw e })
+  await reader.waitForFunction(() => [...document.querySelectorAll('canvas')].some((c) => c.width !== 300))
+  assert.equal(await reader.textContent('h1'), 'extra 2.pdf')
+  assert.equal(await reader.locator('#saveFile, #collect').count(), 0)
+  await reader.click('#notes')
+  await reader.waitForSelector('#notes-pane [aria-label="Quote"]')
+  await drag(reader, 0.1, 0.31, 0.6, 0.31)
+  await reader.click('#highlight')
+  await reader.waitForSelector('#marks[aria-label="Comments and highlights (1)"]')
+  await drag(reader, 0.1, 0.31, 0.6, 0.31)
+  await reader.click('#notes-pane [aria-label="Quote"]')
+  await reader.waitForFunction(() => document.querySelector('#notes-pane').textContent.length > 0)
+  await reader.screenshot({ path: `${shots}/reader.png` })
+  await reader.waitForFunction(() => document.querySelector('#status').textContent === 'Saved')
+
+  // Made the main text while it's open: the two change places, and the reader goes along.
+  await page.click(`${a} .paper`, { button: 'right' })
+  await page.waitForTimeout(200)
+  await app.evaluate(() => { globalThis.menu.items.find((i) => i.label.startsWith('Manage Files')).click() })
+  await page.waitForSelector('.files-sheet li >> nth=3')
+  await page.screenshot({ path: `${shots}/manage.png` })
+  await page.selectOption('[aria-label="What extra 2.pdf is"]', 'main')
+  await page.waitForFunction((n) => document.querySelector('.files-sheet').textContent.includes(n), `${name}.pdf`)
+  await reader.waitForSelector('#saveFile:has-text("Saved")')
+  assert.deepEqual(extras(), [`${name}.pdf`, 'data.csv', 'extra.pdf'].sort())
+  assert.match(readFileSync(join(papers, `${name}.pdf`), 'latin1'), /\(wp-[0-9a-f]{8}-0\)/)
+  await reader.click('#undo')
+  await reader.waitForFunction(() => document.querySelector('#status').textContent === 'Saved' && document.querySelector('#marks').getAttribute('aria-label').endsWith('(0)'))
+  assert.doesNotMatch(readFileSync(join(papers, `${name}.pdf`), 'latin1'), /\(wp-[0-9a-f]{8}-0\)/)
+  for (const f of extras()) { await page.click(`[aria-label^="Move ${f} to the"] >> nth=${f.startsWith('Lovelace') ? 1 : 0}`); await page.waitForTimeout(300) }
+  await page.waitForFunction(() => document.querySelectorAll('.files-sheet li').length === 1)
+  assert.deepEqual(inPapers(), [`${name}.pdf`, 'Lovelace_2026_Science_Something-else-entirely-different_Supplementary'])
+  const note = readFileSync(join(folder, 'Notes', `${name}.md`), 'utf8')
+  assert.match(note, /> .*\(Suppl\. extra 2 p\. 1\)/)
+  await reader.close()
+  await page.waitForTimeout(300)
+  await app.close()
+  console.log(`dropped, chose, read, swapped and removed files (${shots})`)
 }

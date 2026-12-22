@@ -5,11 +5,14 @@ const { imports } = window.api
 
 let engine: PdfClient | undefined
 
-/** What a staged PDF says about itself. */
-export async function aboutPdf(id: string): Promise<PdfAbout> {
+/** What a PDF says about itself. */
+export function aboutBytes(bytes: Uint8Array): Promise<PdfAbout> {
   engine ??= createPdfClient()
-  return engine.about(await imports.read(id))
+  return engine.about(bytes)
 }
+
+/** Of a staged one. */
+export const aboutPdf = async (id: string) => aboutBytes(await imports.read(id))
 
 /** Finds out which papers newly listed PDFs are. They're read one at a time, as some are big, and looked up together. */
 export async function importPdfs(listed: Promise<string[]>) {
