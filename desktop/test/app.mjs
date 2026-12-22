@@ -336,9 +336,13 @@ if (scenario === 'reader') {
     return { app, page }
   }
   const read = async ({ app, page }, id) => {
-    const next = app.waitForEvent('window')
+    const before = new Set(app.windows())
     await page.click(`[data-id="${id}"] h3 button`)
-    const reader = await next
+    // The sign-in page counts as a window too, and may be reported first.
+    const fresh = () => app.windows().filter((w) => !before.has(w))
+    let reader
+    for (let i = 0; !(reader = fresh().find((w) => w.url().endsWith('?reader'))); i++) { assert(i < 80, 'the reader didn’t open'); await page.waitForTimeout(100) }
+    if (fresh()[0] !== reader) console.log('  PROBE: the sign-in page was reported first')
     reader.setDefaultTimeout(8000)
     reader.on('pageerror', (e) => { throw e })
     return reader
