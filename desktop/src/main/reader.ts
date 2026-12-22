@@ -2,7 +2,7 @@
 import { app, shell, type BrowserWindow, type WebContentsView } from 'electron'
 import { readdir, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { articleURL, displayJournal, type Paper } from '../core/papers'
+import { articleURL, displayJournal, plainTitle, type Paper } from '../core/papers'
 import { browserReason, isNamedAfter, opensInBrowser, pdfRequestURL } from '../core/pdfs'
 import type { Fetched } from './fetched'
 import { checkPdf, PdfFile } from './files'
@@ -51,7 +51,7 @@ export class Reader {
   view(): ReaderView {
     const { paper, stage, problem } = this
     return {
-      paper: paper && { id: paper.id, title: paper.title, journal: displayJournal(paper), saved: this.sources.library.isSaved(paper) },
+      paper: paper && { id: paper.id, title: plainTitle(paper), journal: displayJournal(paper), saved: this.sources.library.isSaved(paper) },
       stage, problem,
     }
   }

@@ -3,6 +3,7 @@ import { JOURNALS, type JournalID } from '../core/journals'
 import { CONTENT_TYPES, TYPE_TITLES, type ContentType } from '../core/papers'
 import { TOPIC_SOURCES, usesSource, type Row } from '../core/weekly'
 import type { View } from '../main/weekly'
+import { Icon } from './Icon'
 import { LabelBar, LabelPicker, usePaperFilter } from './Labels'
 import { ReadingList } from './ReadingList'
 import { SettingsDialog, type SettingsTab } from './Settings'
@@ -54,7 +55,7 @@ export function App() {
   const unread = view.collection.filter((r) => r.reading === 'unread').length
   const item = (id: Selection, name: string, count: number, sub = false) => (
     <button key={id} className={sub ? 'sub' : undefined} aria-current={current === id ? 'page' : undefined} onClick={() => setSelection(id)}>
-      <span className="dot" data-accent={sub ? accent(id as JournalID) : undefined} />
+      {id === 'collections' || id === 'reading' ? <Icon name={id === 'reading' ? 'list' : 'bookmark'} /> : <span className="dot" data-accent={sub ? accent(id as JournalID) : undefined} />}
       <span className="name">{name}</span>
       <span className="count">{count || ''}</span>
     </button>
@@ -69,7 +70,7 @@ export function App() {
         {item('collections', 'Collections', view.collection.filter((r) => r.daysLeft === undefined).length)}
         {item('reading', 'My reading list', unread)}
         <span className="spring" />
-        <button onClick={() => setSettingsTab('journals')}>Settings…</button>
+        <button onClick={() => setSettingsTab('journals')}><Icon name="settings" /><span className="name">Settings…</span></button>
       </nav>
       <div id="content">
         <div className="bar" id="title-bar">
@@ -80,7 +81,7 @@ export function App() {
           <span className="spring" />
           <input ref={searchBox} type="search" placeholder="Search" aria-label="Search this list" value={search} onChange={(e) => setSearch(e.target.value)} />
           <button id="refresh" disabled={view.refreshing} onClick={() => weekly.refresh()} title={view.lastRefresh ? `Last checked ${new Date(view.lastRefresh).toLocaleString()}` : undefined}>
-            {view.refreshing ? 'Refreshing…' : 'Refresh'}
+            <Icon name="refresh" /> {view.refreshing ? 'Refreshing…' : 'Refresh'}
           </button>
         </div>
         {current !== 'reading' && <div className="bar" role="group" aria-label="Types">
@@ -204,25 +205,18 @@ function PaperRow({ row, view, own }: { row: Row; view: View; own: boolean }) {
       <div className="actions">
         {own ? <>
           <button aria-label="Reading list" aria-pressed={row.reading !== undefined} title={row.reading ? 'Take off my reading list' : 'Add to my reading list'} onClick={() => weekly.toggleListed(row.id)}><Icon name="list" /></button>
-          <button aria-label={row.daysLeft === undefined ? 'Remove' : 'Bring back'} title={row.daysLeft === undefined ? 'Remove from Collections in a week' : 'Keep in Collections'} onClick={() => weekly.toggleRemoving(row.id)}>{row.daysLeft === undefined ? '✕' : '↩'}</button>
+          <button aria-label={row.daysLeft === undefined ? 'Remove' : 'Bring back'} title={row.daysLeft === undefined ? 'Remove from Collections in a week' : 'Keep in Collections'} onClick={() => weekly.toggleRemoving(row.id)}>{row.daysLeft === undefined ? <Icon name="close" /> : <Icon name="back" />}</button>
         </> : <>
           <button aria-label="Collect" aria-pressed={row.collected} title={row.collected ? 'Remove from Collections' : 'Add to Collections'} onClick={() => weekly.toggleCollected(row.id)}><Icon name={row.collected ? 'bookmarked' : 'bookmark'} /></button>
-          <button aria-label="Come back later" aria-pressed={row.later} title={row.later ? 'Remove from Come back later' : 'Come back later'} onClick={() => weekly.toggleLater(row.id)}>?</button>
+          <button aria-label="Come back later" aria-pressed={row.later} title={row.later ? 'Remove from Come back later' : 'Come back later'} onClick={() => weekly.toggleLater(row.id)}><Icon name="later" /></button>
           {setAside
-            ? <button aria-label="Bring back" title="Bring this paper back" onClick={() => row.dismissed ? weekly.toggleDismissed(row.id) : weekly.restore(row.id)}>↩</button>
-            : <button aria-label="Dismiss" title="Dismiss" onClick={() => weekly.toggleDismissed(row.id)}>✕</button>}
+            ? <button aria-label="Bring back" title="Bring this paper back" onClick={() => row.dismissed ? weekly.toggleDismissed(row.id) : weekly.restore(row.id)}><Icon name="back" /></button>
+            : <button aria-label="Dismiss" title="Dismiss" onClick={() => weekly.toggleDismissed(row.id)}><Icon name="close" /></button>}
         </>}
-        <button aria-label="More" title="More" onClick={() => weekly.menu(row.id)}>⋯</button>
+        <button aria-label="More" title="More" onClick={() => weekly.menu(row.id)}><Icon name="more" /></button>
       </div>
       {labelling && <LabelPicker title={row.title} labels={view.labels} on={row.labels} close={() => setLabelling(false)} canAdd
         toggle={(label, on) => void weekly.setLabel(row.id, label, on)} />}
     </article>
   )
 }
-
-const ICONS = {
-  bookmark: <path d="M4 2.5h8v11l-4-3-4 3z" fill="none" />,
-  bookmarked: <path d="M4 2.5h8v11l-4-3-4 3z" fill="currentColor" />,
-  list: <path d="M2 4h1M6 4h8M2 8h1M6 8h8M2 12h1M6 12h8" fill="none" />,
-}
-const Icon = ({ name }: { name: keyof typeof ICONS }) => <svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" strokeWidth="1.4" aria-hidden>{ICONS[name]}</svg>

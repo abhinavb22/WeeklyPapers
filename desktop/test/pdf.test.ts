@@ -81,6 +81,18 @@ describe('markups', () => {
   })
 })
 
+it('draws the buttons publishers use for logos', () => {
+  const draws = '/Type /XObject /Subtype /Form /BBox [0 0 40 40]'
+  const objects = ['<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R] >>',
+    '<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (logo) /F 4 /Rect [30 30 70 70] /P 3 0 R /AP << /N 5 0 R >> >>',
+    `<< ${draws} /Length 24 >>\nstream\n1 0 0 rg 0 0 40 40 re f \nendstream`]
+  engine.open(new TextEncoder().encode(`%PDF-1.7\n${objects.map((o, i) => `${i + 1} 0 obj\n${o}\nendobj\n`).join('')}trailer\n<< /Root 1 0 R >>\n%%EOF\n`))
+  const pixels = engine.render(0, 100, 100)
+  expect(Array.from(pixels.slice((50 * 100 + 50) * 4, (50 * 100 + 50) * 4 + 3))).toEqual([255, 0, 0])
+  engine.save()
+})
+
 describe('selection', () => {
   it('finds carets, words and text', () => {
     engine.open(makePdf())

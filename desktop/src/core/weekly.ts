@@ -1,6 +1,6 @@
 // What the weekly lists show, worked out from the fetched data. Ported from App/Library.swift and PaperListView.swift.
 import { ISSUE_JOURNALS, JOURNALS, type JournalID } from './journals'
-import { classify, displayJournal, doiOf, FIELD_IDS, TYPE_TITLES, type ArticleDetail, type ContentType, type Field, type Issue, type OpenAlexInfo, type Paper } from './papers'
+import { plainTitle, classify, displayJournal, doiOf, FIELD_IDS, TYPE_TITLES, type ArticleDetail, type ContentType, type Field, type Issue, type OpenAlexInfo, type Paper } from './papers'
 import type { FetchLog } from './schedule'
 import type { Settings } from './settings'
 import { collectionFinder, daysLeft, labelsOf, newestAdded, type Collection, type ReadingItem } from './collection'
@@ -130,7 +130,7 @@ export function makeRows(data: WeeklyData, settings: Settings, triage: Triage, s
       id: p.id,
       journal: p.journal,
       journalName: displayJournal(p),
-      title: p.title,
+      title: plainTitle(p),
       authors: p.authors,
       date: p.date,
       // Cell's editors write a short summary that reads better than the abstract.

@@ -35,8 +35,10 @@ function openWindow(page: '' | '?reader', width: number): BrowserWindow {
   const window = new BrowserWindow({
     width,
     height: 900,
-    minWidth: 640,
+    minWidth: 760,
     minHeight: 400,
+    // On a Mac the page's own toolbar is the title bar.
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 18 } } : {}),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1A1D24' : '#F7F8FA',
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   })

@@ -41,6 +41,8 @@ export interface ReaderState {
   finding?: { query: string; searching: boolean; count: number; current: number; focus: number }
   pane?: Pane
   columns: boolean
+  /** The page or column follows the window's width. */
+  fitting: boolean
   zoom: number
   page: number
   pageCount: number
@@ -51,7 +53,7 @@ interface Step { undo: () => Promise<void>; redo: () => Promise<void> }
 /** The open PDF: its marks, its saving, and what the toolbar shows. */
 export class ReaderSession {
   state: ReaderState = {
-    view: { stage: { at: 'loading' } }, status: '', marks: [], canUndo: false, canRedo: false, zoom: 1, page: 0, pageCount: 0,
+    view: { stage: { at: 'loading' } }, status: '', marks: [], canUndo: false, canRedo: false, fitting: true, zoom: 1, page: 0, pageCount: 0,
     color: Object.keys(COLORS).find((c) => c.toLowerCase() === remembered('markColor')) as ColorName | undefined ?? 'Yellow',
     pane: remembered('showCommentsPane') === 'false' ? undefined : this.lastPane,
     columns: remembered('pdfViewMode') === 'column',
@@ -87,7 +89,7 @@ export class ReaderSession {
     viewer.onChange = () => {
       const page = viewer.currentPage
       if (this.state.name && page !== this.state.page) remember(this.pageKey, String(page))
-      this.set({ zoom: viewer.zoom, page, pageCount: viewer.pageCount, marks: viewer.marks })
+      this.set({ zoom: viewer.zoom, fitting: viewer.fitting, page, pageCount: viewer.pageCount, marks: viewer.marks })
     }
     viewer.onSelected = () => { if (this.state.tool && viewer.hasSelection) this.use(this.state.tool) }
     viewer.onPress = (mark) => {

@@ -318,6 +318,12 @@ if (scenario === 'reader') {
   }))
   const open = async () => {
     const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--use-mock-keychain', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${profile}`] })
+    // If the app dies, say how.
+    app.process().stderr.on('data', (data) => process.stderr.write(`  app: ${data}`))
+    app.process().once('exit', (code, signal) => { if (code || signal) console.log(`the app ended with ${signal ?? code}`) })
+    await app.evaluate(({ app: a }) => {
+      for (const event of ['render-process-gone', 'child-process-gone']) a.on(event, (...args) => process.stderr.write(`${event} ${JSON.stringify(args.at(-1))}\n`))
+    })
     const page = await app.firstWindow()
     page.setDefaultTimeout(8000)
     await page.waitForSelector('article')
@@ -381,7 +387,7 @@ if (scenario === 'reader') {
   await reader.waitForSelector('#find-bar', { state: 'detached' })
 
   // Highlight, comment on another line, erase the highlight, undo that, then undo and redo the comment.
-  const marks = (n) => text(reader, '#marks', `Marks (${n})`)
+  const marks = (n) => text(reader, '#marks .count', String(n))
   await drag(reader, 0.1, 0.31, 0.6, 0.31)
   await reader.click('#highlight')
   await marks(1)

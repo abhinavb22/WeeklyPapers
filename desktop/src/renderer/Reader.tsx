@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Command } from '../main/menu'
 import type { ReaderView } from '../main/reader'
+import { ColumnsIcon, Icon, MarkIcon } from './Icon'
 import { MarksPane } from './MarksPane'
 import { COLORS, isEditing, ReaderSession, type ColorName, type ReaderState } from './session'
 
@@ -25,6 +26,14 @@ export function Reader() {
   useEffect(() => {
     session.attach(scroller.current!, pages.current!)
     window.api.onCommand(session.run)
+    // The page number shows while the page moves.
+    let still = 0
+    const { classList } = scroller.current!.parentElement!
+    scroller.current!.addEventListener('scroll', () => {
+      classList.add('moving')
+      clearTimeout(still)
+      still = window.setTimeout(() => classList.remove('moving'), 1200)
+    }, { passive: true })
     window.addEventListener('keydown', (e) => {
       if (session.state.commenting) return
       if (e.key === 'Escape') return session.escape()
@@ -52,9 +61,12 @@ export function Reader() {
       )}
       {state.finding && <FindBar finding={state.finding} />}
       <div id="reading">
-        <main id="scroller" ref={scroller} tabIndex={0} aria-label="PDF" data-tool={state.tool} hidden={view.stage.at !== 'pdf'}>
-          <div id="pages" ref={pages} />
-        </main>
+        <div className="paper-area" hidden={view.stage.at !== 'pdf'}>
+          <main id="scroller" ref={scroller} tabIndex={0} aria-label="PDF" data-tool={state.tool}>
+            <div id="pages" ref={pages} />
+          </main>
+          {state.name && <output id="page">Page {state.page + 1} of {state.pageCount}</output>}
+        </div>
         {view.stage.at !== 'pdf' ? <Arriving view={view} /> : state.pane && state.name && <MarksPane session={session} state={state} pane={state.pane} />}
       </div>
       {state.commenting && <CommentDialog comment={'mark' in state.commenting ? state.commenting.mark.comment : ''} />}
@@ -62,39 +74,52 @@ export function Reader() {
   )
 }
 
+const rgb = (name: ColorName) => `rgb(${COLORS[name].join(' ')})`
+
 function Toolbar({ state }: { state: ReaderState }) {
   const { paper } = state.view
-  const button = (command: Command, label: string, title: string, options: { name?: string; pressed?: boolean; off?: boolean } = {}) => (
-    <button id={command} title={title} aria-label={options.name} aria-pressed={options.pressed}
-      disabled={command !== 'open' && (!state.name || options.off)} onClick={() => session.run(command)}>{label}</button>
+  const { color, name } = state
+  const button = (command: Command, face: ReactNode, label: string, shortcut: string, options: { hint?: string; pressed?: boolean; off?: boolean } = {}) => (
+    <button id={command} title={`${label}${shortcut && ` (${shortcut})`}${options.hint ?? ''}`} aria-label={label} aria-pressed={options.pressed}
+      disabled={!name || options.off} onClick={() => session.run(command)}>{face}</button>
   )
+  const stays = '. With nothing selected it stays on; Esc turns it off'
   return (
-    <header>
-      {button('open', 'Open…', `Open another PDF (${keys('Ctrl+O', '⌘O')})`)}
-      {paper && button('saveFile', paper.saved ? 'Saved' : 'Save File', `Save in your folder’s Papers, with your marks (${keys('Ctrl+S', '⌘S')})`, { off: paper.saved })}
-      {button('saveCopy', 'Save a Copy…', `Save a copy with your marks (${keys('Ctrl+Shift+S', '⇧⌘S')})`)}
-      {paper && <button onClick={() => window.api.reader.openInBrowser()} title="Open the paper’s page in your browser">Browser</button>}
-      <span className="gap" />
-      <select aria-label="Mark colour" value={state.color} onChange={(e) => session.setColor(e.target.value as ColorName)}>
-        {Object.keys(COLORS).map((name) => <option key={name}>{name}</option>)}
-      </select>
-      {button('highlight', 'Highlight', `Highlight (${keys('Ctrl+Alt+H', '⌃⌘H')}). With nothing selected it stays on; Esc turns it off`, { pressed: state.tool === 'highlight' })}
-      {button('underline', 'Underline', `Underline (${keys('Ctrl+Alt+U', '⌃⌘U')}). With nothing selected it stays on; Esc turns it off`, { pressed: state.tool === 'underline' })}
-      {button('erase', 'Erase', `Erase marks (${keys('Ctrl+Alt+E', '⌃⌘E')}). With nothing selected it stays on: click marks, or select over them`, { pressed: state.tool === 'erase' })}
-      {button('comment', 'Comment…', `Comment on the selected text (${keys('Ctrl+Alt+M', '⌃⌘M')})`)}
-      {button('undo', '↶', `Undo (${keys('Ctrl+Z', '⌘Z')})`, { name: 'Undo', off: !state.canUndo })}
-      {button('redo', '↷', `Redo (${keys('Ctrl+Y', '⇧⌘Z')})`, { name: 'Redo', off: !state.canRedo })}
-      <span className="gap" />
-      {button('find', 'Find', `Find (${keys('Ctrl+F', '⌘F')})`, { pressed: !!state.finding })}
-      {button('columns', 'Columns', 'Read one column at a time', { pressed: state.columns })}
-      {button('zoomOut', '−', `Zoom out (${keys('Ctrl+−', '⌘−')})`, { name: 'Zoom out' })}
-      {button('fit', 'Fit', `Fit the ${state.columns ? 'column' : 'page'} to the window (${keys('Ctrl+0', '⌘0')})`)}
-      {button('zoomIn', '+', `Zoom in (${keys('Ctrl++', '⌘+')})`, { name: 'Zoom in' })}
-      {state.name && <output id="zoom">{Math.round(state.zoom * 100)}%</output>}
-      <span className="spring" />
-      <output id="status" aria-live="polite">{state.status}</output>
-      {state.name && <output id="page">Page {state.page + 1} of {state.pageCount}</output>}
-      {button('marks', `Marks (${state.marks.length})`, 'Show comments and marks beside the PDF', { pressed: !!state.pane })}
+    <header className="toolbar">
+      <div className="titles">
+        <h1>{paper?.title ?? name ?? 'PDF'}</h1>
+        <p>{paper && <span>{paper.journal}</span>}<output id="status" aria-live="polite">{state.status}</output></p>
+      </div>
+      <div className="group">
+        <button id="color" popoverTarget="colors" aria-label={`Mark colour: ${color}`} title="Mark colour"><span className="swatch" style={{ background: rgb(color) }} /></button>
+        <div id="colors" popover="auto" role="group" aria-label="Mark colour">
+          {(Object.keys(COLORS) as ColorName[]).map((c) => (
+            <button key={c} aria-label={c} title={c} aria-pressed={c === color} popoverTarget="colors" popoverTargetAction="hide" onClick={() => session.setColor(c)}>
+              <span className="swatch" style={{ background: rgb(c) }} />
+            </button>
+          ))}
+        </div>
+        {button('highlight', <MarkIcon kind="highlight" color={rgb(color)} />, 'Highlight', keys('Ctrl+Alt+H', '⌃⌘H'), { hint: stays, pressed: state.tool === 'highlight' })}
+        {button('underline', <MarkIcon kind="underline" color={rgb(color)} />, 'Underline', keys('Ctrl+Alt+U', '⌃⌘U'), { hint: stays, pressed: state.tool === 'underline' })}
+        {button('comment', <Icon name="comment" />, 'Comment', keys('Ctrl+Alt+M', '⌃⌘M'), { hint: ' on the selected text' })}
+        {button('erase', <Icon name="erase" />, 'Erase', keys('Ctrl+Alt+E', '⌃⌘E'), { hint: '. With nothing selected it stays on: click marks, or select over them', pressed: state.tool === 'erase' })}
+      </div>
+      <div className="group">
+        {button('undo', <Icon name="back" />, 'Undo', keys('Ctrl+Z', '⌘Z'), { off: !state.canUndo })}
+        {button('redo', <Icon name="forward" />, 'Redo', keys('Ctrl+Y', '⇧⌘Z'), { off: !state.canRedo })}
+      </div>
+      <div className="group">
+        {button('columns', <ColumnsIcon on={state.columns} />, state.columns ? 'Page view' : 'Column view', '', { pressed: state.columns })}
+        {button('zoomOut', <Icon name="minus" />, 'Zoom out', keys('Ctrl+−', '⌘−'))}
+        {button('fit', <output id="zoom">{Math.round(state.zoom * 100)}%</output>, state.columns ? 'Fit column' : 'Fit page', keys('Ctrl+0', '⌘0'))}
+        {button('zoomIn', <Icon name="plus" />, 'Zoom in', keys('Ctrl++', '⌘+'))}
+      </div>
+      <div className="group">
+        {button('find', <Icon name="find" />, 'Find', keys('Ctrl+F', '⌘F'), { pressed: !!state.finding })}
+        {paper && <button id="browser" aria-label="Open in browser" title="Open the paper’s page in your browser" onClick={() => window.api.reader.openInBrowser()}><Icon name="browser" /></button>}
+        {paper && button('saveFile', <><Icon name={paper.saved ? 'saved' : 'save'} /><span>{paper.saved ? 'Saved' : 'Save File'}</span></>, paper.saved ? 'Saved' : 'Save File', keys('Ctrl+S', '⌘S'), { hint: paper.saved ? ' in your folder' : ' in your folder’s Papers, with your marks', off: paper.saved })}
+        {button('marks', <><Icon name="pane" />{state.marks.length > 0 && <span className="count">{state.marks.length}</span>}</>, 'Comments and marks', '', { pressed: !!state.pane })}
+      </div>
     </header>
   )
 }
@@ -108,8 +133,8 @@ function FindBar({ finding }: { finding: NonNullable<ReaderState['finding']> }) 
       <input ref={field} type="search" aria-label="Find in PDF" placeholder="Find in PDF" autoFocus value={query} onChange={(e) => session.find(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); void session.step(-1) } }} />
       <output id="found" aria-live="polite">{!query.trim() || searching ? '' : count ? `${current + 1} of ${count}` : 'No matches'}</output>
-      <button type="button" aria-label="Previous match" title={`Previous (${keys('Ctrl+Shift+G', '⇧⌘G')})`} disabled={!count} onClick={() => session.step(-1)}>↑</button>
-      <button aria-label="Next match" title={`Next (${keys('Ctrl+G', '⌘G')})`} disabled={!count}>↓</button>
+      <button type="button" aria-label="Previous match" title={`Previous (${keys('Ctrl+Shift+G', '⇧⌘G')})`} disabled={!count} onClick={() => session.step(-1)}><Icon name="up" /></button>
+      <button aria-label="Next match" title={`Next (${keys('Ctrl+G', '⌘G')})`} disabled={!count}><Icon name="down" /></button>
       <span className="spring" />
       <button type="button" onClick={() => session.closeFind()}>Done</button>
     </form>
@@ -147,7 +172,7 @@ function Arriving({ view: { stage, paper } }: { view: ReaderView }) {
 }
 
 /** The site itself is drawn by the main process, over the empty area here. */
-function SignIn({ journal, choose }: { journal: string; choose: React.ReactNode }) {
+function SignIn({ journal, choose }: { journal: string; choose: ReactNode }) {
   const area = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const place = () => {
@@ -180,7 +205,7 @@ function CommentDialog({ comment }: { comment: string }) {
       <menu>
         <span className="spring" />
         <button onClick={() => session.finishComment(false, text)}>Cancel</button>
-        <button value="ok" onClick={() => session.finishComment(true, text)}>OK</button>
+        <button value="ok" className="main" onClick={() => session.finishComment(true, text)}>OK</button>
       </menu>
     </dialog>
   )

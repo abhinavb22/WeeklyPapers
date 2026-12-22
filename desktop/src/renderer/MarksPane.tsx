@@ -1,6 +1,7 @@
 // Beside the PDF: comments next to their text, or a list of every mark. Ported from MarksPane in App/Views/WebAndPDF.swift.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Mark } from '../pdf/types'
+import { Icon } from './Icon'
 import { KIND_NAMES, type Pane, type ReaderSession, type ReaderState } from './session'
 
 const MIN_WIDTH = 200
@@ -88,7 +89,7 @@ function MarkList({ session, marks }: { session: ReaderSession; marks: Mark[] })
             {mark.quote && <span className="quote">{mark.quote}</span>}
             {mark.comment && <span className="comment">{mark.comment}</span>}
           </button>
-          <button className="more" aria-label="Edit or remove" onClick={() => session.markMenu(mark)}>⋯</button>
+          <button className="more" aria-label="Edit or remove" onClick={() => session.markMenu(mark)}><Icon name="more" /></button>
         </li>
       ))}
     </ul>

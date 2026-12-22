@@ -17,6 +17,8 @@ const BLEND_NORMAL = 0
 const BLEND_MULTIPLY = 1
 const RENDER_ANNOTATIONS = 0x01
 const RENDER_RGBA = 0x10
+/** Shrinks pictures smoothly. */
+const RENDER_SMOOTH = 0x400
 const SAVE_WHOLE = 2
 const ERROR_PASSWORD = 4
 
@@ -28,6 +30,9 @@ interface OpenPage { page: number; text: number; size: PageSize; toPage: Matrix;
 export class PdfEngine {
   private doc = 0
   private file = 0
+  /** Form fields are drawn separately; publishers use them for logos and links. */
+  private form = 0
+  private formInfo = 0
   private pages = new Map<number, OpenPage>()
   private pageMarksCache = new Map<number, Mark[]>()
   /** Removed marks. They're only hidden, so undo brings them back exactly, and are left out when saving. */
@@ -51,6 +56,9 @@ export class PdfEngine {
       this.close()
       throw new Error(error === ERROR_PASSWORD ? 'Password-protected PDFs can’t be opened yet.' : 'This file isn’t a readable PDF.')
     }
+    this.formInfo = p.PDFiumExt_OpenFormFillInfo()
+    this.form = p.PDFiumExt_InitFormFillEnvironment(this.doc, this.formInfo)
+    p.FPDF_SetFormFieldHighlightAlpha(this.form, 0)
     return this.scratch(8, (ptr) =>
       Array.from({ length: p.FPDF_GetPageCount(this.doc) }, (_, i) => {
         p.FPDF_GetPageSizeByIndexF(this.doc, i, ptr)
@@ -64,9 +72,11 @@ export class PdfEngine {
     this.pages.clear()
     this.pageMarksCache.clear()
     this.removed.clear()
+    if (this.form) this.p.PDFiumExt_ExitFormFillEnvironment(this.form)
+    if (this.formInfo) this.p.PDFiumExt_CloseFormFillInfo(this.formInfo)
     if (this.doc) this.p.FPDF_CloseDocument(this.doc)
     if (this.file) this.p.pdfium.wasmExports.free(this.file)
-    this.doc = this.file = 0
+    this.doc = this.file = this.form = this.formInfo = 0
   }
 
   render(index: number, width: number, height: number): Uint8ClampedArray<ArrayBuffer> {
@@ -74,7 +84,9 @@ export class PdfEngine {
     const { page } = this.page(index)
     const bitmap = p.FPDFBitmap_Create(width, height, 0)
     p.FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xffffffff)
-    p.FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, 0, RENDER_ANNOTATIONS | RENDER_RGBA)
+    const flags = RENDER_ANNOTATIONS | RENDER_RGBA | RENDER_SMOOTH
+    p.FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, 0, flags)
+    p.FPDF_FFLDraw(this.form, bitmap, page, 0, 0, width, height, 0, flags)
     const buffer = p.FPDFBitmap_GetBuffer(bitmap)
     const pixels = new Uint8ClampedArray(p.pdfium.HEAPU8.slice(buffer, buffer + width * height * 4).buffer)
     p.FPDFBitmap_Destroy(bitmap)
@@ -264,6 +276,7 @@ export class PdfEngine {
     }
     const { p } = this
     const page = p.FPDF_LoadPage(this.doc, index)
+    p.FORM_OnAfterLoadPage(page, this.form)
     const size = { width: p.FPDF_GetPageWidthF(page), height: p.FPDF_GetPageHeightF(page) }
     // PDFium accounts for rotation and crop boxes; three corners give the whole transform.
     const corner = (x: number, y: number) => this.scratch(16, (ptr) => {
@@ -285,6 +298,7 @@ export class PdfEngine {
   }
 
   private closePage(o: OpenPage) {
+    this.p.FORM_OnBeforeClosePage(o.page, this.form)
     this.p.FPDFText_ClosePage(o.text)
     this.p.FPDF_ClosePage(o.page)
   }
