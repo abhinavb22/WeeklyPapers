@@ -342,7 +342,6 @@ if (scenario === 'reader') {
     const fresh = () => app.windows().filter((w) => !before.has(w))
     let reader
     for (let i = 0; !(reader = fresh().find((w) => w.url().endsWith('?reader'))); i++) { assert(i < 80, 'the reader didn’t open'); await page.waitForTimeout(100) }
-    if (fresh()[0] !== reader) console.log('  PROBE: the sign-in page was reported first')
     reader.setDefaultTimeout(8000)
     reader.on('pageerror', (e) => { throw e })
     return reader
