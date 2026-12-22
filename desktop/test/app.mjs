@@ -1,6 +1,7 @@
 // Drives the built app: node test/app.mjs <marks|close|scroll> <pdf> <output folder>. Changes the PDF.
 // node test/app.mjs weekly [executable] checks the weekly window with saved papers, without the network.
 // node test/app.mjs library [executable] does the same for the folder, Collections, labels and reading list.
+// node test/app.mjs people [executable] follows people and filters their papers, with pretend answers from the network.
 // node test/app.mjs reader [executable] signs in to a pretend library, then finds, marks, undoes and saves.
 // node test/app.mjs notes [executable] writes notes in the reader and on the Notes page.
 // node test/app.mjs smoke [executable] makes its own PDF and can test the packaged app.
@@ -16,7 +17,7 @@ import { makePdf } from './makePdf.ts'
 const scenario = process.argv[2]
 /** Gives a dying app time to say how it ended before the test does. */
 process.once('uncaughtException', (error) => { console.error(error); setTimeout(() => process.exit(1), 3000) })
-const smoke = ['smoke', 'weekly', 'library', 'reader', 'notes'].includes(scenario)
+const smoke = ['smoke', 'weekly', 'people', 'library', 'reader', 'notes'].includes(scenario)
 const executablePath = smoke ? process.argv[3] : undefined
 const shots = smoke ? mkdtempSync(join(tmpdir(), 'weekly-papers-')) : process.argv[4]
 const pdf = smoke ? join(shots, 'smoke.pdf') : process.argv[3]
@@ -220,6 +221,85 @@ if (scenario === 'weekly') {
   await shows(page, 'News', 1)
   await quit()
   console.log('filtered, searched, set aside, renamed a topic, quit and remembered')
+}
+if (scenario === 'people') {
+  const now = Date.now()
+  const profile = join(shots, 'profile')
+  mkdirSync(profile)
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ enabledJournals: ['science'], topics: [], pubmedEnabled: false, biorxivEnabled: false, medrxivEnabled: false, arxivEnabled: false }))
+  writeFileSync(join(profile, 'weekly.json'), JSON.stringify({
+    issues: { science: { journal: 'science', volume: '1', number: '2', dateText: '1 January 2026', papers: [
+      { id: 'science.a', journal: 'science', title: 'In this issue', authors: ['Ada Lovelace'], date: '2026-01-02', isOpenAccess: true, feedType: 'Report' }] } },
+    log: { fetched: { science: now }, attempted: {} },
+  }))
+  const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${profile}`] })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(8000)
+  page.on('pageerror', (e) => { throw e })
+  await page.waitForSelector('article')
+  assert.equal(await page.locator('nav button:has-text("People")').count(), 0)
+  // One paper was listed in the week before the last Sunday 9:00, when People is checked.
+  await app.evaluate(({ net }) => {
+    const { fetch } = net
+    const listed = new Date()
+    listed.setHours(listed.getHours() - 9)
+    listed.setDate(listed.getDate() - listed.getDay() - 3)
+    const day = `${listed.getFullYear()}-${String(listed.getMonth() + 1).padStart(2, '0')}-${String(listed.getDate()).padStart(2, '0')}`
+    const paper = (pmid, first, last, extra) => ({ pmid, title: `By ${first} ${pmid}`, firstPublicationDate: '2025-05-05', authorList: { author: [{ firstName: first, lastName: last }] }, journalInfo: { journal: { medlineAbbreviation: 'Mol Cell' } }, ...extra })
+    const papers = { 1: paper('1', 'Ada', 'Lovelace', { firstIndexDate: day }), 2: paper('2', 'Ada', 'Lovelace', { firstIndexDate: '2025-05-05' }), 3: paper('3', 'Charles', 'Babbage', { firstIndexDate: '2025-05-05' }) }
+    net.fetch = async (url, init) => {
+      if (!url.startsWith('http')) return fetch(url, init)
+      if (url.includes('esearch')) return Response.json({ esearchresult: { idlist: ['1', '2'] } })
+      if (url.includes('expanded-search')) return Response.json({ 'num-found': 1, 'expanded-result': [{ 'orcid-id': '0000-0002-1825-0097', 'given-names': 'Charles', 'family-names': 'Babbage' }] })
+      if (url.includes('employments')) return Response.json({ 'affiliation-group': [{ summaries: [{ 'employment-summary': { organization: { name: 'Cambridge' } } }] }] })
+      if (url.includes('europepmc')) return Response.json({ resultList: { result: url.includes('AUTHORID') ? [papers[3]].map((p) => ({ ...p, authorList: { author: [{ firstName: 'Charles', lastName: 'Babbage', authorId: { type: 'ORCID', value: '0000-0002-1825-0097' } }] } })) : [papers[1], papers[2]] } })
+      return new Response('{}', { status: 404 })
+    }
+  })
+  await page.click('nav button:has-text("Settings")')
+  await page.click('[role=tab]:has-text("People")')
+  await page.fill('#person-lastName', 'Lovelace')
+  assert(await page.isDisabled('button:has-text("Add Person")'))
+  await page.fill('#person-firstName', 'Ada')
+  await page.fill('#person-orcid', '1234')
+  assert(await page.isDisabled('button:has-text("Add Person")'))
+  await page.fill('#person-orcid', '')
+  await page.click('button:has-text("Add Person")')
+  await page.waitForSelector('.person:has-text("Ada Lovelace"):has-text("matched by name")')
+  await page.fill('#person-lastName', 'Babbage')
+  await page.fill('#person-firstName', 'Charles')
+  await page.click('button:has-text("Find ORCID")')
+  await page.waitForSelector('text=One ORCID record found and selected.')
+  await page.screenshot({ path: `${shots}/people-settings.png` })
+  await page.click('button:has-text("Add Person")')
+  await page.waitForSelector('.person:has-text("Charles Babbage"):has-text("Cambridge")')
+  await page.click('#settings button:has-text("Done")')
+  const shows = (titles) => page.waitForFunction((t) => JSON.stringify([...document.querySelectorAll('article h3')].map((h) => h.textContent).sort()) === t, JSON.stringify(titles))
+  // In Weekly: this week's issue, and what was listed last week. Older papers are only on the People page.
+  await shows(['By Ada 1', 'In this issue'])
+  await page.click('nav .sub:has-text("People")')
+  await shows(['By Ada 1'])
+  await page.click('nav .top:has-text("People")')
+  await shows(['By Ada 1', 'By Ada 2', 'By Charles 3', 'In this issue'])
+  await page.click('#filter-people')
+  await page.click('.choices label:has-text("Charles")')
+  await page.screenshot({ path: `${shots}/people-filter.png` })
+  await page.click('dialog button:has-text("Done")')
+  await shows(['By Charles 3'])
+  await page.click('button:has-text("Show all")')
+  await page.click('[data-id="pmid-2"] [aria-label=Collect]')
+  await page.click('[data-id="pmid-3"] [aria-label=Dismiss]')
+  await page.waitForSelector('section[aria-label=Dismissed] [data-id="pmid-3"]')
+  await page.screenshot({ path: `${shots}/people.png` })
+  await page.click('nav button:has-text("Settings")')
+  await page.click('[role=tab]:has-text("People")')
+  await page.click('[aria-label="Stop following Charles Babbage"]')
+  await page.click('#settings button:has-text("Done")')
+  await shows(['By Ada 1', 'By Ada 2', 'In this issue'])
+  await page.click('nav button:has-text("Collections")')
+  await shows(['By Ada 2'])
+  await app.close()
+  console.log('followed two people, filtered, collected, dismissed and stopped following', shots)
 }
 if (scenario === 'library') {
   const profile = join(shots, 'profile'), folder = join(shots, 'Folder'), download = join(shots, 'download.pdf')

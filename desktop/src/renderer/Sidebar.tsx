@@ -4,20 +4,20 @@ import { Icon, type IconName } from './Icon'
 import { useRemembered } from './remembered'
 import { accent } from './Row'
 
-export type Selection = 'weekly' | 'collections' | 'readingList' | 'notes' | JournalID
-export interface WeeklyList { id: JournalID; name: string; caption: string; count: number }
+export type Selection = 'weekly' | 'collections' | 'readingList' | 'notes' | 'people' | 'weeklyPeople' | JournalID
+export interface WeeklyList { id: JournalID | 'weeklyPeople'; name: string; caption: string; count: number }
 
-const SOURCE_ICONS: Partial<Record<JournalID, IconName>> = { pubmed: 'books', biorxiv: 'page', medrxiv: 'medical', arxiv: 'plainPage' }
+const SOURCE_ICONS: Partial<Record<WeeklyList['id'], IconName>> = { weeklyPeople: 'people', pubmed: 'books', biorxiv: 'page', medrxiv: 'medical', arxiv: 'plainPage' }
 
-export function Sidebar({ current, select, lists, counts, openSettings }: {
+export function Sidebar({ current, select, lists, counts, people, openSettings }: {
   current: Selection; select: (id: Selection) => void; lists: WeeklyList[]
-  counts: Record<'weekly' | 'collections' | 'readingList' | 'notes', number>; openSettings: () => void
+  counts: Record<'weekly' | 'collections' | 'readingList' | 'notes' | 'people', number>; people?: string; openSettings: () => void
 }) {
   const [open, setOpen] = useRemembered<'1' | '0'>('sidebarWeeklyOpen', '1')
-  const main = (id: keyof typeof counts, name: string, icon: IconName, color: string) => (
+  const main = (id: keyof typeof counts, name: string, icon: IconName, color: string, caption?: string) => (
     <button className="top" aria-current={current === id ? 'page' : undefined} onClick={() => select(id)}>
       <span className="symbol" data-color={color}><Icon name={icon} /></span>
-      <span className="name">{name}</span>
+      <span className="name">{name}{caption && <small>{caption}</small>}</span>
       <span className="count">{counts[id] || ''}</span>
     </button>
   )
@@ -30,7 +30,7 @@ export function Sidebar({ current, select, lists, counts, openSettings }: {
         </div>
         {open === '1' && lists.map(({ id, name, caption, count }) => (
           <button key={id} className="sub" aria-current={current === id ? 'page' : undefined} title={caption} onClick={() => select(id)}>
-            <span className="symbol" data-accent={accent(id)}><Icon name={SOURCE_ICONS[id] ?? 'book'} /></span>
+            <span className="symbol" {...(id === 'weeklyPeople' ? { 'data-color': 'purple' } : { 'data-accent': accent(id) })}><Icon name={SOURCE_ICONS[id] ?? 'book'} /></span>
             <span className="name">{name}<small>{caption}</small></span>
             <span className="count">{count || ''}</span>
           </button>
@@ -38,6 +38,7 @@ export function Sidebar({ current, select, lists, counts, openSettings }: {
         {main('collections', 'Collections', 'collections', 'blue')}
         {main('readingList', 'My reading list', 'checklist', 'red')}
         {main('notes', 'Notes', 'notes', 'orange')}
+        {people && main('people', 'People', 'people', 'purple', people)}
       </div>
       <button className="settings" title="Settings" onClick={openSettings}><Icon name="gear" />Settings</button>
     </nav>

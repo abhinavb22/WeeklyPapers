@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { JOURNALS, type JournalID } from '../core/journals'
 import { FORMATS, type CitationFormat } from '../core/citations'
 import type { ContentType } from '../core/papers'
+import { personName } from '../core/people'
 import type { Row } from '../core/weekly'
 import type { View } from '../main/weekly'
 import { Icon, type IconName } from './Icon'
@@ -62,6 +63,7 @@ export function PaperRow({ row, view, own }: { row: Row; view: View; own: boolea
             {row.openAccess && <span className="tag">Open access</span>}
             {row.journal === 'pubmed' && <span className="tag">PubMed</span>}
             {view.settings.topics.filter((t) => row.topics.includes(t.id)).map((t) => <span className="tag" key={t.id}><Icon name="number" />{t.name}</span>)}
+            {view.settings.people.filter((p) => row.people.includes(p.id)).map((p) => <span className="tag" key={p.id}><Icon name="person" />{personName(p)}</span>)}
           </>}
           <time>{row.date}</time>
         </div>

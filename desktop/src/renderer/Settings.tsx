@@ -6,9 +6,10 @@ import { newId, type Settings, type TitleFont } from '../core/settings'
 import type { TopicGroup } from '../core/topics'
 import type { View } from '../main/weekly'
 import { Icon, type IconName } from './Icon'
+import { PeopleSettings } from './PeopleSettings'
 
-const TABS = { folder: 'Folder', downloads: 'Downloads', journals: 'Journals', topics: 'Topics', filters: 'Filters', pubmed: 'PubMed journals', appearance: 'Appearance' }
-const TAB_ICONS: Record<keyof typeof TABS, IconName> = { folder: 'folder', downloads: 'save', journals: 'book', topics: 'number', filters: 'filter', pubmed: 'books', appearance: 'text' }
+const TABS = { folder: 'Folder', downloads: 'Downloads', journals: 'Journals', topics: 'Topics', filters: 'Filters', pubmed: 'PubMed journals', people: 'People', appearance: 'Appearance' }
+const TAB_ICONS: Record<keyof typeof TABS, IconName> = { folder: 'folder', downloads: 'save', journals: 'book', topics: 'number', filters: 'filter', pubmed: 'books', people: 'people', appearance: 'text' }
 export type SettingsTab = keyof typeof TABS
 const change = (settings: Partial<Settings>) => void window.api.weekly.change(settings)
 
@@ -27,6 +28,7 @@ export function SettingsDialog({ view, tab, show, close }: { view: View; tab: Se
     topics: <Topics settings={settings} />,
     filters: <Filters settings={settings} />,
     pubmed: <PubMedJournals settings={settings} />,
+    people: <PeopleSettings settings={settings} />,
     appearance: <Appearance settings={settings} />,
   }
   return (

@@ -14,20 +14,25 @@ export async function searchPubMed(keywords: string[], journals: string[] | unde
   if (!keywords.length || journals?.length === 0) return []
   const words = keywords.map((k) => `${k.includes(' ') && !k.startsWith('"') ? `"${k}"` : k}[tiab]`).join(' OR ')
   const term = journals ? `(${words}) AND (${journals.map((j) => `"${j}"[ta]`).join(' OR ')})` : `(${words})`
+  return fetchDetails(await searchPubMedIds(term, journals ? 200 : ALL_JOURNALS_LIMIT, window))
+}
+
+/** PMIDs, of papers added in the window if there is one. */
+export async function searchPubMedIds(term: string, limit: number, window?: DateWindow): Promise<string[]> {
   // POST: a journal list makes the query too long for a URL.
   const answer = await request('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi', 'PubMed', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
-      db: 'pubmed', term, retmax: String(journals ? 200 : ALL_JOURNALS_LIMIT), retmode: 'json', tool: 'WeeklyPapers',
-      mindate: isoDay(window.from, '/'), maxdate: isoDay(window.to, '/'), datetype: 'edat',
+      db: 'pubmed', term, retmax: String(limit), retmode: 'json', tool: 'WeeklyPapers',
+      ...(window && { mindate: isoDay(window.from, '/'), maxdate: isoDay(window.to, '/'), datetype: 'edat' }),
     }).toString(),
   })
-  return fetchDetails(JSON.parse(answer).esearchresult?.idlist ?? [])
+  return JSON.parse(answer).esearchresult?.idlist ?? []
 }
 
 /** Europe PMC mirrors PubMed and gives the details as JSON. */
-async function fetchDetails(pmids: string[]): Promise<Paper[]> {
+export async function fetchDetails(pmids: string[]): Promise<Paper[]> {
   const papers: Paper[] = []
   for (const chunk of chunks(pmids, 50)) {
     papers.push(...await europePMC(`(${chunk.map((id) => `EXT_ID:${id}`).join(' OR ')}) AND SRC:MED`, 100))
@@ -38,6 +43,20 @@ async function fetchDetails(pmids: string[]): Promise<Paper[]> {
 async function europePMC(query: string, pageSize: number): Promise<Paper[]> {
   const answer = await request(withQuery(EUROPE_PMC, { query, format: 'json', resultType: 'core', pageSize }), 'Europe PMC')
   return ((JSON.parse(answer).resultList?.result ?? []) as EuropePMCRecord[]).flatMap((r) => paperFromEuropePMC(r) ?? [])
+}
+
+/** Every result, page by page (at most 4,000). */
+export async function searchEuropePMC(query: string): Promise<Paper[]> {
+  const papers: Paper[] = []
+  let cursor = '*'
+  for (let page = 0; page < 20; page++) {
+    const answer = JSON.parse(await request(withQuery(EUROPE_PMC, { query, format: 'json', resultType: 'core', pageSize: 200, cursorMark: cursor }), 'Europe PMC'))
+    const results: EuropePMCRecord[] = answer.resultList?.result ?? []
+    papers.push(...results.flatMap((r) => paperFromEuropePMC(r) ?? []))
+    if (results.length < 200 || !answer.nextCursorMark || answer.nextCursorMark === cursor) break
+    cursor = answer.nextCursorMark
+  }
+  return papers
 }
 
 /** Quotes anything that isn't one plain word: unquoted, "protein-protein" is searched as just "protein". */

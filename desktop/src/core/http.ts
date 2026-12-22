@@ -28,10 +28,12 @@ export class Limiter {
 export const ncbi = new Limiter(400)
 /** Crossref answers simultaneous requests with 429. */
 const crossref = new Limiter(200)
+/** OpenAlex allows a few requests a second. */
+const openAlex = new Limiter(300)
 /** arXiv asks for one request every three seconds. */
 const arxiv = new Limiter(3000)
 
-const LIMITERS: Record<string, Limiter> = { 'doi.org': new Limiter(150), Crossref: crossref, PubMed: ncbi, arXiv: arxiv }
+const LIMITERS: Record<string, Limiter> = { 'doi.org': new Limiter(150), Crossref: crossref, PubMed: ncbi, OpenAlex: openAlex, arXiv: arxiv }
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>
 let fetcher: Fetch = (url, init) => fetch(url, init)

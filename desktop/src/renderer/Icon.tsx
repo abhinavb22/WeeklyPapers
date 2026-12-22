@@ -50,6 +50,7 @@ const ICONS = {
   gear: <><circle cx="10" cy="10" r="5.6" /><circle cx="10" cy="10" r="2" /><circle cx="10" cy="10" r="7.1" strokeWidth="1.7" strokeLinecap="butt" strokeDasharray="2.3 3.276" /></>,
   flask: <path {...FILLED} d="M7 2h6a.7.7 0 0 1 0 1.4h-.5v4.2l4.3 7.7A1.8 1.8 0 0 1 15.2 18H4.8a1.8 1.8 0 0 1-1.6-2.7l4.3-7.7V3.4H7A.7.7 0 0 1 7 2z" />,
   bubble: <path {...FILLED} d="M4.5 3h11A2.5 2.5 0 0 1 18 5.5v6a2.5 2.5 0 0 1-2.5 2.5H9.5L6 17.5V14H4.5A2.5 2.5 0 0 1 2 11.5v-6A2.5 2.5 0 0 1 4.5 3zM5.75 6.3v1.2h8.5V6.3zM5.75 9.3v1.2h6V9.3z" />,
+  person: <g {...FILLED}><circle cx="10" cy="6.5" r="3.3" /><path d="M3.8 16.5c0-3.4 2.4-5.6 6.2-5.6s6.2 2.2 6.2 5.6z" /></g>,
   people: <g {...FILLED}><circle cx="13.2" cy="6.7" r="2.9" /><path d="M8.2 16c0-3 2-5 5-5s5 2 5 5z" /><circle cx="6" cy="7.3" r="2.3" /><path d="M1.5 15.5c0-2.7 1.7-4.5 4.5-4.5.8 0 1.5.15 2.1.4A6.3 6.3 0 0 0 6.8 15.5z" /></g>,
   question: <><circle cx="10" cy="10" r="7.25" /><path d="M7.9 8.1a2.15 2.15 0 1 1 3.3 1.8c-.8.5-1.2.9-1.2 1.7M10 13.9h.01" /></>,
   questioned: <><circle {...FILLED} cx="10" cy="10" r="8" /><path d="M7.9 8.1a2.15 2.15 0 1 1 3.3 1.8c-.8.5-1.2.9-1.2 1.7M10 13.9h.01" stroke="#fff" /></>,

@@ -14,7 +14,7 @@
     "lint": "oxlint --deny-warnings src test",
     "package": "npm run build && electron-builder --publish never",
     "package:local": "npm run build && electron-builder --publish never -c.productName=WeeklyPapers-electron -c.directories.output=dist/local",
-    "test:app": "node test/app.mjs smoke && node test/app.mjs weekly && node test/app.mjs library && node test/app.mjs reader && node test/app.mjs notes"
+    "test:app": "node test/app.mjs smoke && node test/app.mjs weekly && node test/app.mjs people && node test/app.mjs library && node test/app.mjs reader && node test/app.mjs notes"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.11.2",

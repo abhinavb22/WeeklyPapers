@@ -2,6 +2,8 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setFetch } from '../core/http'
+import type { Person } from '../core/people'
+import { searchOrcid } from '../core/peopleSearch'
 import { FORMATS, isStyle, writeCitations, type CitationFormat } from '../core/citations'
 import { articleURL, CONTENT_TYPES, doiURL, emailURL, TYPE_TITLES, type Paper } from '../core/papers'
 import type { Settings } from '../core/settings'
@@ -224,6 +226,8 @@ async function addPictures(window: BrowserWindow, sources: (string | Uint8Array)
 ipcMain.handle('weekly:view', () => weekly.view(publishers.savedAt))
 ipcMain.handle('weekly:refresh', () => weekly.refresh(true))
 ipcMain.handle('weekly:settings', (_, change: Partial<Settings>) => weekly.changeSettings(change))
+ipcMain.handle('people:follow', (_, person: Person) => weekly.follow(person))
+ipcMain.handle('people:orcid', (_, person: Person) => searchOrcid(person))
 ipcMain.handle('weekly:api-key', (_, key: string) => weekly.setApiKey(key))
 ipcMain.handle('weekly:dismiss', (_, id: string) => weekly.toggleDismissed(id))
 ipcMain.handle('weekly:later', (_, id: string) => weekly.toggleLater(id))
@@ -412,7 +416,7 @@ function start() {
 
   const stored = <T extends object>(name: string) => new JsonFile<T>(join(app.getPath('userData'), name))
   library = new Library({ folder: stored('folder.json'), collection: stored('collection.json'), reading: stored('reading-list.json') }, (path) => shell.trashItem(path))
-  weekly = new Weekly({ settings: stored('settings.json'), data: stored('weekly.json'), triage: stored('triage.json') }, new Secret(stored('keys.json'), 'springerKey'), library)
+  weekly = new Weekly({ settings: stored('settings.json'), data: stored('weekly.json'), triage: stored('triage.json'), people: stored('people.json') }, new Secret(stored('keys.json'), 'springerKey'), library)
   fetched = new Fetched(join(app.getPath('userData'), 'Fetched PDFs'))
   publishers = new Publishers(new Secret(stored('sign-in.json'), 'cookies'))
   notes = new Notes(library, () => weekly.known(), (path) => shell.trashItem(path))

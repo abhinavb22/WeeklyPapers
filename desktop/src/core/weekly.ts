@@ -1,7 +1,7 @@
 // What the weekly lists show, worked out from the fetched data. Ported from App/Library.swift and PaperListView.swift.
 import { ISSUE_JOURNALS, JOURNALS, type JournalID } from './journals'
 import { plainTitle, classify, displayJournal, doiOf, FIELD_IDS, TYPE_TITLES, type ArticleDetail, type ContentType, type Field, type Issue, type OpenAlexInfo, type Paper } from './papers'
-import type { FetchLog } from './schedule'
+import { isoDay, lastWeek, type FetchLog } from './schedule'
 import type { Settings } from './settings'
 import { collectionFinder, daysLeft, labelsOf, newestAdded, type Collection, type ReadingItem } from './collection'
 import { uniqueBy } from './text'
@@ -47,6 +47,12 @@ export interface Row {
   typeLabel: string
   openAccess: boolean
   topics: string[]
+  /** Followed people who wrote it, by id. */
+  people: string[]
+  /** By someone followed, and first listed last week. */
+  newByPeople: boolean
+  /** In Weekly only for its author, so not in its source's own list. */
+  onlyPeople: boolean
   /** Skipped by the field filters, and not brought back. */
   skipped: boolean
   later: boolean
@@ -107,9 +113,23 @@ export const searchText = (data: WeeklyData, p: Paper) =>
 
 export interface Shelf { collection: Collection; reading: ReadingItem[]; isSaved: (p: Paper) => boolean; noteSummary: (p: Paper) => string | undefined }
 
-/** The weekly papers, and Collections (newest added first). */
-export function makeRows(data: WeeklyData, settings: Settings, triage: Triage, shelf: Shelf): { weekly: Row[]; collection: Row[] } {
-  const current = currentPapers(data, settings)
+/** Papers by the people followed, newest first, and which of those people wrote a paper. */
+export interface PeoplePapers { papers: Paper[]; authors: (p: Paper) => string[] }
+
+/** Weekly ▸ People: what Europe PMC first listed last week, so a paper listed late shows in the week it's listed. */
+export function newPeoplePapers({ papers }: Pick<PeoplePapers, 'papers'>, settings: Settings): Paper[] {
+  const week = lastWeek(new Date(), settings.updateSchedules)
+  const from = isoDay(week.from), to = isoDay(week.to)
+  return papers.filter(({ indexed = '' }) => indexed.slice(0, 10) >= from && indexed.slice(0, 10) <= to)
+}
+
+/** The weekly papers, Collections (newest added first), and everything by the people followed. */
+export function makeRows(data: WeeklyData, settings: Settings, triage: Triage, shelf: Shelf, people: PeoplePapers = { papers: [], authors: () => [] }): { weekly: Row[]; collection: Row[]; people: Row[] } {
+  const listed = currentPapers(data, settings)
+  const listedIds = new Set(listed.map((p) => p.id))
+  const fresh = newPeoplePapers(people, settings)
+  const freshIds = new Set(fresh.map((p) => p.id))
+  const current = uniqueBy([...listed, ...fresh], (p) => p.id)
   const later = [...triage.later].sort((a, b) => a.date < b.date ? 1 : -1)
   // The same paper from two sources counts once in Weekly.
   const seen = new Set<string>()
@@ -147,6 +167,9 @@ export function makeRows(data: WeeklyData, settings: Settings, triage: Triage, s
       typeLabel: typeLabel(data, settings, p),
       openAccess: p.isOpenAccess,
       topics: settings.topics.filter((t) => found.get(t.id)!.has(p.id) || topicMatches(t, text)).map((t) => t.id),
+      people: people.authors(p),
+      newByPeople: freshIds.has(p.id),
+      onlyPeople: !listedIds.has(p.id) && !laterIds.has(p.id),
       skipped: fields.length > 0 && fields.every((m) => excluded.has(m.field)) && !restored.has(p.id),
       later: laterIds.has(p.id),
       dismissed: dismissed.has(p.id),
@@ -159,7 +182,11 @@ export function makeRows(data: WeeklyData, settings: Settings, triage: Triage, s
       text,
     }
   }
-  return { weekly: uniqueBy([...current, ...later], (p) => p.id).map(row), collection: newestAdded(shelf.collection).map(row) }
+  // This week's issues first, as Europe PMC may not have them yet.
+  const inIssues = issuePapers(data, settings).filter((p) => people.authors(p).length)
+  const dois = new Set(inIssues.map((p) => doiOf(p).toLowerCase()))
+  const byPeople = [...inIssues, ...people.papers.filter((p) => !dois.has(doiOf(p).toLowerCase()))]
+  return { weekly: uniqueBy([...current, ...later], (p) => p.id).map(row), collection: newestAdded(shelf.collection).map(row), people: byPeople.map(row) }
 }
 
 const SHORT_MONTH = /^(\d+ [A-Z][a-z]{2})[a-z]*( \d{4})$/

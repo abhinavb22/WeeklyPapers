@@ -1,6 +1,7 @@
 import type { CitationFormat } from './citations'
 import { FLAGSHIP, PUBMED_JOURNALS, type JournalID } from './journals'
 import { CONTENT_TYPES, type ContentType, type Field } from './papers'
+import type { PeopleRange, Person } from './people'
 import type { Schedules } from './schedule'
 import type { TopicGroup } from './topics'
 
@@ -18,6 +19,12 @@ export interface Settings {
   arxivEnabled: boolean
   pubmedJournalsOff: string[]
   customPubmedJournals: string[]
+  /** Followed researchers, in the order added. */
+  people: Person[]
+  peopleRange: PeopleRange
+  peopleChosenJournalsOnly: boolean
+  /** People with an ORCID iD: also take the papers on their OpenAlex profile. */
+  peopleOpenAlex: boolean
   /** By DOI, or by id for papers without one. */
   typeOverrides: Record<string, ContentType>
   updateSchedules: Schedules
@@ -44,6 +51,7 @@ export const defaultSettings = (): Settings => ({
   pubmedEnabled: true, biorxivEnabled: true, medrxivEnabled: true, arxivEnabled: true,
   pubmedJournalsOff: [],
   customPubmedJournals: [],
+  people: [], peopleRange: 'everything', peopleChosenJournalsOnly: false, peopleOpenAlex: false,
   typeOverrides: {},
   updateSchedules: {},
   titleFont: 'charter',

@@ -67,7 +67,7 @@ export function LabelBar({ filter, view }: { filter: ReturnType<typeof usePaperF
   )
 }
 
-function useModal() {
+export function useModal() {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => dialog.current!.showModal(), [])
   return dialog

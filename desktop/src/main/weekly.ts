@@ -3,16 +3,19 @@ import { fetchCurrentIssue, newestFirst } from '../core/crossref'
 import { fetchFieldMembers, fetchOpenAlex, fetchSpringer } from '../core/details'
 import { ISSUE_JOURNALS, JOURNALS, type JournalID } from '../core/journals'
 import { doiOf, FIELD_IDS, type ContentType, type Paper } from '../core/papers'
+import { employersOf } from '../core/peopleSearch'
+import type { PeopleData, Person } from '../core/people'
 import { isDue, lastWeek, type DateWindow } from '../core/schedule'
 import { activePubMedJournals, defaultSettings, type Settings } from '../core/settings'
 import { searchArXiv, searchPreprints, searchPubMed } from '../core/topicSearch'
 import { termsOf, topicMatches, type TopicGroup } from '../core/topics'
 import {
-  automaticType, currentPapers, emptyData, issueLabel, issuePapers, makeRows, overrideKey, searchable, searchText, TOPIC_SOURCES, typeLabel,
+  automaticType, currentPapers, emptyData, issueLabel, issuePapers, makeRows, newPeoplePapers, overrideKey, searchable, searchText, TOPIC_SOURCES, typeLabel,
   type Row, type TopicSource, type Triage, type WeeklyData,
 } from '../core/weekly'
 import type { Backup } from './folder'
 import type { Library } from './library'
+import { People } from './people'
 import type { Secret } from './secrets'
 import type { JsonFile } from './store'
 
@@ -20,6 +23,11 @@ export interface View {
   rows: Row[]
   /** Collections, newest added first. */
   collection: Row[]
+  /** Everything by the people followed. */
+  people: Row[]
+  loadingPeople: boolean
+  /** Why some of their papers may be missing. */
+  peopleNote?: string
   labels: string[]
   /** Paper ids, in reading order. */
   reading: string[]
@@ -36,7 +44,7 @@ export interface View {
   signedIn?: number
 }
 
-interface Files { settings: JsonFile<Settings>; data: JsonFile<WeeklyData>; triage: JsonFile<Triage> }
+interface Files { settings: JsonFile<Settings>; data: JsonFile<WeeklyData>; triage: JsonFile<Triage>; people: JsonFile<PeopleData> }
 
 export class Weekly {
   onChange = () => {}
@@ -48,6 +56,7 @@ export class Weekly {
   private again = false
   private errors = new Map<string, string>()
   private abstractsNote?: string
+  private people: People
 
   constructor(private files: Files, private apiKey: Secret<'springerKey'>, readonly library: Library) {
     library.onChange = () => this.onChange()
@@ -56,20 +65,25 @@ export class Weekly {
     if (!saved) files.settings.save(this.settings)   // keeps the first topics' ids
     this.data = { ...emptyData(), ...files.data.load() }
     this.triage = { later: [], dismissed: [], restored: [], ...files.triage.load() }
+    this.people = new People(files.people, () => this.settings)
+    this.people.onChange = () => this.onChange()
   }
 
   view(signedIn?: number): View {
-    const { library } = this
-    const { weekly, collection } = makeRows(this.data, this.settings, this.triage, library)
+    const { library, people } = this
+    const { weekly, collection, people: byPeople } = makeRows(this.data, this.settings, this.triage, library, people)
     return {
       rows: weekly,
       collection,
+      people: byPeople,
+      loadingPeople: people.loading,
+      peopleNote: people.note,
       labels: library.collection.labels,
       reading: library.reading.map((i) => i.id),
       folder: library.folder && { path: library.folder.path, missing: library.missing },
       settings: this.settings,
       issues: ISSUE_JOURNALS.filter((j) => this.settings.enabledJournals.includes(j)).flatMap((j) => this.data.issues[j] ?? []).map(issueLabel),
-      errors: [...this.errors.values()],
+      errors: [...this.errors.values(), ...(people.error ? [people.error] : [])],
       abstractsNote: !this.apiKey.value && this.settings.enabledJournals.includes('nature')
         ? 'Add a free Springer Nature API key in Settings to see Nature’s abstracts.' : this.abstractsNote,
       refreshing: this.refreshing,
@@ -82,16 +96,16 @@ export class Weekly {
   saved = () => Promise.all([...Object.values(this.files).map((f) => f.saved()), this.library.stored()])
 
   paper = (id: string): Paper | undefined =>
-    currentPapers(this.data, this.settings).find((p) => p.id === id) ?? this.triage.later.find((p) => p.id === id)
+    this.current().find((p) => p.id === id) ?? this.triage.later.find((p) => p.id === id)
     ?? this.library.collection.papers.find((p) => p.id === id)
 
   /** Every paper the app knows, Collections first. */
-  known = (): Paper[] => [...this.library.collection.papers, ...this.triage.later, ...currentPapers(this.data, this.settings)]
+  known = (): Paper[] => [...this.library.collection.papers, ...this.triage.later, ...this.current()]
 
   get citationStyle() { return this.settings.defaultCitationStyle }
   get proxyPrefix() { return this.settings.proxyPrefix }
 
-  current = () => currentPapers(this.data, this.settings)
+  current = () => [...currentPapers(this.data, this.settings), ...this.people.papers]
 
   /** Brings in what the Mac app backed up in a folder. */
   bringIn({ settings, triage }: Backup) {
@@ -105,6 +119,8 @@ export class Weekly {
 
   /** force (the Refresh button) checks every journal now; otherwise only what's due by the schedule. */
   async refresh(force: boolean) {
+    // On its own: a first search can take minutes.
+    void this.people.update(force).then(async (found) => { if (found) { await this.loadExtras(); this.save() } })
     if (this.refreshing) { this.again = true; return }
     const { settings, data } = this
     const now = new Date()
@@ -217,7 +233,7 @@ export class Weekly {
   /** Types, subject areas and open abstracts. OpenAlex can lag a few days, so gaps are asked for again. */
   private async loadExtras() {
     const { data } = this
-    const known = [...issuePapers(data, this.settings), ...Object.values(data.topicPapers.pubmed).flat()]
+    const known = [...issuePapers(data, this.settings), ...Object.values(data.topicPapers.pubmed).flat(), ...newPeoplePapers(this.people, this.settings)]
     const missing = known.filter((p) => doiOf(p) && (!data.openAlex[p.id]?.type || !data.openAlex[p.id].fields.length))
     const openAlex = missing.length ? fetchOpenAlex(missing.map(doiOf)).then((found) => {
       for (const p of missing) {
@@ -235,7 +251,7 @@ export class Weekly {
   /** Forgets details and dismissals of papers no longer in any list. */
   private prune() {
     const { data, triage } = this
-    const lists = [...Object.values(data.issues).flatMap((i) => i.papers), ...Object.values(data.topicPapers).flatMap((t) => Object.values(t).flat())]
+    const lists = [...Object.values(data.issues).flatMap((i) => i.papers), ...Object.values(data.topicPapers).flatMap((t) => Object.values(t).flat()), ...this.people.papers]
     const listed = new Set(lists.map((p) => p.id))
     const kept = new Set([...listed, ...triage.later.map((p) => p.id)])
     const keep = <T>(items: Record<string, T>) => Object.fromEntries(Object.entries(items).filter(([id]) => kept.has(id)))
@@ -252,8 +268,17 @@ export class Weekly {
     this.settings = { ...before, ...change }
     this.files.settings.save(this.settings)
     if (change.topics) this.topicsChanged(before)
+    if (change.people) this.people.changed()
     this.onChange()
     void this.refresh(false)   // journals and sources that were just switched on
+  }
+
+  async follow(person: Person) {
+    this.changeSettings({ people: [...this.settings.people, person] })
+    // For an iD typed in by hand: where they work, to show next to the name.
+    if (!person.orcid || person.orcidInstitution) return
+    const [orcidInstitution] = await employersOf(person.orcid).catch(() => [])
+    if (orcidInstitution) this.changeSettings({ people: this.settings.people.map((p) => p.id === person.id ? { ...p, orcidInstitution } : p) })
   }
 
   /** New and edited topics are looked up now rather than on Sunday. */

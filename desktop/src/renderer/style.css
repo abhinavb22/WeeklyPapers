@@ -165,6 +165,8 @@ nav button { width: 100%; display: flex; align-items: center; border: 0; border-
 nav .symbol { flex: none; width: 28px; display: grid; place-items: center; color: var(--color, var(--journal)); }
 nav .symbol .icon { width: 19px; height: 19px; }
 nav .top { height: 32px; margin-top: 13px; padding: 0 10px 0 13px; gap: 4px; font-weight: 600; }
+nav .top:has(small) { height: 41px; }
+nav .top small { font-weight: 400; }
 nav .weekly { position: relative; }
 nav .weekly .top { margin-top: 0; }
 nav .sub { height: 41px; padding: 0 10px 0 25px; gap: 4px; }
@@ -308,7 +310,7 @@ article:is(:hover, :focus-within) .quiet-action, .quiet-action[aria-pressed='tru
 #root .picker[open] { display: flex; flex-direction: column; gap: 8px; }
 .picker input:not([type='checkbox']) { width: 100%; }
 #app .picker h3 { font-size: 13px; }
-[aria-expanded='true']:is(.add-label, #filter-labels, #saveFile) { anchor-name: --picker; }
+[aria-expanded='true']:is(.add-label, #filter-labels, #filter-people, #saveFile) { anchor-name: --picker; }
 #root .popover[open] { position-anchor: --picker; inset: auto; top: anchor(bottom, 120px); left: anchor(left, 240px); position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; gap: 0; width: 300px; margin: 6px 0; padding: 0; border-radius: 12px; box-shadow: 0 8px 30px #0003; }
 .popover::backdrop { background: none; }
 .popover form { display: flex; align-items: center; gap: 6px; margin: 10px; padding: 7px 10px; border-radius: 7px; background: light-dark(#8080801a, #80808033); }
@@ -327,6 +329,15 @@ article:is(:hover, :focus-within) .quiet-action, .quiet-action[aria-pressed='tru
 .popover .choices .quiet { padding: 10px; line-height: 1.4; }
 .popover menu { align-items: center; padding: 7px 10px; }
 .popover menu small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary); font-size: 10.5px; }
+.popover[aria-label='People to show'] { --tint: var(--color); }
+#settings .person { display: flex; align-items: center; gap: 12px; }
+.person > span { flex: 1; min-width: 0; }
+#settings small { display: block; color: var(--secondary); font-size: 11px; line-height: 1.5; }
+#settings .bad { color: light-dark(#c25e00, #ff9230); }
+#filter-people .icon { rotate: 90deg; }
+#add-person menu { margin-top: 10px; }
+#add-person fieldset > p { margin-top: 8px; }
+.fields { display: grid; grid-template-columns: max-content 1fr; align-items: center; gap: 8px 12px; }
 .path { user-select: text; overflow-wrap: anywhere; }
 
 /* Exporting citations */

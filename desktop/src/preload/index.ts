@@ -6,6 +6,8 @@ import type { NoteSaved, PaperChoice, PaperNote } from '../main/notes'
 import type { ReaderView } from '../main/reader'
 import type { View } from '../main/weekly'
 import type { CitationFormat } from '../core/citations'
+import type { Person } from '../core/people'
+import type { OrcidSearch } from '../core/peopleSearch'
 import type { Settings } from '../core/settings'
 
 /** Returns how to stop listening. */
@@ -73,6 +75,8 @@ const api = {
     onView: (show: (view: View) => void) => { ipcRenderer.on('view', (_, view) => show(view)) },
     refresh: (): Promise<void> => ipcRenderer.invoke('weekly:refresh'),
     change: (change: Partial<Settings>): Promise<void> => ipcRenderer.invoke('weekly:settings', change),
+    follow: (person: Person): Promise<void> => ipcRenderer.invoke('people:follow', person),
+    searchOrcid: (person: Person): Promise<OrcidSearch> => ipcRenderer.invoke('people:orcid', person),
     setApiKey: (key: string): Promise<void> => ipcRenderer.invoke('weekly:api-key', key),
     toggleDismissed: (id: string): Promise<void> => ipcRenderer.invoke('weekly:dismiss', id),
     toggleLater: (id: string): Promise<void> => ipcRenderer.invoke('weekly:later', id),

@@ -84,4 +84,4 @@ export class Folder {
 }
 
 const SETTINGS: (keyof Settings)[] = ['enabledJournals', 'topics', 'excludedFields', 'filteredDisplay', 'listTypes', 'pubmedEnabled', 'biorxivEnabled',
-  'medrxivEnabled', 'arxivEnabled', 'pubmedJournalsOff', 'customPubmedJournals', 'typeOverrides', 'updateSchedules', 'titleFont', 'proxyPrefix', 'citationFormat']
+  'medrxivEnabled', 'arxivEnabled', 'pubmedJournalsOff', 'customPubmedJournals', 'people', 'peopleRange', 'peopleChosenJournalsOnly', 'peopleOpenAlex', 'typeOverrides', 'updateSchedules', 'titleFont', 'proxyPrefix', 'citationFormat']
