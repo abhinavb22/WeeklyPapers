@@ -1,5 +1,5 @@
 import type { PdfClient } from '../pdf/client'
-import { caretAt, lineRects, plainText, wordAt } from '../pdf/selection'
+import { caretAt, columnsOf, findText, lineRects, plainText, wordAt } from '../pdf/selection'
 import type { Mark, NewMark, PageSize, PageText, Rect } from '../pdf/types'
 
 const GAP = 12
@@ -10,14 +10,18 @@ const POINT = 96 / 72
 const MAX_PIXELS = 16e6
 const KEEP_PAGES = 4
 
+const COLUMN_MARGIN = 8
+
 interface Caret { page: number; index: number }
+interface Match { page: number; start: number; end: number }
 
 interface PageView {
   size: PageSize
   top: number
   element?: HTMLDivElement
   canvas?: HTMLCanvasElement
-  selection?: SVGSVGElement
+  /** The selection and what Find found. */
+  overlay?: SVGSVGElement
   /** What the canvas shows; undrawn or outdated pages differ from the wanted key. */
   drawn?: string
   text?: PageText
@@ -25,12 +29,20 @@ interface PageView {
 
 export class Viewer {
   zoom = 1
+  /** The page's width, or in column view the column's, follows the window. */
   fitting = true
+  /** Two-column papers are read a column at a time. */
+  columns = false
+  matches: Match[] = []
+  /** The match shown, or -1. */
+  match = -1
   marks: Mark[] = []
   onChange = () => {}
   /** After a selection by mouse ends. */
   onSelected = () => {}
-  onMarkMenu: (mark: Mark) => void = () => {}
+  onContext: (mark?: Mark) => void = () => {}
+  /** A click on a mark. Returns true when it's been dealt with. */
+  onPress: (mark: Mark) => boolean = () => false
 
   private pages: PageView[] = []
   private anchor?: Caret
@@ -40,6 +52,8 @@ export class Viewer {
   private document = 0
   private zoomTimer = 0
   private settled = true
+  private column = 0
+  private searches = 0
 
   constructor(private pdf: PdfClient, private scroller: HTMLElement, private container: HTMLElement) {
     scroller.addEventListener('scroll', () => this.update(), { passive: true })
@@ -49,13 +63,12 @@ export class Viewer {
       const pixels = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 30 : e.deltaY
       this.setZoom(this.zoom * Math.exp(-Math.max(-60, Math.min(60, pixels)) / 250), e.clientX, e.clientY)
     }, { passive: false })
-    new ResizeObserver(() => { if (this.fitting) this.fit(); else this.layout() }).observe(scroller)
+    new ResizeObserver(() => { if (this.fitting) void this.fit(); else this.layout() }).observe(scroller)
     // Not pointerdown: its click count (detail) is always 0.
     container.addEventListener('mousedown', (e) => this.mouseDown(e))
     container.addEventListener('pointermove', (e) => this.showComment(e))
     container.addEventListener('contextmenu', (e) => {
-      const mark = this.markAt(e)
-      if (mark) this.onMarkMenu(mark)
+      if (this.pages.length) this.onContext(this.markAt(e))
     })
   }
 
@@ -68,22 +81,28 @@ export class Viewer {
     return Math.max(0, this.pages.findLastIndex((p) => p.top <= middle))
   }
 
-  async show(sizes: PageSize[]) {
+  async show(sizes: PageSize[], page = 0) {
     this.document++
+    this.matches = []
+    this.match = -1
+    this.column = 0
     this.container.replaceChildren()
     this.pages = sizes.map((size) => ({ size, top: 0 }))
     this.anchor = this.focus = undefined
     this.marks = []
     this.layout()
-    this.fit()
-    this.scroller.scrollTop = 0
+    this.fitPage()
+    this.scroller.scrollTop = Math.max(0, (this.pages[page]?.top ?? 0) - GAP)
+    if (this.columns) await this.fit()
     await this.reloadMarks()
   }
 
   async reloadMarks() {
     const { document } = this
     const marks = await this.pdf.marks()
-    if (document === this.document) this.marks = marks
+    if (document !== this.document) return
+    this.marks = marks
+    this.onChange()
   }
 
   /** Redraws the pages after their marks changed. */
@@ -95,11 +114,37 @@ export class Viewer {
 
   // MARK: Layout and zoom
 
-  fit() {
+  /** Keeps what's at the top where it is. */
+  async fit() {
     if (!this.pages.length) return
     this.fitting = true
+    if (this.columns) await this.fitColumn()
+    else this.fitPage()
+  }
+
+  private fitPage() {
     const widest = Math.max(...this.pages.map((p) => p.size.width))
-    this.applyZoom((this.scroller.clientWidth - 2 * GAP) / (widest * POINT))
+    const { left, top } = this.scroller.getBoundingClientRect()
+    this.applyZoom((this.scroller.clientWidth - 2 * GAP) / (widest * POINT), left, top)
+  }
+
+  private async fitColumn() {
+    const { document } = this
+    const { left, top } = this.scroller.getBoundingClientRect()
+    const index = Math.max(0, this.pages.findLastIndex((p) => p.top <= this.scroller.scrollTop + GAP))
+    const p = this.pages[index]
+    p.text ??= await this.pdf.text(index)
+    if (document !== this.document || !this.columns || !this.fitting) return
+    const columns = columnsOf(p.text, p.size)
+    const column = columns[Math.min(this.column, columns.length - 1)]
+    this.applyZoom(this.scroller.clientWidth / ((column.right - column.left + 2 * COLUMN_MARGIN) * POINT), left, top)
+    this.scroller.scrollLeft = this.leftOf(p) + (column.left - COLUMN_MARGIN) * this.scale
+  }
+
+  setColumns(columns: boolean) {
+    this.columns = columns
+    this.column = 0
+    void this.fit()
   }
 
   setZoom(zoom: number, x?: number, y?: number) {
@@ -126,6 +171,23 @@ export class Viewer {
     this.scroller.scrollTop = this.pages[index].top + inPage * zoom - y
     this.scroller.scrollLeft = fromMiddle * zoom + this.scroller.scrollWidth / 2 - x
     this.update()
+  }
+
+  private leftOf = (p: PageView) => (this.container.offsetWidth - p.size.width * this.scale) / 2
+
+  /** How far down the document a mark is, on screen. */
+  topOf = (mark: Mark) => (this.pages[mark.page]?.top ?? 0) + Math.min(...mark.rects.map((r) => r.top)) * this.scale
+
+  /** Scrolls to a place on a page, unless it's comfortably in view already. */
+  reveal(page: number, rect: Rect) {
+    const { scroller, scale } = this
+    const p = this.pages[page]
+    const top = p.top + rect.top * scale
+    const left = this.leftOf(p) + rect.left * scale
+    if (top < scroller.scrollTop + 40 || p.top + rect.bottom * scale > scroller.scrollTop + scroller.clientHeight - 40) {
+      scroller.scrollTop = top - Math.min(160, scroller.clientHeight / 4)
+    }
+    if (left < scroller.scrollLeft || this.leftOf(p) + rect.right * scale > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = left - 60
   }
 
   private get scale() { return this.zoom * POINT }
@@ -162,7 +224,7 @@ export class Viewer {
       if (near && !p.element) this.create(p, i)
       if (!near && p.element) {
         p.element.remove()
-        p.element = p.canvas = p.selection = p.drawn = undefined
+        p.element = p.canvas = p.overlay = p.drawn = undefined
       }
     })
     if (this.settled) this.drawNext(first, last)
@@ -174,12 +236,12 @@ export class Viewer {
     p.element.className = 'page'
     p.element.dataset.page = String(index)
     p.canvas = document.createElement('canvas')
-    p.selection = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-    p.selection.setAttribute('viewBox', `0 0 ${p.size.width} ${p.size.height}`)
-    p.element.append(p.canvas, p.selection)
+    p.overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    p.overlay.setAttribute('viewBox', `0 0 ${p.size.width} ${p.size.height}`)
+    p.element.append(p.canvas, p.overlay)
     this.place(p)
     this.container.append(p.element)
-    this.paintSelection(index)
+    this.paint(index)
   }
 
   /** Draws one page at a time, visible ones first, so a fast scroll never builds up a queue. */
@@ -211,6 +273,37 @@ export class Viewer {
     const width = Math.round(size.width * scale)
     const height = Math.round(size.height * scale)
     return { width, height, key: `${width}x${height}v${this.version}` }
+  }
+
+  // MARK: Find
+
+  /** Starts at the first match on or after the page being read. Returns false when a newer search took over. */
+  async search(query: string): Promise<boolean> {
+    const search = ++this.searches
+    const { document } = this
+    const matches: Match[] = []
+    if (query.trim()) for (const [page, p] of this.pages.entries()) {
+      p.text ??= await this.pdf.text(page)
+      if (search !== this.searches || document !== this.document) return false
+      for (const [start, end] of findText(p.text, query)) matches.push({ page, start, end })
+    }
+    this.matches = matches
+    const next = matches.findIndex((m) => m.page >= this.currentPage)
+    this.showMatch(matches.length ? Math.max(0, next) : -1)
+    return true
+  }
+
+  stepMatch(by: number) {
+    const { length } = this.matches
+    if (length) this.showMatch((this.match + by + length) % length)
+  }
+
+  private showMatch(index: number) {
+    this.match = index
+    this.paintAll()
+    const m = this.matches[index]
+    const [first] = m ? lineRects(this.pages[m.page].text!, m.start, m.end) : []
+    if (first) this.reveal(m.page, first)
   }
 
   // MARK: Selection
@@ -246,6 +339,8 @@ export class Viewer {
     if (e.button !== 0 || e.ctrlKey || !this.pages.length) return   // Control-click is a right-click on a Mac
     this.scroller.focus({ preventScroll: true })
     e.preventDefault()
+    const pressed = this.markAt(e)
+    if (pressed && this.onPress(pressed)) return
     const { document, scroller } = this
     const clicks = e.detail
     const start = { clientX: e.clientX, clientY: e.clientY }
@@ -261,7 +356,7 @@ export class Viewer {
       this.anchor = anchor
       this.focus = focus
       await this.loadTextBetween()
-      this.paintSelections()
+      this.paintAll()
     }
     const move = (m: PointerEvent) => {
       latest = { clientX: m.clientX, clientY: m.clientY }
@@ -298,7 +393,7 @@ export class Viewer {
       const [from, to] = wordAt(this.pages[anchor.page].text!, anchor.index)
       this.anchor = { page: anchor.page, index: from }
       this.focus = { page: anchor.page, index: to }
-      this.paintSelections()
+      this.paintAll()
     } else {
       return
     }
@@ -345,25 +440,30 @@ export class Viewer {
 
   clearSelection() {
     this.anchor = this.focus = undefined
-    this.paintSelections()
+    this.paintAll()
   }
 
-  private paintSelections() {
-    this.pages.forEach((p, i) => { if (p.element) this.paintSelection(i) })
+  private paintAll() {
+    this.pages.forEach((p, i) => { if (p.element) this.paint(i) })
     this.onChange()
   }
 
-  private paintSelection(index: number) {
-    const selected = this.selectedRange(index)
-    const rects: Rect[] = selected ? lineRects(...selected) : []
-    this.pages[index].selection!.replaceChildren(...rects.map((r) => {
+  private paint(index: number) {
+    const p = this.pages[index]
+    const boxes = (rects: Rect[], name: string) => rects.map((r) => {
       const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+      rect.setAttribute('class', name)
       rect.setAttribute('x', String(r.left))
       rect.setAttribute('y', String(r.top))
       rect.setAttribute('width', String(r.right - r.left))
       rect.setAttribute('height', String(r.bottom - r.top))
       return rect
-    }))
+    })
+    const selected = this.selectedRange(index)
+    p.overlay!.replaceChildren(
+      ...this.matches.flatMap((m, i) => m.page === index ? boxes(lineRects(p.text!, m.start, m.end), i === this.match ? 'match current' : 'match') : []),
+      ...(selected ? boxes(lineRects(...selected), 'selected') : []),
+    )
   }
 }
 

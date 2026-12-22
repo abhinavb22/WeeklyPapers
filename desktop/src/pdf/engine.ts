@@ -1,5 +1,6 @@
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium'
-import type { Mark, MarkKind, NewMark, PageSize, PageText, Rect } from './types'
+import { textIn } from './selection'
+import type { Mark, MarkKind, NewMark, PageSize, PageText, Rect, RGB } from './types'
 
 /** The package leaves the memory views out of its types. */
 type Pdfium = WrappedPdfiumModule & { pdfium: { HEAPU8: Uint8Array<ArrayBuffer>; HEAPF32: Float32Array; HEAPF64: Float64Array } }
@@ -9,6 +10,7 @@ const KINDS: Record<number, MarkKind> = {
   [SUBTYPE.text]: 'note', [SUBTYPE.highlight]: 'highlight', [SUBTYPE.underline]: 'underline',
   [SUBTYPE.squiggly]: 'other', [SUBTYPE.strikeout]: 'other', [SUBTYPE.ink]: 'drawing',
 }
+const HIDDEN_FLAG = 2
 const PRINT_FLAG = 4
 const HIGHLIGHT_OPACITY = 0.55
 const BLEND_NORMAL = 0
@@ -27,6 +29,9 @@ export class PdfEngine {
   private doc = 0
   private file = 0
   private pages = new Map<number, OpenPage>()
+  private pageMarksCache = new Map<number, Mark[]>()
+  /** Removed marks. They're only hidden, so undo brings them back exactly, and are left out when saving. */
+  private removed = new Set<string>()
 
   private p: Pdfium
 
@@ -57,6 +62,8 @@ export class PdfEngine {
   close() {
     for (const o of this.pages.values()) this.closePage(o)
     this.pages.clear()
+    this.pageMarksCache.clear()
+    this.removed.clear()
     if (this.doc) this.p.FPDF_CloseDocument(this.doc)
     if (this.file) this.p.pdfium.wasmExports.free(this.file)
     this.doc = this.file = 0
@@ -98,7 +105,11 @@ export class PdfEngine {
     const result: Mark[] = []
     for (let i = 0; i < count; i++) {
       // Counting needs no page parsing, so papers with few marks load quickly.
-      if (this.p.EPDFPage_GetAnnotCountRaw(this.doc, i) > 0) result.push(...this.pageMarks(i))
+      if (this.p.EPDFPage_GetAnnotCountRaw(this.doc, i) > 0) {
+        let marks = this.pageMarksCache.get(i)
+        if (!marks) this.pageMarksCache.set(i, marks = this.pageMarks(i))
+        result.push(...marks)
+      }
     }
     return result
   }
@@ -108,19 +119,26 @@ export class PdfEngine {
     const marks = new Map<string, Mark>()
     this.eachMarkAnnotation(index, (annot, subtype, group) => {
       const id = `${index}:${group}`
+      if (this.removed.has(id)) return
       let mark = marks.get(id)
-      if (!mark) marks.set(id, mark = { id, page: index, kind: KINDS[subtype], comment: '', rects: [] })
+      if (!mark) marks.set(id, mark = { id, page: index, kind: KINDS[subtype], color: this.getColor(annot), quote: '', comment: '', rects: [] })
       mark.comment ||= this.getString(annot, 'Contents')
       this.scratch(16, (ptr) => {
         this.p.FPDFAnnot_GetRect(annot, ptr)
         mark.rects.push(transform(toDisplay, this.readRect(ptr)))
       })
     })
-    return [...marks.values()]
+    const all = [...marks.values()]
+    const quoted = all.filter((m) => m.kind !== 'note' && m.kind !== 'drawing')
+    if (quoted.length) {
+      const text = this.text(index)
+      for (const m of quoted) m.quote = textIn(text, m.rects)
+    }
+    return all
   }
 
-  /** Adds one annotation per line, named and laid out like the Mac app's (PDFMarkup.add). */
-  addMark(mark: NewMark) {
+  /** Adds one annotation per line, named and laid out like the Mac app's (PDFMarkup.add). Returns its ids: one per page. */
+  addMark(mark: NewMark): string[] {
     const { p } = this
     const group = 'wp-' + crypto.randomUUID().slice(0, 8)
     mark.lines.forEach(({ page: index, rect }, n) => {
@@ -144,11 +162,14 @@ export class PdfEngine {
       if (n === 0 && mark.comment) this.setString(annot, 'Contents', mark.comment)
       p.EPDFAnnot_GenerateAppearanceWithBlend(annot, mark.kind === 'highlight' ? BLEND_MULTIPLY : BLEND_NORMAL)
       p.FPDFPage_CloseAnnot(annot)
+      this.pageMarksCache.delete(index)
     })
+    return [...new Set(mark.lines.map((l) => `${l.page}:${group}`))]
   }
 
   setComment(id: string, comment: string) {
     const [index, group] = splitId(id)
+    this.pageMarksCache.delete(index)
     let first = true
     this.eachMarkAnnotation(index, (annot, _, g) => {
       if (g !== group) return
@@ -157,20 +178,58 @@ export class PdfEngine {
     })
   }
 
-  removeMark(id: string) {
-    const [index, group] = splitId(id)
-    const doomed: number[] = []
-    this.eachMarkAnnotation(index, (_annot, _subtype, g, i) => { if (g === group) doomed.push(i) })
-    const { page } = this.page(index)
-    for (const i of doomed.reverse()) this.p.FPDFPage_RemoveAnnot(page, i)
+  /** Takes marks away or puts them back. */
+  setRemoved(ids: string[], removed: boolean) {
+    for (const id of ids) {
+      const [index, group] = splitId(id)
+      this.pageMarksCache.delete(index)
+      if (removed) this.removed.add(id)
+      else this.removed.delete(id)
+      this.eachMarkAnnotation(index, (annot, _, g) => {
+        if (g !== group) return
+        const flags = this.p.FPDFAnnot_GetFlags(annot)
+        this.p.FPDFAnnot_SetFlags(annot, removed ? flags | HIDDEN_FLAG : flags & ~HIDDEN_FLAG)
+      })
+    }
   }
 
   /** Rewrites the whole file. PDFium's incremental save appends every object it has read, nearly doubling big papers. */
   save(): Uint8Array<ArrayBuffer> {
+    const bytes = this.write(this.doc)
+    return this.removed.size ? this.withoutRemoved(bytes) : bytes
+  }
+
+  /** Deletes the removed marks from a copy, so the open document can still bring them back. */
+  private withoutRemoved(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+    const { p } = this
+    const doomed = new Map<number, number[]>()
+    for (const index of new Set([...this.removed].map((id) => splitId(id)[0]))) {
+      const list: number[] = []
+      this.eachMarkAnnotation(index, (_annot, _subtype, group, i) => { if (this.removed.has(`${index}:${group}`)) list.unshift(i) })
+      doomed.set(index, list)
+    }
+    return this.scratch(bytes.length, (file) => {
+      p.pdfium.HEAPU8.set(bytes, file)
+      const copy = p.FPDF_LoadMemDocument(file, bytes.length, '')
+      if (!copy) throw new Error('The PDF couldn’t be written.')
+      try {
+        for (const [index, list] of doomed) {
+          const page = p.FPDF_LoadPage(copy, index)
+          for (const i of list) p.FPDFPage_RemoveAnnot(page, i)
+          p.FPDF_ClosePage(page)
+        }
+        return this.write(copy)
+      } finally {
+        p.FPDF_CloseDocument(copy)
+      }
+    })
+  }
+
+  private write(doc: number): Uint8Array<ArrayBuffer> {
     const { p } = this
     const writer = p.PDFiumExt_OpenFileWriter()
     try {
-      if (!p.FPDF_SaveAsCopy(this.doc, writer, SAVE_WHOLE)) throw new Error('The PDF couldn’t be written.')
+      if (!p.FPDF_SaveAsCopy(doc, writer, SAVE_WHOLE)) throw new Error('The PDF couldn’t be written.')
       const size = p.PDFiumExt_GetFileWriterSize(writer)
       return this.scratch(size, (ptr) => {
         p.PDFiumExt_GetFileWriterData(writer, ptr, size)
@@ -228,6 +287,14 @@ export class PdfEngine {
   private closePage(o: OpenPage) {
     this.p.FPDFText_ClosePage(o.text)
     this.p.FPDF_ClosePage(o.page)
+  }
+
+  private getColor(annot: number): RGB {
+    return this.scratch(12, (ptr) => {
+      const { p } = this
+      if (!p.EPDFAnnot_GetColor(annot, 0, ptr, ptr + 4, ptr + 8)) return [255, 219, 51]
+      return [0, 4, 8].map((i) => p.pdfium.HEAPU8[ptr + i]) as RGB
+    })
   }
 
   private getString(annot: number, key: string): string {

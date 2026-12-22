@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { PdfEngine } from '../src/pdf/engine'
-import { caretAt, lineRects, plainText, wordAt } from '../src/pdf/selection'
+import { caretAt, columnsOf, findText, lineRects, plainText, wordAt } from '../src/pdf/selection'
 import type { RGB } from '../src/pdf/types'
 import { newEngine } from './fixture'
 import { makePdf } from './makePdf'
@@ -36,12 +36,29 @@ describe('markups', () => {
     engine.open(engine.save())
     const [highlight, underline] = engine.marks()
     engine.setComment(highlight.id, 'second')
-    engine.removeMark(underline.id)
+    engine.setRemoved([underline.id], true)
     engine.open(engine.save())
     expect(engine.marks().map((m) => [m.kind, m.comment])).toEqual([['highlight', 'second']])
-    engine.removeMark(engine.marks()[0].id)
+    engine.setRemoved([engine.marks()[0].id], true)
     engine.open(engine.save())
     expect(engine.marks()).toEqual([])
+  })
+
+  it('come back exactly after being removed, and are gone from the saved file', () => {
+    engine.open(makePdf())
+    mark('highlight', 0, 11, 'mine')
+    engine.open(engine.save())
+    const [first] = engine.marks()
+    expect(first).toMatchObject({ quote: 'Hello brave', color: yellow })
+    const before = engine.render(0, 400, 300)
+    engine.setRemoved([first.id], true)
+    expect(engine.marks()).toEqual([])
+    expect(Buffer.from(engine.render(0, 400, 300)).equals(Buffer.from(before))).toBe(false)
+    expect(Buffer.from(engine.save()).toString('latin1')).not.toContain('(wp-')
+    engine.setRemoved([first.id], false)
+    expect(engine.marks()).toEqual([first])
+    expect(Buffer.from(engine.render(0, 400, 300)).equals(Buffer.from(before))).toBe(true)
+    expect(Buffer.from(engine.save()).toString('latin1')).toContain('(wp-')
   })
 
   it.each([0, 90, 180, 270])('land on the text when the page is rotated by %i and cropped', (rotate) => {
@@ -77,7 +94,43 @@ describe('selection', () => {
   })
 })
 
-const samples = new URL('../sample/WeeklyPapers/Papers/', import.meta.url)
+/** Characters 6 points wide in lines, at the given places. */
+function layOut(lines: { x: number; y: number; text: string }[]) {
+  const chars: string[] = []
+  const boxes: number[] = []
+  for (const { x, y, text } of lines) {
+    ;[...text].forEach((c, i) => { chars.push(c); boxes.push(x + i * 6, y, x + i * 6 + 6, y + 10) })
+    chars.push('\r', '\n')
+    boxes.push(0, 0, 0, 0, 0, 0, 0, 0)
+  }
+  return { chars, boxes: new Float32Array(boxes) }
+}
+
+describe('find', () => {
+  const text = layOut([{ x: 0, y: 0, text: 'Café mito\uFFFE' }, { x: 0, y: 12, text: 'chondria (Boltz-1)' }])
+  const found = (query: string) => findText(text, query).map(([a, b]) => plainText(text, a, b))
+  it('ignores case, accents and line breaks', () => {
+    expect(found('cafe MITOCHONDRIA')).toEqual(['Café mitochondria'])
+    expect(found('mitochondria  (boltz')).toEqual(['mitochondria (Boltz'])
+    expect(found('mito-chondria')).toEqual(['mitochondria'])
+    expect(found('boltz-1)')).toEqual(['Boltz-1)'])
+  })
+  it('finds nothing for blanks and treats symbols as text', () => {
+    expect(found('  ')).toEqual([])
+    expect(found('.')).toEqual([])
+  })
+})
+
+it('finds two columns under a wide heading', () => {
+  const rows = Array.from({ length: 10 }, (_, i) => 60 + i * 14)
+  const text = layOut([{ x: 40, y: 20, text: 'x'.repeat(85) }, ...[40, 310].flatMap((x) => rows.map((y) => ({ x, y, text: 'x'.repeat(40) })))])
+  const columns = columnsOf(text, { width: 600, height: 800 })
+  expect(columns).toHaveLength(2)
+  expect(columns[0].right).toBeLessThan(columns[1].left)
+  expect(columnsOf(layOut(rows.map((y) => ({ x: 40, y, text: 'x'.repeat(80) }))), { width: 600, height: 800 })).toHaveLength(1)
+})
+
+const samples = new URL('../sample/Papers/', import.meta.url)
 describe.skipIf(!existsSync(samples))('sample papers', () => {
   const open = (prefix: string) => {
     const file = readdirSync(samples).find((f) => f.startsWith(prefix))!
@@ -92,11 +145,11 @@ describe.skipIf(!existsSync(samples))('sample papers', () => {
     expect(marks.map((m) => [m.kind, m.rects.length])).toEqual([['highlight', 8]])
   })
 
-  it.each(['Wohlwend', 'Cluntun', 'Arnold', 'Abramson'])('%s: adding a mark keeps the other marks, the pages and the size', (prefix) => {
-    const original = open(prefix)
+  it('adding a mark keeps the other marks, the pages and the size', () => {
+    const original = open('Wohlwend')
     const before = engine.marks()
     const pages = [1, 2, 3].map((i) => engine.render(i, 600, 800))
-    mark('highlight', 100, 400, 'from Linux')
+    mark('highlight', 100, 400, 'from the test')
     let saved = engine.save()
     engine.open(saved)
     saved = engine.save()

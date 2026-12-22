@@ -31,6 +31,14 @@ export class PdfFile {
   }
 }
 
+export const isPdf = (start: Uint8Array) => Buffer.from(start.buffer, start.byteOffset, Math.min(1024, start.length)).includes('%PDF-')
+
+export async function checkPdf(path: string) {
+  const handle = await open(path)
+  const { buffer } = await handle.read(Buffer.alloc(1024), 0, 1024, 0).finally(() => handle.close())
+  if (!isPdf(buffer)) throw new Error('that file isn’t a PDF')
+}
+
 /** Writes a temporary file beside the target and swaps it in. */
 export async function replaceFile(path: string, bytes: Uint8Array) {
   const temporary = join(dirname(path), `.${basename(path)}.tmp`)

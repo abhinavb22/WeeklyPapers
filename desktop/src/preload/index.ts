@@ -1,17 +1,33 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { Command } from '../main/menu'
 import type { OpenedPdf, SaveResult } from '../main/files'
+import type { ReaderView } from '../main/reader'
 import type { View } from '../main/weekly'
 import type { Settings } from '../core/settings'
 
 const api = {
-  open: (): Promise<OpenedPdf | null> => ipcRenderer.invoke('pdf:open'),
-  /** The PDF this window was opened for. */
-  initial: (): Promise<OpenedPdf> => ipcRenderer.invoke('pdf:initial'),
   run: (command: Command): Promise<void> => ipcRenderer.invoke('run', command),
   onCommand: (run: (command: Command) => void) => { ipcRenderer.on('command', (_, command) => run(command)) },
-  save: (bytes: Uint8Array): Promise<SaveResult> => ipcRenderer.invoke('pdf:save', bytes),
-  saveCopy: (bytes: Uint8Array): Promise<SaveResult | null> => ipcRenderer.invoke('pdf:save-copy', bytes),
+  /** A right-click menu at the pointer. Returns the item chosen, if any. */
+  menu: (items: string[]): Promise<number | undefined> => ipcRenderer.invoke('menu', items),
+
+  reader: {
+    view: (): Promise<ReaderView> => ipcRenderer.invoke('reader:view'),
+    onView: (show: (view: ReaderView) => void) => { ipcRenderer.on('reader', (_, view) => show(view)) },
+    read: (): Promise<OpenedPdf> => ipcRenderer.invoke('reader:read'),
+    write: (bytes: Uint8Array): Promise<SaveResult> => ipcRenderer.invoke('reader:write', bytes),
+    /** move: marks made from now on go into the copy. */
+    saveCopy: (bytes: Uint8Array, move: boolean): Promise<SaveResult | null> => ipcRenderer.invoke('reader:save-copy', bytes, move),
+    /** Into Papers/. Marks have to be written first. */
+    save: (): Promise<void> => ipcRenderer.invoke('reader:save'),
+    openInBrowser: (): Promise<void> => ipcRenderer.invoke('reader:browser'),
+    tryAgain: (): Promise<void> => ipcRenderer.invoke('reader:again'),
+    choosePdf: (): Promise<void> => ipcRenderer.invoke('reader:choose'),
+    useSuggested: (): Promise<void> => ipcRenderer.invoke('reader:suggested'),
+    drop: (file: File): Promise<void> => ipcRenderer.invoke('reader:drop', webUtils.getPathForFile(file)),
+    /** Where the sign-in page goes. */
+    place: (area: { x: number; y: number; width: number; height: number }): Promise<void> => ipcRenderer.invoke('reader:place', area),
+  },
 
   weekly: {
     view: (): Promise<View> => ipcRenderer.invoke('weekly:view'),
@@ -32,7 +48,8 @@ const api = {
     moveUnread: (id: string, before?: string): Promise<void> => ipcRenderer.invoke('library:move', id, before),
     /** The right-click menu. */
     menu: (id: string): Promise<void> => ipcRenderer.invoke('weekly:menu', id),
-    /** Its PDF if it's saved, otherwise its page in the user's own browser. */
+    forgetSignIn: (): Promise<void> => ipcRenderer.invoke('weekly:forget-sign-in'),
+    /** In a reader window. */
     open: (id: string): Promise<void> => ipcRenderer.invoke('weekly:open', id),
     openSpringerSite: (): Promise<void> => ipcRenderer.invoke('weekly:springer-site'),
   },

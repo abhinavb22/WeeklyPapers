@@ -1,9 +1,11 @@
 // Drives the built app: node test/app.mjs <marks|close|scroll> <pdf> <output folder>. Changes the PDF.
 // node test/app.mjs weekly [executable] checks the weekly window with saved papers, without the network.
 // node test/app.mjs library [executable] does the same for the folder, Collections, labels and reading list.
+// node test/app.mjs reader [executable] signs in to a pretend library, then finds, marks, undoes and saves.
 // node test/app.mjs smoke [executable] makes its own PDF and can test the packaged app.
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron } from 'playwright'
@@ -11,7 +13,7 @@ import { BACKUP } from './backup.ts'
 import { makePdf } from './makePdf.ts'
 
 const scenario = process.argv[2]
-const smoke = ['smoke', 'weekly', 'library'].includes(scenario)
+const smoke = ['smoke', 'weekly', 'library', 'reader'].includes(scenario)
 const executablePath = smoke ? process.argv[3] : undefined
 const shots = smoke ? mkdtempSync(join(tmpdir(), 'weekly-papers-')) : process.argv[4]
 const pdf = smoke ? join(shots, 'smoke.pdf') : process.argv[3]
@@ -63,7 +65,7 @@ if (scenario === 'marks') {
   const box = await page.locator('.page').first().boundingBox()
   await page.mouse.move(box.x + 0.5 * box.width, box.y + 0.575 * box.height)
   console.log('hover shows:', await page.getAttribute('#pages', 'title'))
-  await page.mouse.click(box.x + 0.5 * box.width, box.y + 0.575 * box.height, { button: 'right' })
+  await page.dblclick('.card')
   await page.waitForSelector('dialog[open]')
   console.log('clicked mark shows:', await page.inputValue('#comment-text'))
   await page.fill('#comment-text', 'Edited on Linux')
@@ -270,7 +272,7 @@ if (scenario === 'library') {
   await page.waitForTimeout(200)
   await app.evaluate(({ BrowserWindow }) => { globalThis.menu.items.find((i) => i.label.startsWith('Save a Downloaded')).click(null, BrowserWindow.getAllWindows()[0]) })
   const pdfs = () => readdirSync(join(folder, 'Papers')).sort()
-  await page.waitForFunction(() => document.querySelector('[data-id="science.a"] h3 button').title === 'Open the PDF')
+  await page.waitForFunction(() => document.querySelector('[data-id="science.a"] h3 button').title === 'Open the saved PDF')
   assert.deepEqual(pdfs(), ['Lovelace_2026_Nature-Methods_Boltz-test.pdf', 'Lovelace_2026_Science_Weekly-paper.pdf'])
   const reader = app.waitForEvent('window')
   await page.click('[data-id="science.a"] h3 button')
@@ -289,4 +291,168 @@ if (scenario === 'library') {
   assert.deepEqual(readFileSync(join(folder, '.weeklypapers', 'backup.plist')), BACKUP)
   assert.equal(existsSync(join(folder, 'Collections')), false)
   console.log('chose a folder, brought in its Collections, labelled, read, saved and removed a paper')
+}
+if (scenario === 'reader') {
+  const profile = join(shots, 'profile'), folder = join(shots, 'Folder'), downloads = join(shots, 'Downloads')
+  for (const d of [profile, join(folder, 'Papers'), downloads]) mkdirSync(d, { recursive: true })
+  // A library that asks for a sign-in, then gives the PDF. Its cookie would be forgotten by a browser that quits.
+  const server = createServer((request, response) => {
+    const signedIn = request.headers.cookie?.includes('school=secret-session')
+    if (request.url === '/enter') response.writeHead(302, { 'Set-Cookie': 'school=secret-session; Path=/; HttpOnly', Location: '/login?url=x' }).end()
+    else if (signedIn) response.writeHead(200, { 'Content-Type': 'application/pdf' }).end(makePdf(undefined, 3))
+    else response.writeHead(200, { 'Content-Type': 'text/html' }).end('<a href="/enter">Sign in</a>')
+  })
+  await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+  const now = Date.now()
+  const paper = (id, journal, title, extra = {}) => ({ id, journal, title, authors: ['Ada Lovelace'], date: '2026-01-02', isOpenAccess: false, pmid: id, ...extra })
+  writeFileSync(join(profile, 'folder.json'), JSON.stringify({ path: folder }))
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({
+    enabledJournals: ['science', 'naturephysics'], topics: [], pubmedEnabled: false, biorxivEnabled: false, medrxivEnabled: false, arxivEnabled: false,
+    proxyPrefix: `http://127.0.0.1:${server.address().port}/login?url=`,
+  }))
+  const issue = (journal, papers) => ({ journal, volume: '1', number: '2', dateText: '1 January 2026', papers })
+  writeFileSync(join(profile, 'weekly.json'), JSON.stringify({
+    issues: { science: issue('science', [paper('science.abc1234', 'science', 'Browser paper', { feedType: 'Report' })]),
+      naturephysics: issue('naturephysics', ['one', 'two', 'three'].map((n) => paper(`s41567-${n}`, 'naturephysics', `Library ${n}`, { crossrefAbstract: 'x' }))) },
+    log: { fetched: { science: now, naturephysics: now, pubmed: now, biorxiv: now, medrxiv: now, arxiv: now }, attempted: {} },
+  }))
+  const open = async () => {
+    const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--use-mock-keychain', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${profile}`] })
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(8000)
+    await page.waitForSelector('article')
+    await app.evaluate(({ app: a, shell }, path) => {
+      a.setPath('downloads', path)
+      shell.openExternal = async (url) => { globalThis.opened = url }
+    }, downloads)
+    return { app, page }
+  }
+  const read = async ({ app, page }, id) => {
+    const next = app.waitForEvent('window')
+    await page.click(`[data-id="${id}"] h3 button`)
+    const reader = await next
+    reader.setDefaultTimeout(8000)
+    reader.on('pageerror', (e) => { throw e })
+    return reader
+  }
+  const drawn = (reader) => reader.waitForFunction(() => [...document.querySelectorAll('canvas')].some((c) => c.width !== 300))
+  const text = (reader, selector, wanted) => reader.waitForFunction(([s, w]) => document.querySelector(s)?.textContent === w, [selector, wanted])
+  /** The way a user does. */
+  const close = async ({ app }, reader) => {
+    const closed = reader.waitForEvent('close')
+    const title = await reader.title()
+    await app.evaluate(({ BrowserWindow }, name) => { BrowserWindow.getAllWindows().find((w) => w.getTitle() === name).close() }, title)
+    await closed
+  }
+  const quit = async ({ app }) => {
+    const exited = new Promise((resolve) => { app.process().once('exit', resolve) })
+    await app.evaluate(({ BrowserWindow }) => { setTimeout(() => { for (const w of BrowserWindow.getAllWindows()) w.close() }) })
+    await exited
+  }
+
+  let running = await open()
+  let reader = await read(running, 's41567-one')
+  await reader.waitForSelector('#site')
+  const site = (script) => running.app.evaluate(({ webContents }, js) => webContents.getAllWebContents().find((c) => c.getURL().includes('127.0.0.1'))?.executeJavaScript(js), script)
+  for (let i = 0; await site('document.links.length').catch(() => 0) !== 1; i++) { assert(i < 40, 'the sign-in page didn’t load'); await reader.waitForTimeout(200) }
+  // The page is a view of its own, over the space left for it.
+  const placed = await running.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().flatMap((w) => w.contentView.children).find((v) => v.webContents?.getURL().includes('127.0.0.1')).getBounds())
+  const space = await reader.locator('#site').boundingBox()
+  assert.deepEqual(placed, { x: Math.round(space.x), y: Math.round(space.y), width: Math.round(space.width), height: Math.round(space.height) })
+  // Closing the window takes the page with it.
+  await close(running, reader)
+  const pages = () => running.app.evaluate(({ webContents }) => webContents.getAllWebContents().filter((c) => c.getURL().includes('127.0.0.1')).length)
+  for (let i = 0; await pages(); i++) { assert(i < 40, 'the sign-in page is still there'); await running.page.waitForTimeout(100) }
+  reader = await read(running, 's41567-one')
+  for (let i = 0; await site('document.links.length').catch(() => 0) !== 1; i++) { assert(i < 40, 'the sign-in page didn’t load'); await reader.waitForTimeout(200) }
+  await site('document.links[0].click()')
+  await drawn(reader)
+  await text(reader, '#page', 'Page 1 of 3')
+
+  await reader.click('#find')
+  await reader.fill('#find-bar input', 'BRÀVE world second')
+  await text(reader, '#found', '1 of 3')
+  await reader.keyboard.press('Enter')
+  await text(reader, '#found', '2 of 3')
+  await reader.keyboard.press('Shift+Enter')
+  await text(reader, '#found', '1 of 3')
+  await reader.screenshot({ path: `${shots}/found.png` })
+  await reader.keyboard.press('Escape')
+  await reader.waitForSelector('#find-bar', { state: 'detached' })
+
+  // Highlight, comment on another line, erase the highlight, undo that, then undo and redo the comment.
+  const marks = (n) => text(reader, '#marks', `Marks (${n})`)
+  await drag(reader, 0.1, 0.31, 0.6, 0.31)
+  await reader.click('#highlight')
+  await marks(1)
+  await drag(reader, 0.1, 0.44, 0.6, 0.44)
+  await reader.click('#comment')
+  await reader.fill('#comment-text', 'Check this')
+  await reader.click('dialog button[value=ok]')
+  await marks(2)
+  assert.equal(await reader.textContent('.card p'), 'Check this')
+  assert.equal(await reader.textContent('.card q'), 'Second line here')
+  await reader.click('#erase')
+  const box = await reader.locator('.page').first().boundingBox()
+  await reader.mouse.click(box.x + 0.2 * box.width, box.y + 0.31 * box.height)
+  await marks(1)
+  await reader.keyboard.press('Escape')
+  await reader.click('#undo')
+  await marks(2)
+  await reader.click('#undo')
+  await marks(1)
+  await reader.click('#redo')
+  await marks(2)
+  await reader.click('[role=tab]:has-text("All Marks")')
+  assert.equal(await reader.locator('#mark-list li').count(), 2)
+  await reader.screenshot({ path: `${shots}/marks.png` })
+  await reader.click('#columns')
+  await reader.waitForTimeout(300)
+  await reader.screenshot({ path: `${shots}/column.png` })
+  await reader.click('#columns')
+
+  await reader.click('#saveFile')
+  await text(reader, '#saveFile', 'Saved')
+  const [saved] = readdirSync(join(folder, 'Papers'))
+  assert.equal(saved, 'Lovelace_2026_Nat-Phys_Library-one.pdf')
+  const inFile = () => readFileSync(join(folder, 'Papers', saved), 'latin1').match(/\(wp-[0-9a-f]{8}-0\)/g)?.length
+  assert.equal(inFile(), 2)
+  // The next change goes into the saved copy, and the last page is remembered.
+  await reader.click('#undo')
+  await reader.evaluate(() => { const s = document.querySelector('#scroller'); s.scrollTop = s.scrollHeight })
+  await text(reader, '#page', 'Page 3 of 3')
+  await close(running, reader)
+  assert.equal(inFile(), 1)
+
+  // Signed in now, so the next one comes straight away.
+  reader = await read(running, 's41567-two')
+  await drawn(reader)
+  await close(running, reader)
+
+  // Science opens in the user's browser, and the PDF is picked up from Downloads.
+  writeFileSync(join(downloads, 'science.abc1234-old.pdf'), makePdf())
+  utimesSync(join(downloads, 'science.abc1234-old.pdf'), new Date(0), new Date(0))
+  reader = await read(running, 'science.abc1234')
+  await reader.waitForSelector('text=Opened in your browser')
+  assert.match(await running.app.evaluate(() => globalThis.opened), /science\.org%?.*science\.abc1234/)
+  writeFileSync(join(downloads, 'something else.pdf'), makePdf())
+  await reader.waitForSelector('button:has-text("something else.pdf")')
+  await reader.screenshot({ path: `${shots}/browser.png` })
+  writeFileSync(join(downloads, 'science.abc1234.pdf'), makePdf())
+  await drawn(reader)
+  assert.equal(readdirSync(downloads).length, 3)
+  await quit(running)
+  assert.doesNotMatch(readFileSync(join(profile, 'sign-in.json'), 'utf8'), /secret-session/)
+
+  // The sign-in and the page are still there after a restart, except on Linux without a keyring.
+  running = await open()
+  reader = await read(running, 's41567-one')
+  await text(reader, '#page', 'Page 3 of 3')
+  await close(running, reader)
+  reader = await read(running, 's41567-three')
+  if (process.platform === 'linux') await reader.waitForSelector('#site, canvas')
+  else await drawn(reader)
+  await quit(running)
+  server.close()
+  console.log(`signed in, found, marked, undid, saved, picked up a download and remembered (${shots})`)
 }

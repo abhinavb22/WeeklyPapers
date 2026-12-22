@@ -13,7 +13,8 @@
     "test": "vitest run",
     "lint": "oxlint --deny-warnings src test",
     "package": "npm run build && electron-builder --publish never",
-    "test:app": "node test/app.mjs smoke && node test/app.mjs weekly && node test/app.mjs library"
+    "package:local": "npm run build && electron-builder --publish never -c.productName=WeeklyPapers-electron -c.directories.output=dist/local",
+    "test:app": "node test/app.mjs smoke && node test/app.mjs weekly && node test/app.mjs library && node test/app.mjs reader"
   },
   "devDependencies": {
     "@embedpdf/pdfium": "^2.15.1",

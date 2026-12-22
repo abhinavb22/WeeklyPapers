@@ -13,7 +13,7 @@ import {
 } from '../core/weekly'
 import type { Backup } from './folder'
 import type { Library } from './library'
-import type { ApiKey } from './secrets'
+import type { Secret } from './secrets'
 import type { JsonFile } from './store'
 
 export interface View {
@@ -32,6 +32,8 @@ export interface View {
   refreshing: boolean
   lastRefresh?: number
   apiKey: { set: boolean; temporary: boolean }
+  /** When the library sign-in was last saved. */
+  signedIn?: number
 }
 
 interface Files { settings: JsonFile<Settings>; data: JsonFile<WeeklyData>; triage: JsonFile<Triage> }
@@ -47,7 +49,7 @@ export class Weekly {
   private errors = new Map<string, string>()
   private abstractsNote?: string
 
-  constructor(private files: Files, private apiKey: ApiKey, readonly library: Library) {
+  constructor(private files: Files, private apiKey: Secret<'springerKey'>, readonly library: Library) {
     library.onChange = () => this.onChange()
     const saved = files.settings.load()
     this.settings = { ...defaultSettings(), ...saved }
@@ -56,7 +58,7 @@ export class Weekly {
     this.triage = { later: [], dismissed: [], restored: [], ...files.triage.load() }
   }
 
-  view(): View {
+  view(signedIn?: number): View {
     const { library } = this
     const { weekly, collection } = makeRows(this.data, this.settings, this.triage, library)
     return {
@@ -73,6 +75,7 @@ export class Weekly {
       refreshing: this.refreshing,
       lastRefresh: this.data.lastRefresh,
       apiKey: { set: this.apiKey.value !== '', temporary: this.apiKey.temporary },
+      signedIn,
     }
   }
 
@@ -81,6 +84,8 @@ export class Weekly {
   paper = (id: string): Paper | undefined =>
     currentPapers(this.data, this.settings).find((p) => p.id === id) ?? this.triage.later.find((p) => p.id === id)
     ?? this.library.collection.papers.find((p) => p.id === id)
+
+  get proxyPrefix() { return this.settings.proxyPrefix }
 
   current = () => currentPapers(this.data, this.settings)
 

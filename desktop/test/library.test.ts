@@ -104,7 +104,7 @@ describe('the folder', () => {
     const backup = (await new Folder(path).backup())!
     expect(backup.collection.papers[0].title).toBe('Boltz test – α')
     expect(backup.collection.removing).toEqual({})
-    expect(backup.settings).toEqual({ filteredDisplay: 'hide', arxivEnabled: false, topics: [{ id: 'T9', name: 'Folding', keywords: 'fold*' }] })
+    expect(backup.settings).toEqual({ proxyPrefix: 'é', filteredDisplay: 'hide', arxivEnabled: false, topics: [{ id: 'T9', name: 'Folding', keywords: 'fold*' }] })
     expect(readPlist(BACKUP)).toMatchObject({ savedAt: new Date('2026-12-21T00:00:00Z'), groupDefaults: { n: 30, big: -5, x: 1.5 }, defaults: { proxyPrefix: 'é' } })
   })
 

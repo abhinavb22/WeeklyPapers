@@ -11,20 +11,57 @@
 * { box-sizing: border-box; }
 body { margin: 0; font: 13px system-ui, sans-serif; color: var(--title); }
 #root { height: 100vh; display: flex; flex-direction: column; }
-header, #error { user-select: none; display: flex; align-items: center; gap: 6px; padding: 8px; background: var(--surface); border-bottom: 1px solid var(--divider); }
-#error { background: #b3261e; color: #fff; }
-#error span { flex: 1; }
+header, .banner, #find-bar { user-select: none; display: flex; align-items: center; gap: 6px; padding: 8px; background: var(--surface); border-bottom: 1px solid var(--divider); }
+header { flex-wrap: wrap; }
+.banner { gap: 10px; background: light-dark(#fdf0d8, #3a2f1a); }
+.banner.bad { background: #b3261e; color: #fff; }
+.banner span { flex: 1; }
+.quiet { color: var(--authors); }
 .gap { width: 10px; }
 .spring { flex: 1; }
 output { white-space: nowrap; color: var(--abstract); }
 button[aria-pressed='true'] { background: var(--accent); color: #fff; }
-#scroller { flex: 1; overflow: auto; background: var(--desk); outline: none; position: relative; }
+#reading { flex: 1; min-height: 0; display: flex; }
+#scroller { flex: 1; min-width: 0; overflow: auto; background: var(--desk); outline: none; position: relative; }
 #pages { position: relative; margin: 0 auto; }
-#empty { position: absolute; inset: 40% 0 auto; text-align: center; margin: 0; }
+#scroller[hidden] { display: none; }
+#scroller[data-tool='erase'] .page { cursor: crosshair; }
+#find-bar input { width: 280px; }
+#found { min-width: 80px; font-variant-numeric: tabular-nums; }
 .page { position: absolute; background: #fff; box-shadow: 0 1px 4px #0005; cursor: text; user-select: none; }
 .page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .page svg { position: absolute; inset: 0; width: 100%; height: 100%; mix-blend-mode: multiply; pointer-events: none; }
-.page rect { fill: #a8c7fa; }
+.page .selected { fill: #a8c7fa; }
+.page .match { fill: #ffe58a; }
+.page .match.current { fill: #ffa94d; }
+
+#arriving { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px; text-align: center; background: var(--surface); }
+#arriving :is(h2, p) { margin: 0; max-width: 460px; line-height: 1.45; }
+#arriving .main { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; }
+#sign-in { flex: 1; display: flex; flex-direction: column; }
+#site { flex: 1; }
+
+#marks-pane { flex: none; position: relative; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--divider); }
+.divider { position: absolute; z-index: 1; inset: 0 auto 0 -4px; width: 8px; cursor: col-resize; touch-action: none; }
+.divider:focus-visible { background: var(--accent); outline: none; }
+#marks-pane > .quiet, #margin > .quiet { margin: 40px 16px; text-align: center; line-height: 1.45; }
+#margin { flex: 1; position: relative; overflow: hidden; }
+.card { display: block; position: absolute; left: 10px; right: 10px; padding: 8px 8px 8px 10px; border: 1px solid var(--divider); border-left: 4px solid var(--mark); border-radius: 6px; background: light-dark(#fff, #22262f); }
+.card p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; }
+.card q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 4px; color: var(--authors); font-size: 11px; }
+.card-actions { display: none; gap: 10px; margin-top: 4px; }
+.card:is(:hover, :focus-within) { z-index: 1; border-color: var(--mark); }
+.card:is(:hover, :focus-within) .card-actions { display: flex; }
+.card-actions button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 11px; }
+#mark-list { flex: 1; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+#mark-list li { display: flex; margin: 8px; border-left: 4px solid var(--mark); border-radius: 2px; }
+#mark-list button { border: 0; background: none; color: inherit; font: inherit; border-radius: 4px; }
+#mark-list button:hover { background: var(--hover); }
+.go { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 4px 8px; text-align: left; line-height: 1.4; }
+.go small { color: var(--authors); font-weight: 600; }
+.go .quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.go .comment { color: var(--accent); white-space: pre-wrap; overflow-wrap: anywhere; }
+.more { align-self: flex-start; }
 dialog { width: 380px; border: 1px solid var(--divider); border-radius: 8px; }
 textarea { width: 100%; margin: 6px 0; font: inherit; }
 menu { display: flex; gap: 6px; padding: 0; margin: 0; }
@@ -59,7 +96,6 @@ menu { display: flex; gap: 6px; padding: 0; margin: 0; }
 #app button:disabled { opacity: 0.5; }
 #app .link { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
 #app .link:hover { text-decoration: underline; }
-.quiet { color: var(--authors); }
 
 nav { width: 210px; flex: none; display: flex; flex-direction: column; gap: 1px; padding: 12px 8px; overflow-y: auto; background: var(--hover); border-right: 1px solid var(--divider); user-select: none; }
 nav h2 { font-size: 11px; color: var(--authors); padding: 0 8px 4px; }

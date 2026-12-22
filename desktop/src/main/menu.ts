@@ -1,6 +1,7 @@
 import { Menu, type MenuItemConstructorOptions } from 'electron'
 
-export type Command = 'open' | 'saveCopy' | 'highlight' | 'underline' | 'comment' | 'zoomIn' | 'zoomOut' | 'fit'
+export type Command = 'open' | 'saveCopy' | 'highlight' | 'underline' | 'comment' | 'erase' | 'undo' | 'redo' | 'zoomIn' | 'zoomOut' | 'fit' | 'columns' | 'marks'
+  | 'saveFile' | 'findNext' | 'findPrevious'
   | 'folder' | 'weekly' | 'refresh' | 'find' | 'settings'
 
 const mac = process.platform === 'darwin'
@@ -22,6 +23,7 @@ export function createMenu(run: (command: Command) => void): Menu {
     { label: '&File', submenu: [
       item('&Open PDF…', 'CmdOrCtrl+O', 'open'),
       item('Choose &Folder…', '', 'folder'),
+      item('&Save File to Papers', 'CmdOrCtrl+S', 'saveFile'),
       item('Save a &Copy…', 'CmdOrCtrl+Shift+S', 'saveCopy'),
       { type: 'separator' },
       item('&Refresh Papers', 'CmdOrCtrl+R', 'refresh', true),
@@ -30,20 +32,25 @@ export function createMenu(run: (command: Command) => void): Menu {
       { role: mac ? 'close' : 'quit' },
     ] },
     { label: '&Edit', submenu: [
-      { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+      item('&Undo', 'CmdOrCtrl+Z', 'undo'), item('&Redo', mac ? 'Cmd+Shift+Z' : 'Ctrl+Y', 'redo'), { type: 'separator' },
       { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
       { type: 'separator' },
       item('&Find', 'CmdOrCtrl+F', 'find', true),
+      item('Find &Next', 'CmdOrCtrl+G', 'findNext', true),
+      item('Find &Previous', 'CmdOrCtrl+Shift+G', 'findPrevious', true),
     ] },
     { label: '&Markup', submenu: [
       item('&Highlight', `${markup}+H`, 'highlight'),
       item('&Underline', `${markup}+U`, 'underline'),
       item('&Comment…', `${markup}+M`, 'comment'),
+      item('&Erase', `${markup}+E`, 'erase'),
     ] },
     { label: '&View', submenu: [
       item('Zoom &In', 'CmdOrCtrl+=', 'zoomIn'),
       item('Zoom &Out', 'CmdOrCtrl+-', 'zoomOut'),
-      item('&Fit Width', 'CmdOrCtrl+0', 'fit'),
+      item('&Fit', 'CmdOrCtrl+0', 'fit'),
+      item('Co&lumn View', '', 'columns'),
+      item('Comments and &Marks', '', 'marks'),
       { type: 'separator' },
       { role: 'togglefullscreen' },
       { role: 'toggleDevTools' },

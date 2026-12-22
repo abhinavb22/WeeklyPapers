@@ -1,14 +1,17 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, powerMonitor, protocol, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
-import { join } from 'node:path'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, powerMonitor, protocol, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setFetch } from '../core/http'
 import { articleURL, CONTENT_TYPES, TYPE_TITLES, type Paper } from '../core/papers'
 import type { Settings } from '../core/settings'
 import { Folder } from './folder'
-import { PdfFile, replaceFile, type OpenedPdf } from './files'
+import { Fetched } from './fetched'
+import { replaceFile } from './files'
 import { createMenu, type Command } from './menu'
 import { Library } from './library'
-import { ApiKey } from './secrets'
+import { Publishers } from './publishers'
+import { Reader } from './reader'
+import { Secret } from './secrets'
 import { JsonFile } from './store'
 import { Weekly } from './weekly'
 
@@ -20,8 +23,9 @@ const rendererFolder = join(import.meta.dirname, '../renderer')
 let main: BrowserWindow | undefined
 let weekly: Weekly
 let library: Library
-/** The PDF each reader window shows. */
-const readers = new Map<WebContents, PdfFile>()
+let fetched: Fetched
+let publishers: Publishers
+const readers = new Map<WebContents, Reader>()
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
@@ -52,11 +56,17 @@ function showMain() {
   main.on('closed', () => { main = undefined })
 }
 
-function openReader(path: string) {
-  const already = [...readers].find(([, file]) => file.path === path)?.[0]
-  if (already) return BrowserWindow.fromWebContents(already)?.focus()
-  const { webContents } = openWindow('?reader', 1100)
-  readers.set(webContents, new PdfFile(path))
+/** For a paper, or for any PDF. */
+function openReader(what: { paper: Paper } | { path: string }) {
+  const already = [...readers.values()].find((r) => 'path' in what ? r.file?.path === what.path : r.paper?.id === (library.copyOf(what.paper) ?? what.paper).id)
+  if (already) {
+    if (already.window.isMinimized()) already.window.restore()
+    return already.window.focus()
+  }
+  const window = openWindow('?reader', 1200)
+  const { webContents } = window
+  const sources = { library, fetched, publishers, proxyPrefix: () => weekly.proxyPrefix }
+  readers.set(webContents, 'path' in what ? new Reader(window, sources, undefined, what.path) : new Reader(window, sources, what.paper))
   webContents.on('destroyed', () => readers.delete(webContents))
 }
 
@@ -78,11 +88,12 @@ async function run(command: Command) {
     if (opening) main!.webContents.once('did-finish-load', () => main?.webContents.send('command', command))
     else main!.webContents.send('command', command)
   }
-  else if (window && readers.has(window.webContents)) window.webContents.send('command', command)
   else if (command === 'open') {
     const path = await choosePdf(window)
-    if (path) openReader(path)
+    if (path) openReader({ path })
   }
+  else if (window && readers.has(window.webContents)) window.webContents.send('command', command)
+  else if (command === 'undo' || command === 'redo') window?.webContents[command]()
   else if (command === 'find') window?.webContents.send('command', command)
   else if (window && command in ZOOM) window.webContents.zoomLevel = command === 'fit' ? 0 : window.webContents.zoomLevel + ZOOM[command as keyof typeof ZOOM]
 }
@@ -92,45 +103,64 @@ const ZOOM = { zoomIn: 0.5, zoomOut: -0.5, fit: 0 }
 
 // MARK: Reader
 
-async function openFile(reader: WebContents, path: string): Promise<OpenedPdf> {
-  const next = new PdfFile(path)
-  const opened = await next.read()
-  readers.set(reader, next)
-  return opened
-}
-
 const windowOf = (event: IpcMainInvokeEvent) => BrowserWindow.fromWebContents(event.sender)!
+const readerOf = (event: IpcMainInvokeEvent) => readers.get(event.sender)!
 
-ipcMain.handle('pdf:initial', (event) => openFile(event.sender, readers.get(event.sender)!.path))
+ipcMain.handle('menu', (event, items: string[]) => new Promise<number | undefined>((resolve) => {
+  const menu = Menu.buildFromTemplate(items.map((label, i): MenuItemConstructorOptions => ({ label, click: () => resolve(i) })))
+  // Closing may be reported before the click.
+  menu.popup({ window: windowOf(event), callback: () => setTimeout(resolve, 200) })
+}))
 
-ipcMain.handle('pdf:open', async (event) => {
-  const path = await choosePdf(windowOf(event))
-  return path ? openFile(event.sender, path) : null
-})
+ipcMain.handle('reader:view', (event) => readerOf(event).view())
+ipcMain.handle('reader:read', (event) => readerOf(event).file!.read())
+ipcMain.handle('reader:write', (event, bytes: Uint8Array) => readerOf(event).file!.write(bytes))
+ipcMain.handle('reader:browser', (event) => readerOf(event).openAgain())
+ipcMain.handle('reader:again', (event) => readerOf(event).start())
+ipcMain.handle('reader:suggested', (event) => readerOf(event).useSuggested())
+ipcMain.handle('reader:place', (event, area: Electron.Rectangle) => readerOf(event).place(area))
 
-ipcMain.handle('pdf:save', (event, bytes: Uint8Array) => readers.get(event.sender)!.write(bytes))
-
-ipcMain.handle('pdf:save-copy', async (event, bytes: Uint8Array) => {
-  const { filePath } = await dialog.showSaveDialog(windowOf(event), { defaultPath: readers.get(event.sender)!.path, filters: PDF_FILTER })
+ipcMain.handle('reader:save-copy', async (event, bytes: Uint8Array, move: boolean) => {
+  const reader = readerOf(event)
+  const { filePath } = await dialog.showSaveDialog(windowOf(event), { defaultPath: join(app.getPath('documents'), basename(reader.file!.path)), filters: PDF_FILTER })
   if (!filePath) return null
   try {
     await replaceFile(filePath, bytes)
-    return { ok: true, name: (await openFile(event.sender, filePath)).name }
+    if (move) await reader.moveTo(filePath)
+    return { ok: true, name: basename(filePath) }
   } catch (e) {
     return { ok: false, error: `Couldn’t save the copy: ${(e as Error).message}` }
   }
 })
 
+ipcMain.handle('reader:save', async (event) => {
+  if (!library.folder && !await chooseFolder(windowOf(event))) return
+  await attempt(windowOf(event), 'Couldn’t save the PDF', () => readerOf(event).save())
+})
+
+ipcMain.handle('reader:choose', async (event) => {
+  const path = await choosePdf(windowOf(event))
+  if (path) await readerOf(event).use(path)
+})
+
+/** For the paper that's waiting for its PDF; otherwise it's just another PDF to read. */
+ipcMain.handle('reader:drop', async (event, path: string) => {
+  const reader = readerOf(event)
+  if (reader.paper && !reader.file) await reader.use(path)
+  else if (path.toLowerCase().endsWith('.pdf')) openReader({ path })
+})
+
 // MARK: Weekly
 
-ipcMain.handle('weekly:view', () => weekly.view())
+ipcMain.handle('weekly:view', () => weekly.view(publishers.savedAt))
 ipcMain.handle('weekly:refresh', () => weekly.refresh(true))
 ipcMain.handle('weekly:settings', (_, change: Partial<Settings>) => weekly.changeSettings(change))
 ipcMain.handle('weekly:api-key', (_, key: string) => weekly.setApiKey(key))
 ipcMain.handle('weekly:dismiss', (_, id: string) => weekly.toggleDismissed(id))
 ipcMain.handle('weekly:later', (_, id: string) => weekly.toggleLater(id))
 ipcMain.handle('weekly:restore', (_, id: string) => weekly.restore(id))
-ipcMain.handle('weekly:open', (_, id: string) => openPaper(weekly.paper(id)))
+ipcMain.handle('weekly:open', (_, id: string) => { const paper = weekly.paper(id); if (paper) openReader({ paper }) })
+ipcMain.handle('weekly:forget-sign-in', () => publishers.forget())
 ipcMain.handle('weekly:menu', (event, id: string) => {
   const paper = weekly.paper(id)
   if (paper) paperMenu(paper, windowOf(event)).popup({ window: windowOf(event) })
@@ -204,12 +234,6 @@ async function savePdf(paper: Paper, window?: BrowserWindow) {
   if (source) await attempt(window, 'Couldn’t save the PDF', () => library.savePdf(paper, source))
 }
 
-function openPaper(paper?: Paper) {
-  const copy = paper && (library.copyOf(paper) ?? paper)
-  if (copy && library.isSaved(copy)) return openReader(library.folder!.file(copy))
-  return openPage(paper)
-}
-
 function openPage(paper?: Paper) {
   const url = paper && articleURL(paper)
   if (url && /^https?:/.test(url)) return shell.openExternal(url)
@@ -223,7 +247,7 @@ function paperMenu(paper: Paper, window: BrowserWindow): Menu {
     label: TYPE_TITLES[type].title, type: 'radio' as const, checked: type === current, click: () => weekly.reassign(paper, type),
   }))
   return Menu.buildFromTemplate([
-    ...(saved ? [{ label: 'Open PDF', click: () => void openPaper(paper) }] : []),
+    { label: 'Open PDF', click: () => openReader({ paper }) },
     { label: 'Open in Browser', click: () => void openPage(paper) },
     { label: 'Copy Link', click: () => clipboard.writeText(articleURL(paper)) },
     { type: 'separator' },
@@ -241,13 +265,17 @@ function paperMenu(paper: Paper, window: BrowserWindow): Menu {
   ])
 }
 
-/** Changes often come in bursts, so the window is told at most once every 50 ms. */
+/** Changes often come in bursts, so the windows are told at most once every 50 ms. */
 function sendChanges() {
   let waiting = false
-  weekly.onChange = () => {
+  weekly.onChange = publishers.onChange = () => {
     if (waiting) return
     waiting = true
-    setTimeout(() => { waiting = false; main?.webContents.send('view', weekly.view()) }, 50)
+    setTimeout(() => {
+      waiting = false
+      main?.webContents.send('view', weekly.view(publishers.savedAt))
+      for (const reader of readers.values()) reader.changed()
+    }, 50)
   }
 }
 
@@ -266,15 +294,20 @@ function start() {
 
   const stored = <T extends object>(name: string) => new JsonFile<T>(join(app.getPath('userData'), name))
   library = new Library({ folder: stored('folder.json'), collection: stored('collection.json'), reading: stored('reading-list.json') }, (path) => shell.trashItem(path))
-  weekly = new Weekly({ settings: stored('settings.json'), data: stored('weekly.json'), triage: stored('triage.json') }, new ApiKey(stored('keys.json')), library)
+  weekly = new Weekly({ settings: stored('settings.json'), data: stored('weekly.json'), triage: stored('triage.json') }, new Secret(stored('keys.json'), 'springerKey'), library)
+  fetched = new Fetched(join(app.getPath('userData'), 'Fetched PDFs'))
+  publishers = new Publishers(new Secret(stored('sign-in.json'), 'cookies'))
   sendChanges()
 
   Menu.setApplicationMenu(createMenu((command) => void run(command)))
   const pdf = pdfArgument(process.argv)
-  if (pdf) openReader(pdf)
+  if (pdf) openReader({ path: pdf })
   else showMain()
 
-  const check = () => void weekly.refresh(false)
+  const check = () => {
+    void weekly.refresh(false)
+    fetched.cleanUp(new Set([...readers.values()].flatMap((r) => r.file?.path ?? []))).catch((e) => console.error('Couldn’t clean up fetched PDFs:', e))
+  }
   check()
   const tidy = () => void library.tidy(weekly.current())
   tidy()
@@ -287,7 +320,7 @@ function start() {
 if (app.requestSingleInstanceLock()) {
   app.on('second-instance', (_, args) => {
     const pdf = pdfArgument(args)
-    if (pdf) openReader(pdf)
+    if (pdf) openReader({ path: pdf })
     else showMain()
   })
   app.on('window-all-closed', () => app.quit())
@@ -295,7 +328,7 @@ if (app.requestSingleInstanceLock()) {
     if (!weekly) return
     event.preventDefault()
     // Every window is closed by now. Quitting again from here would hang.
-    void weekly.saved().finally(() => app.exit())
+    void Promise.all([weekly.saved(), publishers.saved()]).finally(() => app.exit())
   })
   void app.whenReady().then(start)
 } else {

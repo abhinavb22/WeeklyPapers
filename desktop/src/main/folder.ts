@@ -1,12 +1,13 @@
 // The user's folder, shared with the Mac app. Only Papers/ is written here so far: Collections/ holds the Mac's
 // label folders and is left alone, and .weeklypapers/backup.plist is read, never written.
 import { constants } from 'node:fs'
-import { copyFile, mkdir, open, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Collection, ReadingItem } from '../core/collection'
 import { suggestedFileName, type Paper } from '../core/papers'
 import type { Settings } from '../core/settings'
 import type { Triage } from '../core/weekly'
+import { checkPdf } from './files'
 import { readPlist, type Plist } from './plist'
 
 export interface Backup { savedAt: Date; settings: Partial<Settings>; collection: Collection; triage: Triage; reading: ReadingItem[] }
@@ -55,9 +56,7 @@ export class Folder {
 
   /** Copies a PDF in under the paper's name. Never replaces one. */
   async save(p: Paper, source: string) {
-    const handle = await open(source)
-    const { buffer } = await handle.read(Buffer.alloc(1024), 0, 1024, 0).finally(() => handle.close())
-    if (!buffer.includes('%PDF-')) throw new Error('that file isn’t a PDF')
+    await checkPdf(source)
     await mkdir(this.papers, { recursive: true })
     await copyFile(source, this.file(p), constants.COPYFILE_EXCL)
     await this.look()
@@ -85,4 +84,4 @@ export class Folder {
 }
 
 const SETTINGS: (keyof Settings)[] = ['enabledJournals', 'topics', 'excludedFields', 'filteredDisplay', 'listTypes', 'pubmedEnabled', 'biorxivEnabled',
-  'medrxivEnabled', 'arxivEnabled', 'pubmedJournalsOff', 'customPubmedJournals', 'typeOverrides', 'updateSchedules', 'titleFont']
+  'medrxivEnabled', 'arxivEnabled', 'pubmedJournalsOff', 'customPubmedJournals', 'typeOverrides', 'updateSchedules', 'titleFont', 'proxyPrefix']

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { JOURNAL_FIELDS, JOURNALS, PUBMED_GROUPS } from '../core/journals'
 import { FIELD_IDS, FIELDS } from '../core/papers'
+import { PROXIES } from '../core/proxies'
 import { newId, type Settings, type TitleFont } from '../core/settings'
 import type { TopicGroup } from '../core/topics'
 import type { View } from '../main/weekly'
 
-const TABS = { folder: 'Folder', journals: 'Journals', topics: 'Topics', filters: 'Filters', pubmed: 'PubMed journals', appearance: 'Appearance' }
+const TABS = { folder: 'Folder', downloads: 'Downloads', journals: 'Journals', topics: 'Topics', filters: 'Filters', pubmed: 'PubMed journals', appearance: 'Appearance' }
 export type SettingsTab = keyof typeof TABS
 const change = (settings: Partial<Settings>) => void window.api.weekly.change(settings)
 
@@ -19,6 +20,7 @@ export function SettingsDialog({ view, tab, show, close }: { view: View; tab: Se
   const { settings } = view
   const pages: Record<SettingsTab, ReactNode> = {
     folder: <FolderPage view={view} />,
+    downloads: <Downloads view={view} />,
     journals: <Journals view={view} />,
     topics: <Topics settings={settings} />,
     filters: <Filters settings={settings} />,
@@ -54,6 +56,41 @@ function FolderPage({ view: { folder } }: { view: View }) {
       <button onClick={() => window.api.run('folder')}>{folder ? 'Change Folder…' : 'Choose Folder…'}</button>
     </>
   )
+}
+
+function Downloads({ view: { settings, signedIn } }: { view: View }) {
+  const known = Object.values(PROXIES).flat()
+  const [other, setOther] = useState(false)
+  const listed = known.find((p) => p.prefix === settings.proxyPrefix)?.name
+  const chosen = other || (settings.proxyPrefix && !listed) ? 'other' : listed ?? ''
+  return (
+    <>
+      <h3>Library access</h3>
+      <p>Papers that aren’t open access are opened through your university library, where you sign in.</p>
+      <label>University{' '}
+        <select id="university" value={chosen} onChange={(e) => {
+          setOther(e.target.value === 'other')
+          if (e.target.value !== 'other') change({ proxyPrefix: known.find((p) => p.name === e.target.value)?.prefix ?? '' })
+        }}>
+          <option value="">None</option>
+          {Object.entries(PROXIES).map(([country, list]) => (
+            <optgroup key={country} label={country}>{list.map((p) => <option key={p.name}>{p.name}</option>)}</optgroup>
+          ))}
+          <option value="other">Another (enter its prefix)</option>
+        </select>
+      </label>
+      {chosen === 'other' && <ProxyPrefix prefix={settings.proxyPrefix} />}
+      <p>{signedIn ? `Sign-ins on publishers’ and library pages are kept, last on ${new Date(signedIn).toLocaleString()}.` : 'Not signed in. You’re asked to when a paper needs it.'}</p>
+      {signedIn && <button onClick={() => window.api.weekly.forgetSignIn()}>Forget Sign-In</button>}
+      <h3>PDFs you haven’t saved</h3>
+      <p>Papers you open are kept in the app for 30 days, with your marks. Click Save File in the reader to keep one in your folder.</p>
+    </>
+  )
+}
+
+function ProxyPrefix({ prefix }: { prefix: string }) {
+  const draft = useDraft(prefix, (value) => change({ proxyPrefix: value.trim() }))
+  return <label className="line">Proxy prefix <input id="proxy-prefix" placeholder="https://login.ezproxy.yourschool.edu/login?url=" {...draft} /></label>
 }
 
 function Journals({ view: { settings, apiKey } }: { view: View }) {

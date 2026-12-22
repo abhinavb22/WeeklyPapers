@@ -197,7 +197,7 @@ function PaperRow({ row, view, own }: { row: Row; view: View; own: boolean }) {
           {!own && view.settings.topics.filter((t) => row.topics.includes(t.id)).map((t) => <span className="tag" key={t.id}># {t.name}</span>)}
           <time>{row.date}</time>
         </p>
-        <h3><button onClick={click(() => void weekly.open(row.id))} title={row.saved ? 'Open the PDF' : 'Open the paper’s page in your browser'}>{row.title}</button></h3>
+        <h3><button onClick={click(() => void weekly.open(row.id))} title={row.saved ? 'Open the saved PDF' : 'Get the PDF and read it'}>{row.title}</button></h3>
         {row.summary && <p className={expanded ? 'summary' : 'summary folded'} title={expanded ? 'Show less' : 'Show all of it'} onClick={click(() => setExpanded(!expanded))}>{row.summary}</p>}
         {row.authors.length > 0 && <p className={expanded ? 'authors' : 'authors folded'}>{row.authors.join(', ')}</p>}
       </div>

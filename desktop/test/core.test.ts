@@ -3,6 +3,7 @@ import { addFeed, fetchCurrentIssue, makeIssue, parseTocFeed, type CrossrefItem 
 import { openAlexInfo, parseSpringer } from '../src/core/details'
 import { setFetch } from '../src/core/http'
 import { articleURL, classify, suggestedFileName, type Paper } from '../src/core/papers'
+import { isNamedAfter, opensInBrowser, pdfRequestURL } from '../src/core/pdfs'
 import { isDue, lastSlot, lastWeek, isoDay, type FetchLog } from '../src/core/schedule'
 import { defaultSettings } from '../src/core/settings'
 import { htmlText } from '../src/core/text'
@@ -156,4 +157,26 @@ describe('schedule', () => {
 
 it('decodes entities once', () => {
   expect(htmlText('a&#x3b2; &#946; &amp;lt; <i>b</i>.')).toBe('aβ β &lt; b.')
+})
+
+describe('getting PDFs', () => {
+  const nature = (extra: Partial<Paper>) => paper({ id: 's41586-1', journal: 'nature', ...extra })
+  it('goes through the library only when needed', () => {
+    const proxy = ' https://login.school.edu/login?url= '
+    expect(pdfRequestURL(nature({}), proxy)).toBe('https://login.school.edu/login?url=https://www.nature.com/articles/s41586-1.pdf')
+    expect(pdfRequestURL(nature({}), '')).toBe('https://www.nature.com/articles/s41586-1.pdf')
+    expect(pdfRequestURL(nature({ isOpenAccess: true }), proxy)).toBe('https://www.nature.com/articles/s41586-1.pdf')
+    expect(pdfRequestURL(nature({ id: 'arxiv-2401.12345', journal: 'arxiv' }), proxy)).toBe('https://arxiv.org/pdf/2401.12345')
+    expect(pdfRequestURL(nature({ id: 'pmid-1', journal: 'pubmed', storedDOI: '10.1/x', isOpenAccess: true }), proxy)).toBe('https://login.school.edu/login?url=https://doi.org/10.1/x')
+    expect(pdfRequestURL(nature({}), 'file:///x?url=')).toBe('https://www.nature.com/articles/s41586-1.pdf')
+  })
+  it('knows which sites work in the app', () => {
+    expect((['nature', 'naturephysics', 'arxiv'] as const).map((journal) => opensInBrowser(nature({ journal })))).toEqual([false, false, false])
+    expect((['science', 'cell', 'pubmed', 'biorxiv', 'nejm', 'manual'] as const).every((journal) => opensInBrowser(nature({ journal })))).toBe(true)
+  })
+  it('recognises downloads by name', () => {
+    expect(isNamedAfter(nature({ journal: 'cell', pii: 'S0092-8674(26)01199-2' }), 'PIIS0092867426011992.pdf')).toBe(true)
+    expect(isNamedAfter(nature({ id: 'pmid-41234567', journal: 'pubmed', storedDOI: '10.1016/j.cell.2026.08.056' }), 'j.cell.2026.08.056 (1).pdf')).toBe(true)
+    expect(isNamedAfter(nature({ id: 'pmid-12', journal: 'pubmed' }), 'notes 12.pdf')).toBe(false)
+  })
 })

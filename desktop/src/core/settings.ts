@@ -21,6 +21,8 @@ export interface Settings {
   typeOverrides: Record<string, ContentType>
   updateSchedules: Schedules
   titleFont: TitleFont
+  /** The library's, e.g. "https://login.ezproxy.myschool.edu/login?url=". */
+  proxyPrefix: string
 }
 
 export type TitleFont = 'newYork' | 'charter' | 'iowan' | 'georgia' | 'baskerville'
@@ -40,6 +42,7 @@ export const defaultSettings = (): Settings => ({
   typeOverrides: {},
   updateSchedules: {},
   titleFont: 'charter',
+  proxyPrefix: '',
 })
 
 /** Upper case, as Swift writes them. */

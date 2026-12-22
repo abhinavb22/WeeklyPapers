@@ -88,9 +88,8 @@ is passed: the check in Preview, the Mac app and Zotero, and a run on a real Win
 
 ### Step 2. App skeleton and automatic builds
 - [x] Project in `desktop/` with main, preload and renderer parts, strict TypeScript, linting and tests.
-- [ ] Security defaults: context isolation and sandbox on, no Node in pages, a narrow typed bridge between
+- [x] Security defaults: context isolation and sandbox on, no Node in pages, a narrow typed bridge between
       page and system, publisher sites in their own isolated session.
-      (All done except the publisher session, which comes with the built-in browser in step 6.)
 - [x] Window, menus, keyboard shortcuts (Ctrl on Windows and Linux; on a Mac, the Swift app's), light and dark colours from `Palette.swift`.
 - [x] GitHub Actions builds and tests on Windows, Linux and Mac for every push to this branch.
 
@@ -114,7 +113,9 @@ Findings: the Swift files and this port were run side by side on live data for 7
 
 ### Step 4. Storage and folder
 - [x] Folder choice and `Papers/`. Asked for when it's first needed, not at launch.
-- [ ] `tmp/` with its 30-day clean-up (step 6, which fetches PDFs), `Notes/` (step 7), `Citations/` (item 12).
+- [x] PDFs fetched for reading, deleted after 30 days. In the app's own folder, not the shared `tmp/` (the Mac app does the
+      same while syncing), and counted from the last change, so recently marked copies stay.
+- [ ] `Notes/` (step 7), `Citations/` (item 12).
 - [x] Collections, labels (including nested ones), dismissed, come back later, reading list, as the Mac's JSON files in
       the app's own folder.
 - [x] Safe writes (write to a temporary file, then replace), Trash / Recycle Bin instead of deleting.
@@ -132,17 +133,22 @@ this app could delete a PDF the Mac has since kept. Tested with a copy of a real
 - [x] Sidebar, Weekly and per-journal lists, paper rows, type and topic filters, search.
 - [x] Dismissed and Come back later piles, reassigning types.
 - [x] Collections with label picker and filters, My reading list.
-- [ ] Settings: Data, Downloads, Filters, Appearance. (Done except Downloads and update times.)
+- [ ] Settings: Data, Downloads, Filters, Appearance. (Done except automatic downloads and update times.)
 - [ ] Keyboard use, screen-reader names and 100–200% display scaling.
 
 **Done when:** a week's triage can be done from start to finish without the Mac app.
 
 ### Step 6. Reader
-- [ ] Turn the prototype into the full reader: zoom, fit, last page, find, page and column view.
-- [ ] Highlight, underline, comment, erase, colours, undo and redo, comments pane, all-marks panel.
-- [ ] Save file, Save As, drop a PDF on the window.
-- [ ] Nature sign-in and library proxy in the built-in browser, with the session kept securely.
-- [ ] Science, Cell, PubMed and bioRxiv in the user's own browser, with the 5-minute Downloads watch.
+- [x] Turn the prototype into the full reader: zoom, fit, last page, find, page and column view.
+- [x] Highlight, underline, comment, erase, colours, undo and redo, comments pane, all-marks panel.
+- [x] Save file, Save a Copy, drop a PDF on the window.
+- [x] Nature sign-in and library proxy in the built-in browser, with the session kept securely.
+- [x] Science, Cell, PubMed and bioRxiv in the user's own browser, with the 5-minute Downloads watch.
+- [ ] Sign in through a real university library, and download a real Science paper.
+
+Findings: Chromium shows PDFs in its own viewer, so the sign-in browser asks for them as attachments to get the file.
+Removed marks are only hidden until the file is written, so undo brings back marks from any app exactly. Tried on
+nature.com (21 December 2026): an open-access paper opened by itself, and a paywalled one showed the sign-in page.
 
 **Done when:** a Nature paper and a Science paper can each be opened, marked up and saved.
 
@@ -198,8 +204,9 @@ Ordered by how much they are likely to be missed.
 
 ## Where it stands
 
-`npm run dev` in `desktop/` opens the weekly window. Titles open the saved PDF in the reader, or the
-paper's page in the browser when there is none (fetching PDFs is step 6). Next: the rest of steps 5 and 6.
+`npm run dev` in `desktop/` opens the weekly window; `npm run package:local` makes an app called WeeklyPapers-electron
+in `dist/local/`, to tell it from the Mac app. Titles open the reader, which finds or
+fetches the PDF. Next: notes (step 7), and what's left of step 5.
 
 ## Decisions for the owner
 
