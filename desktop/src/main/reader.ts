@@ -10,6 +10,7 @@ import { browserReason, isNamedAfter, opensInBrowser, pdfRequestURL } from '../c
 import type { Downloads } from './downloads'
 import type { Fetched } from './fetched'
 import { checkPdf, PdfFile } from './files'
+import type { FullIssues } from './fullIssues'
 import type { Library } from './library'
 import type { Publishers } from './publishers'
 
@@ -29,6 +30,8 @@ export interface ReaderView {
   paper?: { id: string; title: string; journal: string; type: string; collected: boolean; saved: boolean; labels: string[]; supplements: SupplementFile[] }
   /** One of the paper's supplementary PDFs is shown, not the paper. pages: what goes before its page numbers. */
   supplement?: { name: string; pages: string }
+  /** Cell papers can come with their whole issue. until: Downloads is watched for it. */
+  fullIssue?: { until?: number }
   /** Every label there is. */
   labels: string[]
   stage: Stage
@@ -36,7 +39,7 @@ export interface ReaderView {
   problem?: string
 }
 
-export interface ReaderSources { library: Library; fetched: Fetched; downloads: Downloads; publishers: Publishers; proxyPrefix: () => string; typeLabel: (p: Paper) => string }
+export interface ReaderSources { library: Library; fetched: Fetched; downloads: Downloads; publishers: Publishers; proxyPrefix: () => string; typeLabel: (p: Paper) => string; fullIssues: FullIssues }
 
 export class Reader {
   file?: PdfFile
@@ -66,13 +69,14 @@ export class Reader {
 
   view(): ReaderView {
     const { paper, stage, problem } = this
-    const { library, typeLabel } = this.sources
+    const { library, typeLabel, fullIssues } = this.sources
     const { supplement } = this, supplements = paper ? library.supplements(paper) : []
     return {
       supplement: supplement === undefined ? undefined : { name: supplement, pages: pagePrefix(supplements, supplement) },
       paper: paper && { id: paper.id, title: plainTitle(paper), journal: displayJournal(paper), type: typeLabel(this.weeklyPaper!),
         collected: library.copyOf(paper) !== undefined, saved: library.isSaved(paper), labels: labelsOf(library.collection, paper.id), supplements },
       labels: library.collection.labels,
+      fullIssue: paper?.journal === 'cell' ? { until: fullIssues.view().watching } : undefined,
       stage, problem,
     }
   }
@@ -108,7 +112,10 @@ export class Reader {
     const { stage } = this
     if (library.isSaved(paper)) return this.show(library.folder!.file(paper))
     if (fetched.has(paper)) return this.show(fetched.file(paper))
-    if (opensInBrowser(paper)) return this.openInBrowser(browserReason(paper))
+    if (opensInBrowser(paper) && !downloads.has(paper)) {
+      return this.openInBrowser(paper.journal === 'cell' && this.sources.fullIssues.any
+        ? 'This paper isn’t in a full issue you’ve downloaded. Cell only puts in papers your browser may open, so sign in on cell.com through your institution and get the issue again, or download this paper there.' : browserReason(paper))
+    }
     try {
       const here = await downloads.fetch(paper)
       if (this.window.isDestroyed() || this.stage !== stage) return   // closed, or a PDF was dropped on it
@@ -157,6 +164,9 @@ export class Reader {
     }
     this.watch = setTimeout(look, LOOK_EVERY)
   }
+
+  /** A full issue came, which may have the paper that's waited for. */
+  fullIssueArrived() { if (this.stage.at === 'browser' && this.sources.downloads.has(this.paper!)) void this.start() }
 
   openAgain() {
     if (this.stage.at === 'browser') this.openInBrowser(this.stage.reason)

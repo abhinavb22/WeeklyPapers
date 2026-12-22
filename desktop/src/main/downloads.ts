@@ -11,11 +11,16 @@ export class Downloads {
   onChange = () => {}
   /** How many are still to be fetched without asking. */
   left?: number
+  /** Where a paper's PDF is that came with a full issue. */
+  fullIssue: (p: Paper) => string | undefined = () => undefined
   private fetching = new Map<string, Promise<boolean>>()
   /** By paper id: when to try again after a failure. */
   private later = new Map<string, number>()
 
   constructor(private fetched: Pick<Fetched, 'file' | 'has' | 'add'>, private publishers: Pick<Publishers, 'fetchPdf'>, private proxyPrefix: () => string, private wanted: () => Paper[]) {}
+
+  /** Nothing has to be fetched. */
+  has = (paper: Paper) => this.fetched.has(paper) || this.fullIssue(paper) !== undefined
 
   /** Whether the PDF is here now. If not, the site wants a sign-in. */
   fetch(paper: Paper): Promise<boolean> {
@@ -29,7 +34,8 @@ export class Downloads {
 
   private async load(paper: Paper): Promise<boolean> {
     if (this.fetched.has(paper)) return true
-    const pdf = await this.publishers.fetchPdf(pdfRequestURL(paper, this.proxyPrefix()))
+    // Marks go into a copy, which is kept as long as any PDF that's been opened.
+    const pdf = this.fullIssue(paper) ?? await this.publishers.fetchPdf(pdfRequestURL(paper, this.proxyPrefix()))
     // One dropped on the reader meanwhile may have marks.
     if (pdf && !this.fetched.has(paper)) await this.fetched.add(paper, pdf)
     return this.fetched.has(paper)

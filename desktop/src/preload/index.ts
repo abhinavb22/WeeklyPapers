@@ -171,6 +171,11 @@ const api = {
     setLabel: (id: string, label: string, on: boolean): Promise<void> => ipcRenderer.invoke('library:label', id, label, on),
     renameLabel: (label: string, name: string): Promise<void> => ipcRenderer.invoke('library:rename-label', label, name),
     deleteLabel: (label: string): Promise<void> => ipcRenderer.invoke('library:delete-label', label),
+    /** Opens Cell's page for it in the browser, and watches Downloads. */
+    getFullIssue: (): Promise<void> => ipcRenderer.invoke('full-issue:get'),
+    stopFullIssue: (): Promise<void> => ipcRenderer.invoke('full-issue:stop'),
+    showFullIssues: (): Promise<void> => ipcRenderer.invoke('full-issue:show'),
+    deleteFullIssues: (): Promise<void> => ipcRenderer.invoke('full-issue:delete'),
     /** What can go in a ZIP: these papers, everything or a label. name: for a ZIP of these. */
     exportMenu: (ids: string[], name: string): Promise<void> => ipcRenderer.invoke('library:export-menu', ids, name),
     exportLabel: (label: string): Promise<void> => ipcRenderer.invoke('library:export-label', label),

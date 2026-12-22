@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Command } from '../main/menu'
 import type { ReaderView } from '../main/reader'
 import { SupplementButton } from './Files'
+import { Watching } from './FullIssue'
 import { ColumnsIcon, Icon, MarkIcon } from './Icon'
 import { LabelPicker } from './Labels'
 import { MarksPane } from './MarksPane'
@@ -198,7 +199,7 @@ function FindBar({ finding }: { finding: NonNullable<ReaderState['finding']> }) 
 }
 
 /** What's shown until there's a PDF. */
-function Arriving({ view: { stage, paper, supplement } }: { view: ReaderView }) {
+function Arriving({ view: { stage, paper, supplement, fullIssue } }: { view: ReaderView }) {
   const { reader } = window.api
   const choose = <button onClick={() => reader.choosePdf()}>Use a Downloaded PDF…</button>
   if (stage.at === 'signIn') return <SignIn journal={paper!.journal} choose={choose} />
@@ -214,6 +215,11 @@ function Arriving({ view: { stage, paper, supplement } }: { view: ReaderView }) 
             : 'Stopped watching Downloads after 5 minutes. Open it again to restart, or add the PDF yourself.'}</p>
           {stage.suggestion && <button className="main" onClick={() => reader.useSuggested()}>Use “{stage.suggestion}”</button>}
           <menu><button onClick={() => reader.openInBrowser()}>Open Again</button>{choose}</menu>
+          {fullIssue && <>
+            <hr />
+            <p className="quiet">Reading several papers from Cell? Download the whole issue once, with “Download full issue” on Cell’s page, and those in it open here directly for 30 days.</p>
+            <menu>{fullIssue.until ? <Watching until={fullIssue.until} /> : <button onClick={() => window.api.weekly.getFullIssue()}>Get the Full Issue in Your Browser</button>}</menu>
+          </>}
         </>
       )}
       {stage.at === 'error' && (

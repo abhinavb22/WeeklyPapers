@@ -19,6 +19,7 @@ import type { Backup } from './folder'
 import type { Library } from './library'
 import { People } from './people'
 import type { BackupsView } from './backups'
+import type { FullIssuesView } from './fullIssues'
 import type { SyncView } from './sync'
 import type { Secret } from './secrets'
 import type { JsonFile } from './store'
@@ -47,6 +48,8 @@ export interface View {
   downloading?: number
   /** A ZIP is being made. */
   exporting?: boolean
+  /** Cell's, downloaded whole. */
+  fullIssues?: FullIssuesView
   lastRefresh?: number
   apiKey: { set: boolean; temporary: boolean }
   /** When the library sign-in was last saved. */
@@ -135,6 +138,7 @@ export class Weekly {
   /** Every paper the app knows, Collections first. */
   known = (): Paper[] => [...this.library.collection.papers, ...this.triage.later, ...this.current()]
 
+  get cellIssue() { return this.data.issues.cell }
   get citationStyle() { return this.settings.defaultCitationStyle }
   get proxyPrefix() { return this.settings.proxyPrefix }
 

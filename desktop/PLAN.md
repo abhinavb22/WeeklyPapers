@@ -244,7 +244,11 @@ Ordered by how much they are likely to be missed.
     app's words, so each app replaces the other's pages.
     Different here: on Windows "Everything" always has copies in the label folders, as links don't unpack there; adding notes from the Notes
     page while a reader has the paper open is done by that reader; and undo starts afresh after adding or removing notes.
-17. [ ] **Cell full issues**. Emailing a paper works from its row, with the wording chosen in Settings ▸ Email (link only; mail
+17. [x] **Cell full issues**. The rules are those in `SPEC.md`. They're kept in the app's own folder (`Full issues/`), like fetched PDFs.
+    Different here: a paper opened from one is copied to the fetched PDFs first, so marks go into the copy and stay for 30 days after the last
+    change; papers in Collections from earlier issues are matched too; the download goes to the Trash instead of being deleted; and the app says
+    when nothing came, or when the download was of another issue. Still to be tried with a real download from cell.com.
+    Emailing a paper works from its row, with the wording chosen in Settings ▸ Email (link only; mail
     links can't carry attachments, and on Windows a long abstract is cut short, as longer links don't open).
 18. [x] **Backup and restore**. The Mac's `backup.plist` is only read, never written. This app's own are in
     `.weeklypapers/backups/<device>/`: `latest.json`, saved 5 seconds after a change, and a dated copy for each of the last seven days that had

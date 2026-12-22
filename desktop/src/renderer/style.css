@@ -100,6 +100,8 @@ button:disabled { opacity: 0.4; }
 .page .match.current { fill: #ffa94d; }
 
 #arriving { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px; text-align: center; background: var(--surface); }
+#arriving hr { width: 300px; margin: 6px 0 0; border: 0; border-top: 1px solid var(--divider); }
+#arriving menu { align-items: center; }
 #arriving :is(h2, p) { margin: 0; max-width: 460px; line-height: 1.45; }
 #sign-in { flex: 1; display: flex; flex-direction: column; }
 #site { flex: 1; }
@@ -233,6 +235,9 @@ nav .settings .icon { width: 16px; height: 16px; }
 #app #reading-label { max-width: 180px; height: 30px; padding: 0 8px; border-radius: 99px; }
 .bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-height: 36px; padding: 6px 16px; border-bottom: 1px solid var(--divider); user-select: none; }
 .bar.types { padding: 8px 16px; }
+#full-issue { flex-wrap: nowrap; color: var(--secondary); }
+#full-issue .about { line-height: 1.4; }
+#full-issue :is(button, [role='status']) { flex: none; }
 .bar > .symbol { color: var(--color); }
 .bar > .symbol .icon { width: 15px; height: 15px; }
 .rule { width: 1px; height: 16px; background: var(--divider); }

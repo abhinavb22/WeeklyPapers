@@ -22,7 +22,7 @@ const put = (path: string, contents: string | Uint8Array) => { mkdirSync(dirname
 /** With the system's own program. */
 function unzip(zip: string): string {
   const to = mkdtempSync(join(top, 'out-'))
-  if (process.platform === 'win32') execFileSync('tar', ['-xf', zip, '-C', to])
+  if (process.platform === 'win32') execFileSync('powershell', ['-NoProfile', '-Command', `$ProgressPreference='SilentlyContinue'; Expand-Archive -LiteralPath '${zip}' -DestinationPath '${to}'`])
   else execFileSync('unzip', ['-q', zip, '-d', to])
   return to
 }
@@ -38,7 +38,7 @@ it('zips packed, plain, empty and oddly named files', async () => {
   expect(readFileSync(join(out, 'Top', 'In it', 'b.csv'), 'utf8')).toBe(text)
   expect(readFileSync(zip).length).toBeLessThan(text.length / 10)
   expect(read).toBe(makePdf().length + text.length)
-})
+}, 30_000)
 
 it('stops when asked, and says when a file has gone', async () => {
   const stopper = new AbortController()
@@ -76,4 +76,4 @@ it('exports everything, with copies or links in the label folders', async () => 
   expect(lstatSync(link).isSymbolicLink()).toBe(true)
   expect(existsSync(link)).toBe(true)
   expect(readFileSync(link).length).toBe(makePdf().length)
-})
+}, 30_000)

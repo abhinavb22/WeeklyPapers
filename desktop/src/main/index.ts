@@ -25,6 +25,7 @@ import { Drops } from './drops'
 import { Folder, type Backup } from './folder'
 import { notePdf, usualPage } from './notePdf'
 import { Fetched } from './fetched'
+import { FullIssues } from './fullIssues'
 import { PdfFile, replaceFile } from './files'
 import { createMenu, styleItem, type Command } from './menu'
 import { Citations } from './citations'
@@ -57,6 +58,7 @@ let notes: Notes
 let zips: ZipExport
 let fetched: Fetched
 let downloads: Downloads
+let fullIssues: FullIssues
 let drops: Drops
 let publishers: Publishers
 let citations: Citations
@@ -109,7 +111,7 @@ function openReader(what: { paper: Paper; path?: string } | { path: string }) {
   }
   const window = openWindow('?reader', 1200)
   const { webContents } = window
-  const sources = { library, fetched, downloads, publishers, proxyPrefix: () => weekly.proxyPrefix, typeLabel: weekly.labelOf }
+  const sources = { fullIssues, library, fetched, downloads, publishers, proxyPrefix: () => weekly.proxyPrefix, typeLabel: weekly.labelOf }
   allowPopOuts(window)
   readers.set(webContents, new Reader(window, sources, 'paper' in what ? what.paper : undefined, what.path))
   webContents.on('destroyed', () => readers.delete(webContents))
@@ -350,7 +352,9 @@ ipcMain.handle('notes:export-pdf', async (event, note: PrintedNote, size?: PageS
   return basename(filePath)
 })
 ipcMain.handle('notes:read-paper', async (_, note: PrintedNote & { paper: string }, remove: boolean) => {
-  const paper = fileOwner(note.paper), path = library.isSaved(paper) ? library.folder!.file(paper) : fetched.has(paper) ? fetched.file(paper) : undefined
+  const paper = fileOwner(note.paper)
+  if (!library.isSaved(paper) && downloads.has(paper)) await downloads.fetch(paper)
+  const path = library.isSaved(paper) ? library.folder!.file(paper) : fetched.has(paper) ? fetched.file(paper) : undefined
   if (!path) throw new Error('This paper has no PDF yet. Get its PDF first, then add the notes.')
   const reader = [...readers.values()].find((r) => r.file?.path === path)
   if (reader) {
@@ -377,7 +381,7 @@ async function addPictures(window: BrowserWindow, sources: (string | Uint8Array)
 
 // MARK: Weekly
 
-const view = (): View => ({ ...weekly.view(publishers.savedAt), downloading: downloads.left, exporting: zips.busy, sync: sync.view(), backup: backups.view(), widgets: widgets?.view() })
+const view = (): View => ({ ...weekly.view(publishers.savedAt), downloading: downloads.left, exporting: zips.busy, fullIssues: fullIssues.view(), sync: sync.view(), backup: backups.view(), widgets: widgets?.view() })
 
 ipcMain.handle('weekly:view', () => view())
 ipcMain.handle('weekly:refresh', () => weekly.refresh(true))
@@ -433,6 +437,16 @@ ipcMain.handle('citations:save', async (event, ids: string[], format: CitationFo
 })
 const citationsOf = (ids: string[]) => citations.of(ids.flatMap((id) => weekly.paper(id) ?? []))
 ipcMain.handle('weekly:doi', (_, id: string) => { const paper = weekly.paper(id); if (paper) return openSite(doiURL(paper)) })
+/** Opens the issue's page, where "Download full issue" is, through the library if there is one. */
+ipcMain.handle('full-issue:get', async () => {
+  await openSite(proxied(weekly.cellIssue?.tocPageURL ?? 'https://www.cell.com/cell/current', weekly.proxyPrefix))
+  fullIssues.watch()
+})
+ipcMain.handle('full-issue:stop', () => fullIssues.stop())
+ipcMain.handle('full-issue:show', () => shell.openPath(fullIssues.folder))
+ipcMain.handle('full-issue:delete', async (event) => {
+  if (await confirm(windowOf(event), 'Delete the full issues now?', 'Papers you’ve opened from them or saved stay. The others have to be downloaded again.', 'Delete')) await fullIssues.deleteAll()
+})
 /** Windows refuses to open longer ones. */
 const LONGEST_LINK = process.platform === 'win32' ? 2000 : undefined
 ipcMain.handle('weekly:email', (event, id: string) => {
@@ -708,7 +722,7 @@ function openSite(url: string) {
 function paperMenu(paper: Paper, window: BrowserWindow): Menu {
   const copy = library.copyOf(paper) ?? paper
   const saved = library.isSaved(copy)
-  const direct = fetched.has(copy) || !opensInBrowser(copy)
+  const direct = downloads.has(copy) || !opensInBrowser(copy)
   const { type: current, chosen } = weekly.typeOf(paper)
   const types = CONTENT_TYPES.map((type) => ({
     label: TYPE_TITLES[type].title, type: 'radio' as const, checked: type === current, click: () => weekly.reassign(paper, type),
@@ -739,7 +753,7 @@ function paperMenu(paper: Paper, window: BrowserWindow): Menu {
 /** Changes often come in bursts, so the windows are told at most once every 50 ms. */
 function sendChanges() {
   let waiting = false, papers: Paper[] | undefined, folder: Folder | undefined
-  weekly.onChange = publishers.onChange = downloads.onChange = sync.onChange = backups.onChange = zips.onChange = () => {
+  weekly.onChange = publishers.onChange = downloads.onChange = sync.onChange = backups.onChange = zips.onChange = fullIssues.onChange = () => {
     sync.changed()
     backups.changed()
     widgets?.changed()
@@ -764,6 +778,12 @@ function sendChanges() {
 function showStyle() {
   const item = Menu.getApplicationMenu()?.getMenuItemById(styleItem(weekly.citationStyle))
   if (item) item.checked = true
+}
+
+/** Works it out again only when what it's made from is replaced. */
+function memo<A, B>(make: (from: A) => B): (from: A) => B {
+  let last: { from: A; made: B } | undefined
+  return (from) => (last?.from === from ? last : last = { from, made: make(from) }).made
 }
 
 // MARK: Starting and quitting
@@ -792,6 +812,11 @@ function start() {
   fetched = new Fetched(join(app.getPath('userData'), 'Fetched PDFs'))
   publishers = new Publishers(new Secret(stored('sign-in.json'), 'cookies'))
   downloads = new Downloads(fetched, publishers, () => weekly.proxyPrefix, () => weekly.wanted())
+  const none: Paper[] = []
+  const earlier = memo((papers: Paper[]) => papers.filter((p) => p.journal === 'cell'))
+  fullIssues = new FullIssues(join(app.getPath('userData'), 'Full issues'), () => app.getPath('downloads'), () => ({ issue: weekly.cellIssue?.papers ?? none, others: earlier(library.collection.papers) }), (path) => shell.trashItem(path))
+  fullIssues.onArrived = () => { for (const reader of readers.values()) reader.fullIssueArrived() }
+  downloads.fullIssue = (p) => fullIssues.file(p)
   weekly.onReady = () => void downloads.start()
   drops = new Drops(app.getPath('temp'))
   notes = new Notes(library, () => weekly.known(), (path) => shell.trashItem(path))
@@ -827,6 +852,7 @@ function start() {
   backups.changed()
   const check = () => {
     void weekly.refresh(false)
+    fullIssues.look().catch((e) => console.error('Couldn’t look at the full issues:', e))
     fetched.cleanUp(new Set([...readers.values()].flatMap((r) => r.file?.path ?? []))).catch((e) => console.error('Couldn’t clean up fetched PDFs:', e))
   }
   check()

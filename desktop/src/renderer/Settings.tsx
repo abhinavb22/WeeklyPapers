@@ -11,6 +11,7 @@ import { usesSource } from '../core/weekly'
 import { ROTATIONS } from '../core/widgets'
 import type { BackupItem } from '../main/backups'
 import type { TopicCount, View } from '../main/weekly'
+import { FullIssues } from './FullIssue'
 import { Icon, type IconName } from './Icon'
 import { PeopleSettings } from './PeopleSettings'
 
@@ -124,7 +125,8 @@ function SyncPage({ view: { folder, sync } }: { view: View }) {
   )
 }
 
-function Downloads({ view: { settings, signedIn } }: { view: View }) {
+function Downloads({ view }: { view: View }) {
+  const { settings, signedIn } = view
   const known = Object.values(PROXIES).flat()
   const [other, setOther] = useState(false)
   const listed = known.find((p) => p.prefix === settings.proxyPrefix)?.name
@@ -160,6 +162,7 @@ function Downloads({ view: { settings, signedIn } }: { view: View }) {
       ))}
       <p>Research and reviews in Nature’s journals. Other sites don’t give PDFs to an app.</p>
       {settings.downloadLevel === 'openAccess' && <WhichPapers title="Which papers" selection={settings.downloadSelection} topics={settings.topics} choose={(downloadSelection) => change({ downloadSelection })} none="Nothing is ticked, so nothing is downloaded." />}
+      <FullIssues view={view} />
       <h3>PDFs you haven’t saved</h3>
       <p>Papers you open are kept in the app for 30 days, with your marks. Click Save File in the reader to keep one in your folder.</p>
     </>

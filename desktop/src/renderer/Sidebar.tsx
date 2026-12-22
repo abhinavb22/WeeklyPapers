@@ -29,7 +29,8 @@ export function Sidebar({ current, select, lists, counts, people, openSettings }
           {main('weekly', 'Weekly', 'weekly', 'blue')}
         </div>
         {open === '1' && lists.map(({ id, name, caption, count }) => (
-          <button key={id} className="sub" aria-current={current === id ? 'page' : undefined} title={caption} onClick={() => select(id)}>
+          <button key={id} className="sub" aria-current={current === id ? 'page' : undefined} title={caption} onClick={() => select(id)}
+            onContextMenu={id === 'cell' ? (e) => { e.preventDefault(); void window.api.menu(['Get Full Issue in Browser']).then((chosen) => { if (chosen === 0) { select(id); void window.api.weekly.getFullIssue() } }) } : undefined}>
             <span className="symbol" {...(id === 'weeklyPeople' ? { 'data-color': 'purple' } : { 'data-accent': accent(id) })}><Icon name={SOURCE_ICONS[id] ?? 'book'} /></span>
             <span className="name">{name}<small>{caption}</small></span>
             <span className="count">{count || ''}</span>

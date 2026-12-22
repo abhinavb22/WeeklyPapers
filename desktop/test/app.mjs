@@ -9,6 +9,7 @@
 // node test/app.mjs sync [executable] joins a folder a Mac syncs through, and shares changes both ways.
 // node test/app.mjs files [executable] drops files on papers, manages them and reads a supplementary PDF.
 // node test/app.mjs panes [executable] arranges copies of a PDF and the notes, and gives them windows of their own.
+// node test/app.mjs issue [executable] takes a full issue of Cell from Downloads and reads papers from it.
 // node test/app.mjs widgets <executable> feeds the Mac's widgets and takes in ticks made there. Needs an app packaged with them.
 // node test/app.mjs smoke [executable] makes its own PDF and can test the packaged app.
 import assert from 'node:assert/strict'
@@ -24,11 +25,11 @@ import { makePdf } from './makePdf.ts'
 const scenario = process.argv[2]
 /** Gives a dying app time to say how it ended before the test does. */
 process.once('uncaughtException', (error) => { console.error(error); setTimeout(() => process.exit(1), 3000) })
-const smoke = ['smoke', 'weekly', 'people', 'imports', 'browser', 'library', 'reader', 'notes', 'sync', 'widgets', 'files', 'panes'].includes(scenario)
+const smoke = ['smoke', 'weekly', 'people', 'imports', 'browser', 'library', 'reader', 'notes', 'sync', 'widgets', 'files', 'panes', 'issue'].includes(scenario)
 const executablePath = smoke ? process.argv[3] : undefined
 const shots = smoke ? mkdtempSync(join(tmpdir(), 'weekly-papers-')) : process.argv[4]
 const pdf = smoke ? join(shots, 'smoke.pdf') : process.argv[3]
-if (scenario === 'smoke') writeFileSync(pdf, makePdf())
+if (scenario === 'smoke' || scenario === 'issue') writeFileSync(pdf, makePdf())
 const launch = async () => {
   const start = Date.now()
   const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${shots}/profile-${scenario}`, pdf] })
@@ -1049,6 +1050,68 @@ if (scenario === 'widgets') {
   await quit(app)
   assert.equal(list()[0].read, false)
   console.log(`fed the widgets, and took in ticks made while open and closed (${shots})`)
+}
+if (scenario === 'issue') {
+  const profile = join(shots, 'profile'), folder = join(shots, 'Folder'), downloads = join(shots, 'Downloads')
+  for (const d of [profile, join(folder, 'Papers'), downloads]) mkdirSync(d, { recursive: true })
+  const paper = (id, title) => ({ id, journal: 'cell', title, authors: ['Ada Lovelace'], date: '2026-01-02', isOpenAccess: false, pmid: id, feedType: 'Article', pii: `S0092-8674(26)0000${id.at(-1)}-1` })
+  writeFileSync(join(profile, 'folder.json'), JSON.stringify({ path: folder }))
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ enabledJournals: ['cell'], topics: [], pubmedEnabled: false, biorxivEnabled: false, medrxivEnabled: false, arxivEnabled: false }))
+  writeFileSync(join(profile, 'weekly.json'), JSON.stringify({
+    issues: { cell: { journal: 'cell', volume: '1', number: '2', dateText: '1 January 2026', tocPageURL: 'https://www.cell.com/cell/issue?pii=X', papers: [paper('j.cell.1', 'Mitochondrial ATP promotes T cell differentiation and memory'), paper('j.cell.2', 'Something the download left out')] } },
+    log: { fetched: { cell: Date.now() }, attempted: {} } }))
+  const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${profile}`] })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(8000)
+  page.on('pageerror', (e) => { throw e })
+  await app.evaluate(({ app: a, shell, dialog }, path) => {
+    a.setPath('downloads', path)
+    globalThis.opened = []
+    shell.openExternal = async (url) => { globalThis.opened.push(url) }
+    shell.trashItem = async (item) => { process.getBuiltinModule('node:fs').rmSync(item, { recursive: true }) }
+    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
+  }, downloads)
+  const read = async (id) => {
+    const before = new Set(app.windows())
+    await page.click(`[data-id="${id}"] h3 button`)
+    let reader
+    for (let i = 0; !(reader = app.windows().find((w) => !before.has(w) && w.url().endsWith('?reader'))); i++) { assert(i < 80, 'the reader didn’t open'); await page.waitForTimeout(100) }
+    reader.setDefaultTimeout(12000)
+    reader.on('pageerror', (e) => { throw e })
+    return reader
+  }
+  await page.click('nav .sub:has-text("Cell")')
+  await page.waitForSelector('#full-issue:has-text("Download the whole issue once")')
+  await page.screenshot({ path: `${shots}/before.png` })
+
+  // Asked for from a paper that's waiting. The issue's ZIP brings its PDF.
+  const reader = await read('j.cell.1')
+  await reader.click('button:has-text("Get the Full Issue")')
+  await reader.waitForSelector('text=Watching Downloads')
+  await reader.screenshot({ path: `${shots}/waiting.png` })
+  await page.waitForSelector('#full-issue button:has-text("Stop")')
+  assert.equal((await app.evaluate(() => globalThis.opened)).at(-1), 'https://www.cell.com/cell/issue?pii=X')
+  const { writeZip } = await import('../src/main/zip.ts')
+  await writeZip(join(downloads, 'Cell Press_20261127.zip'), [{ name: 'Cell Press_20261127/Mitochondrial-ATP-promotes-T-cell-differentiation-.pdf', from: pdf }])
+  await reader.waitForFunction(() => [...document.querySelectorAll('canvas')].some((c) => c.width !== 300))
+  await page.waitForSelector('#full-issue:has-text("1 of 2 papers open directly")')
+  assert.deepEqual(readdirSync(downloads), [])
+  await page.screenshot({ path: `${shots}/after.png` })
+  // Marks go into a copy, not into the issue.
+  assert.deepEqual(readdirSync(join(profile, 'Fetched PDFs')), ['Lovelace_2026_Cell_Mitochondrial-ATP-promotes-T-cell-differentiation-and-memory.pdf'])
+
+  const other = await read('j.cell.2')
+  await other.waitForSelector('text=isn’t in a full issue you’ve downloaded')
+
+  await page.click('button.settings')
+  await page.click('[role=tab]:has-text("Downloads")')
+  await page.locator('#settings h3:has-text("Full issues")').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: `${shots}/settings.png` })
+  await page.click('#settings button:has-text("Delete Now")')
+  await page.waitForSelector('#settings button:has-text("Delete Now")', { state: 'detached' })
+  assert.deepEqual(readdirSync(join(profile, 'Full issues')), [])
+  await app.close()
+  console.log(`took a full issue from Downloads and read from it (${shots})`)
 }
 if (scenario === 'files') {
   const profile = join(shots, 'profile'), folder = join(shots, 'Folder'), papers = join(folder, 'Papers'), from = join(shots, 'From')

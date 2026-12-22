@@ -9,6 +9,7 @@ import { BrowserSheet } from './BrowserSheet'
 import { CitationExport } from './CitationExport'
 import { Icon, type IconName } from './Icon'
 import { ImportsPage, useImports } from './Imports'
+import { FullIssueBar } from './FullIssue'
 import { LabelBar, usePaperFilter } from './Labels'
 import { NotesPage, notesSubtitle, useNotes } from './notes/NotesPage'
 import { undoTyping } from './notes/editor'
@@ -109,6 +110,7 @@ export function App() {
           ))}
         </div>}
         {current === 'collections' && <LabelBar filter={filter} view={view} shown={rows} />}
+        {current === 'cell' && <FullIssueBar view={view} />}
         {onPeople && <PeopleBar people={settings.people} rows={searched} chosen={authors} choose={setPeople} edit={() => setSettingsTab('people')} />}
         {!own && !onPeople && <div className="bar" role="group" aria-label="Topics">
           <span className="symbol" data-color="cyan"><Icon name="number" /></span>
