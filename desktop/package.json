@@ -5,16 +5,18 @@
   "license": "MIT",
   "private": true,
   "type": "module",
+  "desktopName": "weekly-papers.desktop",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "tsc --noEmit && electron-vite build",
     "start": "electron-vite preview",
     "test": "vitest run",
-    "lint": "oxlint --deny-warnings src test",
+    "lint": "oxlint --deny-warnings src test extension scripts",
+    "extension": "node scripts/extension.mjs",
     "package": "npm run build && electron-builder --publish never",
     "package:local": "npm run build && electron-builder --publish never -c.productName=WeeklyPapers-electron -c.directories.output=dist/local",
-    "test:app": "node test/app.mjs smoke && node test/app.mjs weekly && node test/app.mjs people && node test/app.mjs imports && node test/app.mjs library && node test/app.mjs reader && node test/app.mjs notes"
+    "test:app": "node test/app.mjs smoke && node test/app.mjs weekly && node test/app.mjs people && node test/app.mjs imports && node test/app.mjs browser && node test/app.mjs library && node test/app.mjs reader && node test/app.mjs notes"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -46,9 +48,22 @@
     "files": [
       "out/**"
     ],
+    "extraResources": [
+      "extension/**"
+    ],
+    "protocols": {
+      "name": "Weekly Papers",
+      "schemes": [
+        "weeklypapers"
+      ]
+    },
     "icon": "../Artwork/AppIcon-dark.png",
     "linux": {
-      "target": "tar.gz",
+      "target": [
+        "tar.gz",
+        "deb"
+      ],
+      "maintainer": "abhinavb22 <abhinavb22@users.noreply.github.com>",
       "category": "Science",
       "executableName": "weekly-papers"
     },

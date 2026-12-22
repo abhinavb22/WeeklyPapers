@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, app: dist/linux-unpacked/weekly-papers, package: 'desktop/dist/*.tar.gz', run: xvfb-run -a }
+          - { os: ubuntu-latest, app: dist/linux-unpacked/weekly-papers, package: "desktop/dist/*.tar.gz\ndesktop/dist/*.deb", run: xvfb-run -a }
           - { os: windows-latest, app: 'dist/win-unpacked/Weekly Papers.exe', package: 'desktop/dist/*.zip', run: '' }
           # Only for development, so nothing to download.
           - { os: macos-latest, app: 'dist/mac-arm64/Weekly Papers.app/Contents/MacOS/Weekly Papers', package: '', run: '' }
@@ -42,6 +42,7 @@ jobs:
         run: |
           ${{ matrix.run }} node test/app.mjs smoke "${{ matrix.app }}"
           ${{ matrix.run }} node test/app.mjs weekly "${{ matrix.app }}"
+          ${{ matrix.run }} node test/app.mjs browser "${{ matrix.app }}"
           ${{ matrix.run }} node test/app.mjs library "${{ matrix.app }}"
           ${{ matrix.run }} node test/app.mjs reader "${{ matrix.app }}"
           ${{ matrix.run }} node test/app.mjs notes "${{ matrix.app }}"

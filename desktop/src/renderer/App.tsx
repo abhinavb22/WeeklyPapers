@@ -5,6 +5,7 @@ import { PEOPLE_RANGES } from '../core/people'
 import { lastWeek } from '../core/schedule'
 import { TOPIC_SOURCES, usesSource, type Row } from '../core/weekly'
 import type { View } from '../main/weekly'
+import { BrowserSheet } from './BrowserSheet'
 import { CitationExport } from './CitationExport'
 import { Icon, type IconName } from './Icon'
 import { ImportsPage, useImports } from './Imports'
@@ -128,6 +129,7 @@ export function App() {
             : <Nothing view={view} selection={current} hasPapers={inList.length > 0} filtered={own ? filter.savedOnly || filter.noLabel || filter.labels.length > 0 || query !== '' : (onPeople ? authors : chosen).length > 0 || query !== ''} />}
         </main>}
       </div>
+      <BrowserSheet view={view} />
       {exporting && <CitationExport shown={rows} all={view.collection} format={settings.citationFormat} close={() => setExporting(false)} />}
       {settingsTab && <SettingsDialog view={view} tab={settingsTab} show={setSettingsTab} close={() => setSettingsTab(undefined)} />}
     </div>

@@ -3,6 +3,7 @@
 // node test/app.mjs library [executable] does the same for the folder, Collections, labels and reading list.
 // node test/app.mjs people [executable] follows people and filters their papers, with pretend answers from the network.
 // node test/app.mjs imports [executable] searches, imports PDFs and adds a paper by hand, with pretend answers from the network.
+// node test/app.mjs browser [executable] is sent papers by the browser button, with pretend answers from the network.
 // node test/app.mjs reader [executable] signs in to a pretend library, then finds, marks, undoes and saves.
 // node test/app.mjs notes [executable] writes notes in the reader and on the Notes page.
 // node test/app.mjs smoke [executable] makes its own PDF and can test the packaged app.
@@ -18,7 +19,7 @@ import { makePdf } from './makePdf.ts'
 const scenario = process.argv[2]
 /** Gives a dying app time to say how it ended before the test does. */
 process.once('uncaughtException', (error) => { console.error(error); setTimeout(() => process.exit(1), 3000) })
-const smoke = ['smoke', 'weekly', 'people', 'imports', 'library', 'reader', 'notes'].includes(scenario)
+const smoke = ['smoke', 'weekly', 'people', 'imports', 'browser', 'library', 'reader', 'notes'].includes(scenario)
 const executablePath = smoke ? process.argv[3] : undefined
 const shots = smoke ? mkdtempSync(join(tmpdir(), 'weekly-papers-')) : process.argv[4]
 const pdf = smoke ? join(shots, 'smoke.pdf') : process.argv[3]
@@ -368,6 +369,60 @@ if (scenario === 'imports') {
   await page.waitForFunction(() => document.querySelectorAll('article').length === 3)
   await app.close()
   console.log('searched, added, imported a chosen and a dropped PDF, and added one by hand', shots)
+}
+if (scenario === 'browser') {
+  const profile = join(shots, 'profile')
+  mkdirSync(profile)
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ enabledJournals: [], topics: [], pubmedEnabled: false, biorxivEnabled: false, medrxivEnabled: false, arxivEnabled: false }))
+  const link = (fields) => `weeklypapers://add?${new URLSearchParams(fields)}`
+  // Starting with a link that ends in .pdf mustn't open a reader.
+  const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${profile}`, link({ title: 'A report', url: 'http://localhost/report.pdf' })] })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(8000)
+  page.on('pageerror', (e) => { throw e })
+  const sheet = '#from-browser[open]'
+  await page.waitForSelector(`${sheet}:has-text("doesn’t say which paper")`)
+  await page.screenshot({ path: `${shots}/browser-problem.png` })
+  await page.click(`${sheet} button:has-text("Add the Page as a Link")`)
+  await page.waitForSelector(`${sheet} h4:has-text("A report")`)
+  await page.click(`${sheet} button:has-text("Done")`)
+  await page.waitForSelector(sheet, { state: 'detached' })
+  await app.evaluate(({ net }) => {
+    const { fetch } = net
+    net.fetch = async (url, init) => {
+      if (!url.startsWith('http')) return fetch(url, init)
+      if (url.includes('efetch')) {
+        await new Promise((r) => setTimeout(r, 700))
+        return new Response('<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>7</PMID><Article><ArticleTitle>Copper drives mitochondrial respiration</ArticleTitle><AuthorList><Author><LastName>Lovelace</LastName><ForeName>Ada</ForeName></Author></AuthorList></Article><MedlineJournalInfo><MedlineTA>Mol Cell</MedlineTA></MedlineJournalInfo></MedlineCitation></PubmedArticle></PubmedArticleSet>')
+      }
+      return new Response('{}', { status: 404 })
+    }
+  })
+  /** As the system does it: an event on a Mac, a second start elsewhere. */
+  const send = (fields) => app.evaluate(({ app: a }, sent) => process.platform === 'darwin' ? a.emit('open-url', { preventDefault() {} }, sent) : a.emit('second-instance', {}, ['app', sent]), link(fields))
+  await send({ pmid: '7' })
+  await page.waitForSelector(`${sheet}:has-text("Looking up PMID 7")`)
+  await page.waitForSelector(`${sheet}:has-text("Added to Collections") h4:has-text("Copper drives")`)
+  await page.click(`${sheet} .add-label`)
+  await page.fill('.picker input[aria-label="Type a label"]', 'Copper')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector(`${sheet} .tag.label:has-text("Copper")`)
+  // Closing the label list leaves the sheet open.
+  await page.click('.picker button:has-text("Done")')
+  await page.waitForSelector('.picker', { state: 'detached' })
+  await page.screenshot({ path: `${shots}/browser-added.png` })
+  await send({ pmid: '7' })
+  await page.waitForSelector(`${sheet}:has-text("Already in Collections")`)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector(sheet, { state: 'detached' })
+  await page.click('nav button:has-text("Collections")')
+  await page.waitForFunction(() => document.querySelectorAll('article').length === 2)
+  await page.click('button:has-text("Settings")')
+  await page.click('[role=tab]:has-text("Browser")')
+  await page.waitForSelector('#settings:has-text("Developer mode")')
+  await page.screenshot({ path: `${shots}/browser-settings.png` })
+  await app.close()
+  console.log('added a page and a paper sent from the browser, and labelled it', shots)
 }
 if (scenario === 'library') {
   const profile = join(shots, 'profile'), folder = join(shots, 'Folder'), download = join(shots, 'download.pdf')

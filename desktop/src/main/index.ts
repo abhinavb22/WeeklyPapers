@@ -2,6 +2,7 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setFetch } from '../core/http'
+import { linkArgument, readLink } from '../core/browserAdd'
 import type { Person } from '../core/people'
 import { searchOrcid } from '../core/peopleSearch'
 import { FORMATS, isStyle, writeCitations, type CitationFormat } from '../core/citations'
@@ -9,6 +10,7 @@ import { articleURL, arxivIdOf, CONTENT_TYPES, displayJournal, doiOf, doiURL, em
 import type { ImportFields, ManualDraft } from '../core/imports'
 import type { Settings } from '../core/settings'
 import type { PdfAbout } from '../pdf/types'
+import { BrowserAdd } from './browserAdd'
 import { Folder } from './folder'
 import { Fetched } from './fetched'
 import { replaceFile } from './files'
@@ -38,6 +40,9 @@ let fetched: Fetched
 let publishers: Publishers
 let citations: Citations
 let imports: Imports
+let browserAdd: BrowserAdd
+/** A link that came while the app was starting. */
+let waitingLink: string | undefined
 const readers = new Map<WebContents, Reader>()
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
@@ -85,7 +90,18 @@ function openReader(what: { paper: Paper } | { path: string }) {
   webContents.on('destroyed', () => readers.delete(webContents))
 }
 
-const pdfArgument = (args: string[]) => args.slice(1).find((a) => a.toLowerCase().endsWith('.pdf'))
+/** Not a link to one, as from the browser button. */
+const pdfArgument = (args: string[]) => args.slice(1).find((a) => a.toLowerCase().endsWith('.pdf') && !linkArgument([a]))
+
+/** From the browser, or the Mac app's widget. */
+function openLink(link: string) {
+  if (!browserAdd) { waitingLink = link; return }
+  const what = readLink(link)
+  const paper = what && 'open' in what ? weekly.paper(what.open) : undefined
+  if (paper) return openReader({ paper })
+  showMain()
+  if (what && 'add' in what) void browserAdd.receive(what.add)
+}
 
 async function choosePdfs(window: BrowserWindow | undefined, several: boolean): Promise<string[]> {
   const options = { filters: PDF_FILTER, properties: ['openFile' as const, ...(several ? ['multiSelections' as const] : [])] }
@@ -344,6 +360,19 @@ ipcMain.handle('imports:menu', (event, id: string) => {
   ]).popup({ window: windowOf(event) })
 })
 
+// MARK: From the browser
+
+const LINKS = 'weeklypapers'
+const extensionFolder = () => app.isPackaged ? join(process.resourcesPath, 'extension') : join(app.getAppPath(), 'extension')
+
+ipcMain.handle('browser:view', () => browserAdd.view)
+ipcMain.handle('browser:close', (_, id: number) => browserAdd.close(id))
+ipcMain.handle('browser:add-page', () => browserAdd.addPage())
+/** During development the links would go to Electron itself. */
+ipcMain.handle('browser:links', () => ({ can: app.isPackaged, on: app.isPackaged && app.isDefaultProtocolClient(LINKS) }))
+ipcMain.handle('browser:take-links', (_, on: boolean) => app.isPackaged && (on ? app.setAsDefaultProtocolClient(LINKS) : app.removeAsDefaultProtocolClient(LINKS)))
+ipcMain.handle('browser:show-extension', () => shell.showItemInFolder(extensionFolder()))
+
 const TRASH = process.platform === 'win32' ? 'Recycle Bin' : 'Trash'
 
 const ask = (window: BrowserWindow | undefined, options: Electron.MessageBoxOptions) => window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options)
@@ -436,6 +465,7 @@ function sendChanges() {
       showStyle()
       main?.webContents.send('view', weekly.view(publishers.savedAt))
       main?.webContents.send('imports', imports.view())
+      main?.webContents.send('browser-add', browserAdd.view)
       for (const reader of readers.values()) reader.changed()
     }, 50)
   }
@@ -480,13 +510,16 @@ function start() {
   // Marks made from now on go into the saved PDF.
   imports.onMoved = async (from, to) => { for (const reader of readers.values()) if (reader.file?.path === from) await reader.moveTo(to) }
   weekly.others = imports.papers
+  browserAdd = new BrowserAdd(library)
+  browserAdd.onChange = () => weekly.onChange()
   sendChanges()
 
   Menu.setApplicationMenu(createMenu((command) => void run(command), (style) => weekly.changeSettings({ defaultCitationStyle: style })))
   showStyle()
   citations.changed()
-  const pdf = pdfArgument(process.argv)
-  if (pdf) openReader({ path: pdf })
+  const pdf = pdfArgument(process.argv), link = waitingLink ?? linkArgument(process.argv)
+  if (link) openLink(link)
+  else if (pdf) openReader({ path: pdf })
   else showMain()
 
   const check = () => {
@@ -507,10 +540,12 @@ function start() {
 // Two copies of the app would overwrite each other's files.
 if (app.requestSingleInstanceLock()) {
   app.on('second-instance', (_, args) => {
-    const pdf = pdfArgument(args)
-    if (pdf) openReader({ path: pdf })
+    const pdf = pdfArgument(args), link = linkArgument(args)
+    if (link) openLink(link)
+    else if (pdf) openReader({ path: pdf })
     else showMain()
   })
+  app.on('open-url', (event, link) => { event.preventDefault(); openLink(link) })   // on a Mac
   app.on('window-all-closed', () => app.quit())
   app.on('will-quit', (event) => {
     if (!weekly) return

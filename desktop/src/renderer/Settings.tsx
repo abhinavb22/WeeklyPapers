@@ -8,8 +8,8 @@ import type { View } from '../main/weekly'
 import { Icon, type IconName } from './Icon'
 import { PeopleSettings } from './PeopleSettings'
 
-const TABS = { folder: 'Folder', downloads: 'Downloads', journals: 'Journals', topics: 'Topics', filters: 'Filters', pubmed: 'PubMed journals', people: 'People', appearance: 'Appearance' }
-const TAB_ICONS: Record<keyof typeof TABS, IconName> = { folder: 'folder', downloads: 'save', journals: 'book', topics: 'number', filters: 'filter', pubmed: 'books', people: 'people', appearance: 'text' }
+const TABS = { folder: 'Folder', downloads: 'Downloads', journals: 'Journals', topics: 'Topics', filters: 'Filters', pubmed: 'PubMed journals', people: 'People', browser: 'Browser', appearance: 'Appearance' }
+const TAB_ICONS: Record<keyof typeof TABS, IconName> = { folder: 'folder', downloads: 'save', journals: 'book', topics: 'number', filters: 'filter', pubmed: 'books', people: 'people', browser: 'browser', appearance: 'text' }
 export type SettingsTab = keyof typeof TABS
 const change = (settings: Partial<Settings>) => void window.api.weekly.change(settings)
 
@@ -29,6 +29,7 @@ export function SettingsDialog({ view, tab, show, close }: { view: View; tab: Se
     filters: <Filters settings={settings} />,
     pubmed: <PubMedJournals settings={settings} />,
     people: <PeopleSettings settings={settings} />,
+    browser: <Browser />,
     appearance: <Appearance settings={settings} />,
   }
   return (
@@ -226,6 +227,31 @@ function PubMedJournals({ settings }: { settings: Settings }) {
           </div>
         </fieldset>
       ))}
+    </>
+  )
+}
+
+function Browser() {
+  const [links, setLinks] = useState({ can: false, on: false })
+  const [problem, setProblem] = useState(false)
+  const look = () => window.api.browser.links().then(setLinks)
+  useEffect(() => { void look() }, [])
+  return (
+    <>
+      <p>A button in your browser that adds the paper you’re looking at to Collections.</p>
+      <h3>1. Links from the browser</h3>
+      <label className="check"><input type="checkbox" checked={links.on} disabled={!links.can} onChange={(e) => {
+        void window.api.browser.takeLinks(e.target.checked).then((worked) => { setProblem(!worked); return look() })
+      }} /> Open papers sent from the browser in this app</label>
+      <p>{!links.can ? 'Only the installed app can do this.' : problem ? 'The system didn’t allow the change.'
+        : navigator.platform.startsWith('Mac') ? 'If you also have the Mac and iPad version of Weekly Papers here, only one of the two gets them.' : 'The browser button needs this.'}</p>
+      <h3>2. The button, for Chrome, Edge, Brave and others like them</h3>
+      <ol>
+        <li>In the browser, go to <b>chrome://extensions</b> and turn on <b>Developer mode</b>.</li>
+        <li>Drag the <b>extension</b> folder onto that page. <button className="link" onClick={() => window.api.browser.showExtension()}>Show the Folder</button></li>
+        <li>Click the puzzle piece in the browser’s toolbar and pin <b>Add to Weekly Papers</b>.</li>
+      </ol>
+      <p>The first time, the browser asks whether it may open Weekly Papers. You can also right-click a link to a paper. Only the page’s address, title and paper ids are read, when you click, and they go only to this app.</p>
     </>
   )
 }

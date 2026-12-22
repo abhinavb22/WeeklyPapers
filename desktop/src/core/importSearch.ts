@@ -75,7 +75,7 @@ export async function searchArXivFields({ title, author, journal, doi }: ImportF
 // MARK: Identifying a PDF
 
 /** PubMed is asked first, as Europe PMC can take 20 seconds to find a DOI. */
-async function paperWithDoi(doi: string): Promise<Paper | undefined> {
+export async function paperWithDoi(doi: string): Promise<Paper | undefined> {
   const ids = await searchPubMedIds(`"${doi}"[doi]`, 2).catch(() => undefined)
   const pmid = ids && ids.length < 2 ? ids[0] : (await fetchPmids([doi])).get(doi.toLowerCase())
   if (pmid) {
@@ -83,7 +83,8 @@ async function paperWithDoi(doi: string): Promise<Paper | undefined> {
     // PubMed matches DOIs loosely.
     if (paper && (!paper.storedDOI || paper.storedDOI.toLowerCase() === doi.toLowerCase())) return paper
   }
-  return doi.startsWith('10.1101/') ? (await searchPreprintFields({ ...blank, doi }))[0] : undefined
+  // openRxiv's newer DOIs start with 10.64898.
+  return /^10\.(1101|64898)\//.test(doi) ? (await searchPreprintFields({ ...blank, doi }))[0] : undefined
 }
 
 /** The paper a PDF is, or why it can't be told. A paper only counts when its title is on the PDF's first pages, so nothing is guessed. */

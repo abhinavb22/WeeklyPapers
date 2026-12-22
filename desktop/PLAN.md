@@ -204,7 +204,16 @@ Ordered by how much they are likely to be missed.
     Different here: doi.org's type names are turned into CSL's (`journal-article` → `article-journal`); a lookup that
     fails for lack of a connection is tried again rather than put off for a week; until step 8, records are only
     dropped for papers removed in this app; and a damaged `citations.json` is left alone.
-13. [ ] **Browser button** and handling of `weeklypapers://add`.
+13. [x] **Browser button** and handling of `weeklypapers://add`. The rules are those in `SPEC.md`.
+    Different here: a browser extension (`extension/`, for Chrome 127 or later and browsers like it) instead of the
+    bookmark, which still works. Its popup opens the link, so the browser's permission can be remembered once for the
+    extension instead of once per site. It also has a shortcut (Alt+Shift+W) and a right-click item on links. Settings ▸
+    Browser chooses whether this app gets `weeklypapers://` links, as the Swift app uses them too. macOS may give them
+    to a newly built copy before that's chosen; the tick shows which app has them.
+    Cancelling a lookup adds nothing; a paper isn't added from its DOI's record while PubMed can't be reached; and
+    pages on this computer or the local network are never fetched. The Mac widget's links are understood as well.
+    `npm run extension` packs it for Chrome and Firefox (see `STORE.md`); links on Linux need the `.deb`.
+    Still to do: publish both, and try Firefox and the `.deb` on real computers.
 14. [ ] **Supplementary files** and the dropped-files sheet.
 15. [ ] **Several PDF panes**, layouts, pop-out PDF and detached notes.
 16. [ ] **Export**: ZIP exports, notes as PDF, Add Notes to Paper.

@@ -3,6 +3,7 @@ import type { Command } from '../main/menu'
 import type { OpenedPdf, SaveResult } from '../main/files'
 import type { NoteEntry } from '../core/notes'
 import type { ImportFields, ManualDraft } from '../core/imports'
+import type { BrowserAddView } from '../main/browserAdd'
 import type { ImportsView, StagedPdf } from '../main/imports'
 import type { PdfAbout } from '../pdf/types'
 import type { NoteSaved, PaperChoice, PaperNote } from '../main/notes'
@@ -96,6 +97,20 @@ const api = {
     /** Returns whether it's in Collections now. */
     addManual: (draft: ManualDraft, pdf?: string): Promise<boolean> => ipcRenderer.invoke('imports:add-manual', draft, pdf),
     menu: (id: string): Promise<void> => ipcRenderer.invoke('imports:menu', id),
+  },
+
+  /** Papers sent from a browser. */
+  browser: {
+    view: (): Promise<BrowserAddView | undefined> => ipcRenderer.invoke('browser:view'),
+    onView: (show: (view?: BrowserAddView) => void) => listen('browser-add', show),
+    /** While it's still looking, this stops it. */
+    close: (id: number): Promise<void> => ipcRenderer.invoke('browser:close', id),
+    addPage: (): Promise<void> => ipcRenderer.invoke('browser:add-page'),
+    /** Whether weeklypapers:// links open this app, and whether that can be changed. */
+    links: (): Promise<{ can: boolean; on: boolean }> => ipcRenderer.invoke('browser:links'),
+    /** Returns whether it worked. */
+    takeLinks: (on: boolean): Promise<boolean> => ipcRenderer.invoke('browser:take-links', on),
+    showExtension: (): Promise<void> => ipcRenderer.invoke('browser:show-extension'),
   },
 
   weekly: {
