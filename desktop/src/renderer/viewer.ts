@@ -13,6 +13,9 @@ const KEEP_PAGES = 4
 
 const COLUMN_MARGIN = 8
 
+/** down: from the top of the page, and across: from its middle, both at 100%. zoom: undefined when fitted. */
+export interface Place { page: number; down: number; across: number; zoom?: number; columns: boolean; column: number }
+
 interface Caret { page: number; index: number }
 interface Match { page: number; start: number; end: number }
 
@@ -42,6 +45,8 @@ export class Viewer {
   /** After a selection by mouse ends. */
   onSelected = () => {}
   onContext: (mark?: Mark) => void = () => {}
+  /** This is the pane being used. */
+  onUse = () => {}
   /** A click on a mark. Returns true when it's been dealt with. */
   onPress: (mark: Mark) => boolean = () => false
 
@@ -57,22 +62,61 @@ export class Viewer {
   private searches = 0
 
   private axisLock = new AxisLock()
+  /** Its own, as a copy may be in another window. */
+  private window: Window & typeof globalThis
+  private observer: ResizeObserver
 
   constructor(private pdf: PdfClient, private scroller: HTMLElement, private container: HTMLElement) {
+    this.window = scroller.ownerDocument.defaultView as Window & typeof globalThis
     scroller.addEventListener('scroll', () => this.update(), { passive: true })
     scroller.addEventListener('wheel', (e) => {
       if (!e.ctrlKey && !e.metaKey) return this.scrollStraight(e)   // a trackpad pinch arrives with ctrlKey set
       e.preventDefault()
+      this.onUse()
       const pixels = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 30 : e.deltaY
       this.setZoom(this.zoom * Math.exp(-Math.max(-60, Math.min(60, pixels)) / 250), e.clientX, e.clientY)
     }, { passive: false })
-    new ResizeObserver(() => { if (this.fitting) void this.fit(); else this.layout() }).observe(scroller)
+    this.observer = new this.window.ResizeObserver(() => { if (this.fitting) void this.fit(); else this.layout() })
+    this.observer.observe(scroller)
     // Not pointerdown: its click count (detail) is always 0.
     container.addEventListener('mousedown', (e) => this.mouseDown(e))
     container.addEventListener('pointermove', (e) => this.showComment(e))
     container.addEventListener('contextmenu', (e) => {
       if (this.pages.length) this.onContext(this.markAt(e))
     })
+  }
+
+  destroy() {
+    this.observer.disconnect()
+    this.window.clearTimeout(this.zoomTimer)
+    this.document++
+    this.searches++
+    this.pages = []
+    this.onChange = this.onSelected = this.onUse = () => {}
+  }
+
+  /** Where it is, to go on from there in another window. */
+  get whereabouts(): Place {
+    const { scrollTop, scrollLeft, scrollWidth } = this.scroller
+    const page = Math.max(0, this.pages.findLastIndex((p) => p.top <= scrollTop + GAP))
+    return {
+      page, down: (scrollTop - (this.pages[page]?.top ?? 0)) / this.zoom, across: (scrollLeft + this.scroller.clientWidth / 2 - scrollWidth / 2) / this.zoom,
+      zoom: this.fitting ? undefined : this.zoom, columns: this.columns, column: this.column,
+    }
+  }
+
+  /** The document as it is in another pane. */
+  async showAt(sizes: PageSize[], place: Place) {
+    this.columns = place.columns
+    await this.show(sizes, place.page)
+    this.column = place.column
+    if (place.zoom) this.setZoom(place.zoom)
+    else if (place.column) await this.fit()
+    const p = this.pages[place.page]
+    if (!p) return
+    this.scroller.scrollTop = p.top + place.down * this.zoom
+    if (!this.columns || place.zoom) this.scroller.scrollLeft = place.across * this.zoom + this.scroller.scrollWidth / 2 - this.scroller.clientWidth / 2
+    this.update()
   }
 
   /** Pages wider than the window would drift sideways with every wavering swipe. Otherwise the browser scrolls. */
@@ -129,7 +173,7 @@ export class Viewer {
 
   /** Keeps what's at the top where it is. */
   async fit() {
-    if (!this.pages.length) return
+    if (!this.pages.length || !this.scroller.clientWidth) return
     this.fitting = true
     if (this.columns) await this.fitColumn()
     else this.fitPage()
@@ -178,8 +222,8 @@ export class Viewer {
     this.zoom = zoom
     // Pages are stretched while zooming and drawn sharply once it settles.
     this.settled = false
-    clearTimeout(this.zoomTimer)
-    this.zoomTimer = window.setTimeout(() => { this.settled = true; this.update() }, 120)
+    this.window.clearTimeout(this.zoomTimer)
+    this.zoomTimer = this.window.setTimeout(() => { this.settled = true; this.update() }, 120)
     this.layout()
     this.scroller.scrollTop = this.pages[index].top + inPage * zoom - y
     this.scroller.scrollLeft = fromMiddle * zoom + this.scroller.scrollWidth / 2 - x
@@ -206,7 +250,7 @@ export class Viewer {
   private get scale() { return this.zoom * POINT }
 
   private layout() {
-    if (!this.pages.length) return
+    if (!this.pages.length || !this.scroller.clientWidth) return   // not showing
     let top = GAP
     for (const p of this.pages) {
       p.top = top
@@ -245,11 +289,11 @@ export class Viewer {
   }
 
   private create(p: PageView, index: number) {
-    p.element = document.createElement('div')
+    p.element = this.window.document.createElement('div')
     p.element.className = 'page'
     p.element.dataset.page = String(index)
-    p.canvas = document.createElement('canvas')
-    p.overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    p.canvas = this.window.document.createElement('canvas')
+    p.overlay = this.window.document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     p.overlay.setAttribute('viewBox', `0 0 ${p.size.width} ${p.size.height}`)
     p.element.append(p.canvas, p.overlay)
     this.place(p)
@@ -272,7 +316,7 @@ export class Viewer {
       if (document === this.document && p.canvas) {
         p.canvas.width = width
         p.canvas.height = height
-        p.canvas.getContext('2d')!.putImageData(new ImageData(pixels, width, height), 0, 0)
+        p.canvas.getContext('2d')!.putImageData(new this.window.ImageData(pixels, width, height), 0, 0)
         p.drawn = key
       }
     } finally {
@@ -282,7 +326,7 @@ export class Viewer {
   }
 
   private wanted({ size }: PageView) {
-    const scale = Math.min(this.scale * devicePixelRatio, Math.sqrt(MAX_PIXELS / (size.width * size.height)))
+    const scale = Math.min(this.scale * this.window.devicePixelRatio, Math.sqrt(MAX_PIXELS / (size.width * size.height)))
     const width = Math.round(size.width * scale)
     const height = Math.round(size.height * scale)
     return { width, height, key: `${width}x${height}v${this.version}` }
@@ -352,9 +396,10 @@ export class Viewer {
     if (e.button !== 0 || e.ctrlKey || !this.pages.length) return   // Control-click is a right-click on a Mac
     this.scroller.focus({ preventScroll: true })
     e.preventDefault()
+    this.onUse()
     const pressed = this.markAt(e)
     if (pressed && this.onPress(pressed)) return
-    const { document, scroller } = this
+    const { document, scroller, window } = this
     const clicks = e.detail
     const start = { clientX: e.clientX, clientY: e.clientY }
     let latest = start
@@ -388,14 +433,14 @@ export class Viewer {
       const { top, bottom } = scroller.getBoundingClientRect()
       const past = Math.min(0, latest.clientY - top) + Math.max(0, latest.clientY - bottom)
       if (moved && past) { scroller.scrollTop += past / 3; void extend() }
-      scrollTimer = requestAnimationFrame(autoScroll)
+      scrollTimer = window.requestAnimationFrame(autoScroll)
     }
-    scrollTimer = requestAnimationFrame(autoScroll)
+    scrollTimer = window.requestAnimationFrame(autoScroll)
 
     anchor = await this.caret(start)
     if (clicks === 1) this.clearSelection()
     await done
-    cancelAnimationFrame(scrollTimer)
+    window.cancelAnimationFrame(scrollTimer)
     window.removeEventListener('pointermove', move)
     window.removeEventListener('pointerup', up)
     window.removeEventListener('pointercancel', up)
@@ -464,7 +509,7 @@ export class Viewer {
   private paint(index: number) {
     const p = this.pages[index]
     const boxes = (rects: Rect[], name: string) => rects.map((r) => {
-      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+      const rect = this.window.document.createElementNS('http://www.w3.org/2000/svg', 'rect')
       rect.setAttribute('class', name)
       rect.setAttribute('x', String(r.left))
       rect.setAttribute('y', String(r.top))

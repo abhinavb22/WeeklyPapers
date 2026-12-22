@@ -46,6 +46,9 @@ const api = {
     tryAgain: (): Promise<void> => ipcRenderer.invoke('reader:again'),
     choosePdf: (): Promise<void> => ipcRenderer.invoke('reader:choose'),
     useSuggested: (): Promise<void> => ipcRenderer.invoke('reader:suggested'),
+    /** The notes' window is being dragged over this one. */
+    onNotesOver: (show: (over: boolean) => void) => listen('reader:notes-over', show),
+    onDockNotes: (dock: () => void) => listen('reader:dock-notes', dock),
     drop: (file: File): Promise<void> => ipcRenderer.invoke('reader:drop', webUtils.getPathForFile(file)),
     /** Where the sign-in page goes. */
     place: (area: { x: number; y: number; width: number; height: number }): Promise<void> => ipcRenderer.invoke('reader:place', area),

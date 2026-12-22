@@ -235,7 +235,11 @@ Ordered by how much they are likely to be missed.
     Different here: a PDF open in the reader stays open, with its marks, when Manage Files gives it another role; dropped files that can't be
     read are reported; and on Windows and Linux "Add Supplementary Files…" takes files only (folders can be dropped). Exporting them in ZIPs
     comes with item 16.
-15. [ ] **Several PDF panes**, layouts, pop-out PDF and detached notes.
+15. [x] **Several PDF panes**, layouts, pop-out PDF and detached notes. The rules are those in `SPEC.md`. A window of its own is drawn by the
+    reader's page (`PopOut` in `Panes.tsx`), so it's the same PDF, marks, undo and notes, not a copy kept in step. That means code for the PDF
+    and notes must use its own element's window and document, not the global ones.
+    Different here: dragged onto the reader, the notes' window goes back after being held there for a moment, as Electron can't tell when the
+    mouse is let go; on Linux only the button and closing it do that. A pane's divider also moves with the arrow keys.
 16. [ ] **Export**: ZIP exports, notes as PDF, Add Notes to Paper.
 17. [ ] **Cell full issues**. Emailing a paper works from its row, with the wording chosen in Settings ▸ Email (link only; mail
     links can't carry attachments, and on Windows a long abstract is cut short, as longer links don't open).
@@ -253,7 +257,7 @@ Ordered by how much they are likely to be missed.
 22. [ ] Decide on Windows code signing (unsigned installers show a SmartScreen warning), Microsoft Store and Flathub.
 23. [ ] Update `README.md`, `SPEC.md` (a Windows and Linux section) and `SYNC.md`, then merge into `main`.
 24. [x] **Same look as the Mac app**: sidebar, header, filters, paper rows, reading list, notes list and the reader's
-    toolbar (its pane buttons come with item 15). Icons are
+    toolbar. Icons are
     our own drawings, as Apple's may only be used on Apple's systems. The buttons for Export ZIP
     and the ? tours come with those features.
 

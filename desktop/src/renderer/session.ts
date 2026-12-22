@@ -1,9 +1,11 @@
 import type { Command } from '../main/menu'
 import type { ReaderView } from '../main/reader'
 import { createPdfClient } from '../pdf/client'
-import type { Mark, NewMark, RGB } from '../pdf/types'
+import type { Mark, NewMark, PageSize, RGB } from '../pdf/types'
 import { undoTyping } from './notes/editor'
-import { Viewer } from './viewer'
+import { useSyncExternalStore } from 'react'
+import { MOST_PANES } from './layouts'
+import { Viewer, type Place } from './viewer'
 
 /** MarkColor in App/Views/WebAndPDF.swift. */
 export const COLORS = {
@@ -24,6 +26,11 @@ const isReaderCommand = (command: Command): command is ReaderCommand => !(ELSEWH
 const remembered = (key: string) => localStorage.getItem(key)
 const remember = (key: string, value: string) => localStorage.setItem(key, value)
 
+/** Another view of the same PDF, in a pane or (popped) a window of its own. */
+export interface PdfCopy { id: string; popped: boolean }
+/** How a copy is shown, for its window's buttons. */
+type Look = Pick<Viewer, 'zoom' | 'fitting' | 'columns'>
+
 export interface ReaderState {
   /** Where the PDF comes from. */
   view: ReaderView
@@ -34,19 +41,24 @@ export interface ReaderState {
   status: string
   error?: { message: string; unsaved: boolean }
   /** The comment box is open, for a mark or for newly selected lines. */
-  commenting?: { mark: Mark } | { lines: NewMark['lines'] }
+  commenting?: ({ mark: Mark } | { lines: NewMark['lines'] }) & { /** Asked in this copy's window. */ copy?: string }
   marks: Mark[]
   canUndo: boolean
   canRedo: boolean
   /** The find bar is open. focus goes up each time it's asked for again. */
   finding?: { query: string; searching: boolean; count: number; current: number; focus: number }
   pane?: Pane
-  /** The notes are beside the PDF. */
+  /** The notes are beside the PDF, or (notesOut) in a window of their own. */
   notes: boolean
+  notesOut: boolean
+  copies: PdfCopy[]
+  looks: Record<string, Look>
   columns: boolean
-  /** The page or column follows the window's width. */
+  /** columns, fitting and zoom are those of the pane last used. The page or column follows its width. */
   fitting: boolean
   zoom: number
+  /** The main pane's. */
+  mainZoom: number
   page: number
   pageCount: number
 }
@@ -56,13 +68,26 @@ interface Step { undo: () => Promise<void>; redo: () => Promise<void> }
 /** The open PDF: its marks, its saving, and what the toolbar shows. */
 export class ReaderSession {
   state: ReaderState = {
-    view: { stage: { at: 'loading' }, labels: [] }, status: '', marks: [], canUndo: false, canRedo: false, fitting: true, zoom: 1, page: 0, pageCount: 0,
+    view: { stage: { at: 'loading' }, labels: [] }, status: '', marks: [], canUndo: false, canRedo: false, fitting: true, zoom: 1, mainZoom: 1, notesOut: false, copies: [], looks: {}, page: 0, pageCount: 0,
     color: Object.keys(COLORS).find((c) => c.toLowerCase() === remembered('markColor')) as ColorName | undefined ?? 'Yellow',
     pane: remembered('showCommentsPane') === 'false' ? undefined : this.lastPane,
     notes: remembered('showPaperNotes') === 'true',
     columns: remembered('pdfViewMode') === 'column',
   }
+  /** The main one, which comments and the marks pane follow. */
   viewer!: Viewer
+  private copies = new Map<string, Viewer>()
+  /** Where popped-out copies were in their panes. */
+  private places = new Map<string, Place>()
+  /** The one last used, which the tools act on. */
+  private active!: Viewer
+  /** The one Find looks in. */
+  private finder!: Viewer
+  /** The window in front. */
+  private front: Window = window
+  private sizes?: PageSize[]
+  /** The standalone note beside the PDF, kept when the notes change windows. '' while choosing one. */
+  standalone?: string
   private pdf = createPdfClient()
   private listeners = new Set<() => void>()
   /** The PDF shown, by Stage.key. */
@@ -88,30 +113,22 @@ export class ReaderSession {
   }
 
   attach(scroller: HTMLElement, pages: HTMLElement) {
-    const viewer = this.viewer = new Viewer(this.pdf, scroller, pages)
+    const viewer = this.viewer = this.active = this.finder = new Viewer(this.pdf, scroller, pages)
     viewer.columns = this.state.columns
     viewer.onChange = () => {
       const page = viewer.currentPage
       if (this.state.name && page !== this.state.page) remember(this.pageKey, String(page))
-      this.set({ zoom: viewer.zoom, fitting: viewer.fitting, page, pageCount: viewer.pageCount, marks: viewer.marks })
+      this.set({ mainZoom: viewer.zoom, page, pageCount: viewer.pageCount, marks: viewer.marks })
+      this.showLook(viewer)
     }
-    viewer.onSelected = () => { if (this.state.tool && viewer.hasSelection) this.use(this.state.tool) }
-    viewer.onPress = (mark) => {
-      if (this.state.tool !== 'erase') return false
-      this.remove([mark])
-      return true
-    }
-    viewer.onContext = (mark) => void this.contextMenu(mark)
+    this.connect(viewer)
     window.addEventListener('beforeunload', (e) => {
       if (!this.dirty) return
       e.preventDefault()
       void this.save().then(() => { if (!this.dirty) window.close() })
     })
-    window.addEventListener('copy', (e) => {
-      if (this.state.commenting || isEditing() || !viewer.hasSelection) return
-      e.preventDefault()
-      e.clipboardData!.setData('text/plain', viewer.selectedText())
-    })
+    this.listen(window, () => { if (this.isPopped(this.active)) this.activate(this.viewer) })
+    window.api.reader.onDockNotes(() => this.dockNotes())
     window.addEventListener('dragover', (e) => e.preventDefault())
     window.addEventListener('drop', (e) => {
       e.preventDefault()
@@ -120,6 +137,118 @@ export class ReaderSession {
     })
     window.api.reader.onView(this.show)
     void window.api.reader.view().then(this.show)
+  }
+
+  private connect(viewer: Viewer) {
+    viewer.onSelected = () => { if (this.state.tool && viewer.hasSelection) this.mark(this.state.tool) }
+    viewer.onPress = (mark) => {
+      if (this.state.tool !== 'erase') return false
+      this.remove([mark])
+      return true
+    }
+    viewer.onContext = (mark) => { this.activate(viewer); void this.contextMenu(mark) }
+    viewer.onUse = () => this.activate(viewer)
+  }
+
+  /** What every window of the reader needs. focused: it came to the front. */
+  listen(target: Window, focused: () => void): () => void {
+    const stop = new AbortController(), { signal } = stop
+    target.addEventListener('focus', () => {
+      this.front = target
+      focused()
+      if (target !== window) window.dispatchEvent(new Event('focus'))   // notes look for changes made elsewhere
+    }, { signal })
+    target.addEventListener('copy', (e) => {
+      if (this.state.commenting || this.isTyping() || !this.active.hasSelection) return
+      e.preventDefault()
+      e.clipboardData!.setData('text/plain', this.active.selectedText())
+    }, { signal })
+    target.addEventListener('keydown', (e) => this.onKey(e), { signal })
+    return () => { stop.abort(); if (this.front === target) this.front = window }
+  }
+
+  /** Set by the reader's page. */
+  onKey: (e: KeyboardEvent) => void = () => {}
+
+  /** Typing in the window in front, so its own undo and copy apply. */
+  isTyping = () => this.front.document.activeElement?.matches('input, textarea, .note-text') ?? false
+
+  // MARK: Panes
+
+  private isPopped = (viewer: Viewer) => this.state.copies.some((c) => c.popped && this.copies.get(c.id) === viewer)
+
+  /** The tools act on one pane at a time, so text is selected in one at a time. */
+  private activate(viewer: Viewer) {
+    if (viewer === this.active) return
+    const before = this.active
+    this.active = viewer
+    if (before.hasSelection) before.clearSelection()
+    this.showLook(viewer)
+  }
+
+  /** A copy's window, or one of its buttons, is being used. */
+  use(copy: string) {
+    const viewer = this.copies.get(copy)
+    if (viewer) this.activate(viewer)
+  }
+
+  private showLook(viewer: Viewer) {
+    const { zoom, fitting, columns } = viewer
+    if (viewer === this.active) this.set({ zoom, fitting, columns })
+    for (const [id, copy] of this.copies) if (copy === viewer) {
+      const old = this.state.looks[id]
+      if (old?.zoom !== zoom || old.fitting !== fitting || old.columns !== columns) this.set({ looks: { ...this.state.looks, [id]: { zoom, fitting, columns } } })
+    }
+  }
+
+  /** How many are in the reader's window. */
+  get paneCount() {
+    const { copies, notes, notesOut, view } = this.state
+    return 1 + copies.filter((c) => !c.popped).length + (notes && !notesOut && view.paper ? 1 : 0)
+  }
+
+  /** Opens at the main pane's page, in the way it's shown. */
+  addCopy() {
+    if (this.paneCount < MOST_PANES) this.set({ copies: [...this.state.copies, { id: crypto.randomUUID(), popped: false }] })
+  }
+
+  /** Called when a copy is drawn, in a pane or a window. Returns how to put it away. */
+  openCopy = (id: string, scroller: HTMLElement, pages: HTMLElement) => {
+    const viewer = new Viewer(this.pdf, scroller, pages)
+    this.copies.set(id, viewer)
+    viewer.onChange = () => this.showLook(viewer)
+    this.connect(viewer)
+    const place = this.places.get(id) ?? { page: this.viewer.currentPage, down: -12, across: 0, columns: this.viewer.columns, column: 0 }
+    if (this.sizes) void viewer.showAt(this.sizes, place)
+    if (this.places.delete(id)) this.activate(viewer)
+    return () => {
+      if (this.copies.get(id) === viewer) this.copies.delete(id)
+      if (this.active === viewer) { this.active = this.viewer; this.showLook(this.viewer) }
+      if (this.finder === viewer) this.finder = this.viewer
+      viewer.destroy()
+    }
+  }
+
+  closeCopy(id: string) { this.set({ copies: this.state.copies.filter((c) => c.id !== id) }) }
+
+  popOut(id: string) {
+    this.places.set(id, this.copies.get(id)!.whereabouts)
+    this.set({ copies: this.state.copies.map((c) => c.id === id ? { ...c, popped: true } : c) })
+  }
+
+  detachNotes() { this.set({ notesOut: true }) }
+
+  /** Back beside the PDF, where the last copy makes room if it has to. */
+  dockNotes() {
+    if (!this.state.notesOut) return
+    this.makeRoom()
+    this.set({ notesOut: false })
+  }
+
+  private makeRoom() {
+    if (this.paneCount < MOST_PANES) return
+    const last = this.state.copies.findLast((c) => !c.popped)
+    if (last) this.closeCopy(last.id)
   }
 
   // MARK: Opening and saving
@@ -143,8 +272,10 @@ export class ReaderSession {
       this.done = []
       this.undone = []
       if (!this.state.view.paper) document.title = name
+      this.sizes = sizes
       this.set({ name, error: undefined, status: '', canUndo: false, canRedo: false })
-      await this.viewer.show(sizes, Number(remembered(this.pageKey) ?? 0))
+      const page = Number(remembered(this.pageKey) ?? 0)
+      await Promise.all([this.viewer.show(sizes, page), ...[...this.copies.values()].map((c) => c.show(sizes, page))])
     } catch (e) {
       this.set({ name: undefined, error: { message: (e as Error).message, unsaved: false } })
     }
@@ -208,7 +339,7 @@ export class ReaderSession {
     clearTimeout(this.saveTimer)
     this.saveTimer = window.setTimeout(() => this.save(), SAVE_DELAY)
     this.set({ canUndo: this.done.length > 0, canRedo: this.undone.length > 0 })
-    await this.viewer.marksChanged()
+    await Promise.all([this.viewer, ...this.copies.values()].map((v) => v.marksChanged()))
   }
 
   private did(step: Step) {
@@ -228,8 +359,8 @@ export class ReaderSession {
     void this.changed(step[way]())
   }
 
-  private async add(kind: NewMark['kind'], comment = '', lines = this.viewer.selectedLines()) {
-    this.viewer.clearSelection()
+  private async add(kind: NewMark['kind'], comment = '', lines = this.active.selectedLines()) {
+    this.active.clearSelection()
     await this.changed(this.pdf.addMark({ kind, color: COLORS[this.state.color], comment, lines }).then((ids) =>
       this.did({ undo: () => this.pdf.setRemoved(ids, true), redo: () => this.pdf.setRemoved(ids, false) })))
   }
@@ -240,8 +371,8 @@ export class ReaderSession {
   }
 
   private eraseSelected() {
-    const lines = this.viewer.selectedLines()
-    this.viewer.clearSelection()
+    const lines = this.active.selectedLines()
+    this.active.clearSelection()
     this.remove(this.state.marks.filter((m) => m.kind !== 'note' && lines.some(({ page, rect }) => page === m.page
       && m.rects.some((r) => r.left < rect.right && r.right > rect.left && r.top < rect.bottom && r.bottom > rect.top))))
   }
@@ -254,23 +385,26 @@ export class ReaderSession {
   }
 
   /** On the selected text. */
-  private use(tool: Tool) {
+  private mark(tool: Tool) {
     if (tool === 'erase') this.eraseSelected()
     else void this.add(tool)
   }
 
   /** With text selected, marks it now; otherwise the tool stays on for every selection. */
   private toolTapped(tool: Tool) {
-    if (!this.state.tool && this.viewer.hasSelection) this.use(tool)
+    if (!this.state.tool && this.active.hasSelection) this.mark(tool)
     else this.set({ tool: this.state.tool === tool ? undefined : tool })
   }
 
   private beginComment() {
-    if (this.viewer.hasSelection) this.set({ commenting: { lines: this.viewer.selectedLines() } })
+    if (this.active.hasSelection) this.set({ commenting: { lines: this.active.selectedLines(), copy: this.poppedCopy } })
     else this.set({ status: 'Select some text first, then click Comment.' })
   }
 
-  edit(mark: Mark) { this.set({ commenting: { mark } }) }
+  /** The one in front, if it has a window of its own. */
+  private get poppedCopy() { return this.state.copies.find((c) => c.popped && this.copies.get(c.id) === this.active)?.id }
+
+  edit(mark: Mark) { this.set({ commenting: { mark, copy: this.poppedCopy } }) }
 
   finishComment(ok: boolean, text: string) {
     const target = this.state.commenting!
@@ -292,10 +426,10 @@ export class ReaderSession {
 
   private async contextMenu(mark?: Mark) {
     if (mark) return this.markMenu(mark)
-    if (!this.viewer.hasSelection) return
+    if (!this.active.hasSelection) return
     const { color } = this.state
     const chosen = await window.api.menu(['Copy', `Highlight (${color})`, `Underline (${color})`, 'Add Comment…'])
-    if (chosen === 0) document.execCommand('copy')
+    if (chosen === 0) this.front.document.execCommand('copy')
     if (chosen === 1 || chosen === 2) void this.add(chosen === 1 ? 'highlight' : 'underline')
     if (chosen === 3) this.beginComment()
   }
@@ -313,28 +447,33 @@ export class ReaderSession {
   private toggleNotes() {
     if (!this.state.view.paper) return this.set({ status: 'Notes belong to papers in the app. Open this one from Collections.' })
     const notes = !this.state.notes
+    if (notes) this.makeRoom()
     remember('showPaperNotes', String(notes))
     // An empty marks pane would only take room from the PDF.
-    this.set({ notes, pane: notes && !this.state.marks.length ? undefined : this.state.pane })
+    this.set({ notes, notesOut: false, pane: notes && !this.state.marks.length ? undefined : this.state.pane })
   }
 
   /** The selected text on one line, and its page, for a quote. */
   quote(): { text: string; page: number } | undefined {
-    const text = this.viewer.selectedText().replace(/\s+/g, ' ').trim()
-    return text ? { text, page: this.viewer.selectedLines()[0].page + 1 } : undefined
+    const text = this.active.selectedText().replace(/\s+/g, ' ').trim()
+    return text ? { text, page: this.active.selectedLines()[0].page + 1 } : undefined
   }
 
   private toggleColumns() {
     const columns = !this.state.columns
     remember('pdfViewMode', columns ? 'column' : 'page')
-    this.set({ columns })
-    this.viewer.setColumns(columns)
+    this.active.setColumns(columns)
+    this.showLook(this.active)
   }
 
   // MARK: Find
 
   private openFind() {
     const { finding } = this.state
+    // The bar is in the reader's window.
+    const looksIn = this.isPopped(this.active) ? this.viewer : this.active
+    if (looksIn !== this.finder) void this.finder.search('')
+    this.finder = looksIn
     this.set({ finding: finding ? { ...finding, focus: finding.focus + 1 } : { query: '', searching: false, count: 0, current: -1, focus: 0 } })
   }
 
@@ -346,35 +485,35 @@ export class ReaderSession {
 
   private async search() {
     clearTimeout(this.searchTimer)
-    if (await this.viewer.search(this.state.finding?.query ?? '')) this.showFound()
+    if (await this.finder.search(this.state.finding?.query ?? '')) this.showFound()
   }
 
   private showFound() {
     const { finding } = this.state
-    if (finding) this.set({ finding: { ...finding, searching: false, count: this.viewer.matches.length, current: this.viewer.match } })
+    if (finding) this.set({ finding: { ...finding, searching: false, count: this.finder.matches.length, current: this.finder.match } })
   }
 
   async step(by: number) {
     const { finding } = this.state
     if (!finding) return this.openFind()
     if (finding.searching) return this.search()   // Enter pressed before the pause
-    this.viewer.stepMatch(by)
+    this.finder.stepMatch(by)
     this.showFound()
   }
 
   closeFind() {
     clearTimeout(this.searchTimer)
     this.set({ finding: undefined })
-    void this.viewer.search('')
+    void this.finder.search('')
   }
 
   // MARK: Commands (toolbar, menu and keyboard)
 
   run = (command: Command) => {
     if (!isReaderCommand(command)) return void window.api.run(command)
-    if ((command === 'undo' || command === 'redo') && isEditing()) return undoTyping(command)
+    if ((command === 'undo' || command === 'redo') && this.isTyping()) return undoTyping(command, this.front.document)
     if (this.state.commenting || !this.state.name) return
-    const { viewer } = this
+    const viewer = this.active
     const actions: Record<ReaderCommand, () => unknown> = {
       saveFile: () => this.saveFile(),
       saveCopy: () => this.saveCopy(),
@@ -398,12 +537,12 @@ export class ReaderSession {
   }
 
   escape() {
-    if (this.state.finding && isEditing()) return this.closeFind()
+    if (this.state.finding && this.isTyping()) return this.closeFind()
     this.set({ tool: undefined })
-    this.viewer.clearSelection()
+    this.active.clearSelection()
   }
 }
 
 export const KIND_NAMES = { highlight: 'Highlight', underline: 'Underline', note: 'Note', drawing: 'Drawing', other: 'Markup' }
 
-export const isEditing = () => document.activeElement?.matches('input, textarea, .note-text') ?? false
+export const useSession = (session: ReaderSession) => useSyncExternalStore(session.subscribe, () => session.state)

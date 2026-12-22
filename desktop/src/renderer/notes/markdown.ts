@@ -3,14 +3,21 @@ import { blocksOf, inlinesOf, wikiName, type Block } from '../../core/notes'
 import editorCss from './editor.css?inline'
 import css from './markdown.css?inline'
 
-function sheet(text: string) {
-  const styles = new CSSStyleSheet()
+const sheets = new WeakMap<Document, CSSStyleSheet>()
+function sheet(page: Document, text: string) {
+  const styles = new page.defaultView!.CSSStyleSheet()
   styles.replaceSync(text)
   return styles
 }
-/** The editor has a style scope of its own; in the page only the Reading view gets these. */
-export const editorStyles = sheet(css + editorCss)
-document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet(`.reading { ${css} }`)]
+/** The editor has a style scope of its own; in the page only the Reading view gets these. Every window needs its own. */
+export function editorStyles(page: Document): CSSStyleSheet {
+  let styles = sheets.get(page)
+  if (!styles) {
+    sheets.set(page, styles = sheet(page, css + editorCss))
+    page.adoptedStyleSheets = [...page.adoptedStyleSheets, sheet(page, `.reading { ${css} }`)]
+  }
+  return styles
+}
 
 export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag)

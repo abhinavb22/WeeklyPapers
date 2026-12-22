@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, net, powerMonitor, protocol, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, net, powerMonitor, protocol, screen, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { stat } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { basename, join } from 'node:path'
@@ -103,8 +103,71 @@ function openReader(what: { paper: Paper; path?: string } | { path: string }) {
   const window = openWindow('?reader', 1200)
   const { webContents } = window
   const sources = { library, fetched, downloads, publishers, proxyPrefix: () => weekly.proxyPrefix, typeLabel: weekly.labelOf }
+  allowPopOuts(window)
   readers.set(webContents, new Reader(window, sources, 'paper' in what ? what.paper : undefined, what.path))
   webContents.on('destroyed', () => readers.delete(webContents))
+}
+
+/** Windows a reader draws itself: a copy of its PDF, or its notes. By their pages, with the reader they belong to. */
+const popOuts = new Map<WebContents, BrowserWindow>()
+
+function allowPopOuts(reader: BrowserWindow) {
+  const { webContents } = reader
+  webContents.setWindowOpenHandler(({ url, frameName }) => {
+    const notes = frameName === 'notes'
+    if (url !== 'about:blank' || !(notes || frameName.startsWith('copy-'))) return { action: 'deny' }
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        ...besideReader(reader, notes), minWidth: 380, minHeight: 320, title: notes ? 'Notes' : 'PDF', autoHideMenuBar: true, titleBarStyle: 'default',
+        backgroundColor: nativeTheme.shouldUseDarkColors ? '#1A1D24' : '#F7F8FA', webPreferences: { preload: undefined, sandbox: true, contextIsolation: true, nodeIntegration: false },
+      },
+    }
+  })
+  webContents.on('did-create-window', (window, { frameName }) => {
+    const page = window.webContents
+    page.setWindowOpenHandler(() => ({ action: 'deny' }))
+    page.on('will-navigate', (event) => event.preventDefault())
+    popOuts.set(page, reader)
+    page.on('destroyed', () => popOuts.delete(page))
+    if (frameName === 'notes') dockWhenDropped(window, reader)
+  })
+}
+
+/** On another display if there is one, otherwise next to the reader, over its edge if there's no room. */
+function besideReader(reader: BrowserWindow, notes: boolean): Electron.Rectangle {
+  const own = reader.getBounds(), here = screen.getDisplayMatching(own)
+  const step = [...popOuts.values()].filter((r) => r === reader).length * 28   // several don't cover each other
+  const other = screen.getAllDisplays().find((d) => d.id !== here.id)?.workArea
+  if (other) {
+    const width = Math.min(notes ? 720 : 900, other.width - 80), height = Math.min(notes ? 900 : Infinity, other.height - 80)
+    return { x: Math.round(other.x + (other.width - width) / 2 + step), y: Math.round(other.y + (other.height - height) / 2 + step), width, height }
+  }
+  const area = here.workArea, width = Math.min(notes ? 560 : 640, area.width), height = Math.min(own.height, area.height)
+  return { x: Math.max(area.x, Math.min(own.x + own.width + 12, area.x + area.width - width) - step), y: Math.max(area.y, Math.min(own.y + step, area.y + area.height - height)), width, height }
+}
+
+/** Dragged onto its reader and held there, the notes go back into it. (Letting go can't be told from holding still.) */
+function dockWhenDropped(notes: BrowserWindow, reader: BrowserWindow) {
+  const over = () => {
+    if (reader.isDestroyed() || reader.isMinimized()) return false
+    const { x, y } = screen.getCursorScreenPoint(), b = reader.getBounds()
+    return x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
+  }
+  let fromOutside = false, still: NodeJS.Timeout | undefined, ended: NodeJS.Timeout | undefined, dragging = false, shown = false
+  const show = (on: boolean) => { if (on !== shown && !reader.isDestroyed()) { shown = on; reader.webContents.send('reader:notes-over', on) } }
+  // Only a drag by hand tells before it moves.
+  notes.on('will-move', () => { if (!dragging) { dragging = true; fromOutside = !over() } })
+  notes.on('move', () => {
+    if (!dragging) return
+    clearTimeout(still)
+    clearTimeout(ended)
+    const on = fromOutside && over()
+    show(on)
+    if (on) still = setTimeout(() => { if (over()) { show(false); reader.webContents.send('reader:dock-notes'); reader.focus() } }, 600)
+    ended = setTimeout(() => { dragging = false; show(false) }, 1000)
+  })
+  notes.on('closed', () => { clearTimeout(still); clearTimeout(ended); show(false) })
 }
 
 /** Not a link to one, as from the browser button. */
@@ -129,6 +192,7 @@ const choosePdf = async (window?: BrowserWindow): Promise<string | undefined> =>
 
 async function run(command: Command) {
   const window = BrowserWindow.getFocusedWindow() ?? undefined
+  const reader = window && (popOuts.get(window.webContents) ?? window)
   if (command === 'weekly') showMain()
   else if (command === 'folder') await chooseFolder(window)
   else if (command === 'refresh') void weekly.refresh(true)
@@ -140,7 +204,7 @@ async function run(command: Command) {
     const path = await choosePdf(window)
     if (path) openReader({ path })
   }
-  else if (window && readers.has(window.webContents)) window.webContents.send('command', command)
+  else if (reader && readers.has(reader.webContents)) reader.webContents.send('command', command)
   else if (command === 'notes') {
     showMain()
     sendWhenLoaded(command)

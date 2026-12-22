@@ -5,7 +5,7 @@ import { Edge } from './Edge'
 import { Icon } from './Icon'
 import { KIND_NAMES, type Pane, type ReaderSession, type ReaderState } from './session'
 
-export function MarksPane({ session, state: { marks, zoom }, pane }: { session: ReaderSession; state: ReaderState; pane: Pane }) {
+export function MarksPane({ session, state: { marks, mainZoom: zoom }, pane }: { session: ReaderSession; state: ReaderState; pane: Pane }) {
   const [width, setWidth] = useState(270)
   const comments = marks.filter((m) => m.comment)
   const tab = (id: Pane, label: string) => <button role="tab" aria-selected={pane === id} onClick={() => session.showPane(id)}>{label}</button>

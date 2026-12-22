@@ -89,7 +89,7 @@ export class NoteTextEditor {
         ],
       }),
     })
-    root.adoptedStyleSheets = [...root.adoptedStyleSheets, editorStyles]
+    root.adoptedStyleSheets = [...root.adoptedStyleSheets, editorStyles(host.ownerDocument)]
     editors.set(host, this)
   }
 
@@ -135,8 +135,8 @@ export class NoteTextEditor {
 }
 
 /** Undo or Redo from the menu, in whatever is being typed in. */
-export function undoTyping(command: 'undo' | 'redo') {
-  const editor = document.activeElement && editors.get(document.activeElement)
+export function undoTyping(command: 'undo' | 'redo', page = document) {
+  const editor = page.activeElement && editors.get(page.activeElement)
   if (editor) editor.step(command)
-  else document.execCommand(command)
+  else page.execCommand(command)
 }

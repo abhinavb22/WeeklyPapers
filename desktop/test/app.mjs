@@ -8,6 +8,7 @@
 // node test/app.mjs notes [executable] writes notes in the reader and on the Notes page.
 // node test/app.mjs sync [executable] joins a folder a Mac syncs through, and shares changes both ways.
 // node test/app.mjs files [executable] drops files on papers, manages them and reads a supplementary PDF.
+// node test/app.mjs panes [executable] arranges copies of a PDF and the notes, and gives them windows of their own.
 // node test/app.mjs widgets <executable> feeds the Mac's widgets and takes in ticks made there. Needs an app packaged with them.
 // node test/app.mjs smoke [executable] makes its own PDF and can test the packaged app.
 import assert from 'node:assert/strict'
@@ -22,7 +23,7 @@ import { makePdf } from './makePdf.ts'
 const scenario = process.argv[2]
 /** Gives a dying app time to say how it ended before the test does. */
 process.once('uncaughtException', (error) => { console.error(error); setTimeout(() => process.exit(1), 3000) })
-const smoke = ['smoke', 'weekly', 'people', 'imports', 'browser', 'library', 'reader', 'notes', 'sync', 'widgets', 'files'].includes(scenario)
+const smoke = ['smoke', 'weekly', 'people', 'imports', 'browser', 'library', 'reader', 'notes', 'sync', 'widgets', 'files', 'panes'].includes(scenario)
 const executablePath = smoke ? process.argv[3] : undefined
 const shots = smoke ? mkdtempSync(join(tmpdir(), 'weekly-papers-')) : process.argv[4]
 const pdf = smoke ? join(shots, 'smoke.pdf') : process.argv[3]
@@ -1091,4 +1092,155 @@ if (scenario === 'files') {
   await page.waitForTimeout(300)
   await app.close()
   console.log(`dropped, chose, read, swapped and removed files (${shots})`)
+}
+if (scenario === 'panes') {
+  const profile = join(shots, 'profile'), folder = join(shots, 'Folder'), papers = join(folder, 'Papers')
+  for (const d of [profile, papers]) mkdirSync(d, { recursive: true })
+  const file = join(papers, 'Lovelace_2026_Science_Hello.pdf')
+  writeFileSync(file, makePdf(undefined, 6))
+  writeFileSync(join(profile, 'folder.json'), JSON.stringify({ path: folder }))
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ enabledJournals: ['science'], topics: [], pubmedEnabled: false, biorxivEnabled: false, medrxivEnabled: false, arxivEnabled: false }))
+  writeFileSync(join(profile, 'weekly.json'), JSON.stringify({ issues: { science: { journal: 'science', volume: '1', number: '2', dateText: '1 January 2026', papers: [{ id: 'science.a', journal: 'science', title: 'Hello', authors: ['Ada Lovelace'], date: '2026-01-02', isOpenAccess: false, feedType: 'Report' }] } },
+    log: { fetched: { science: Date.now() }, attempted: {} } }))
+  const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${profile}`] })
+  app.process().stderr.on('data', (d) => { if (/error/i.test(d) && !/deprecat/i.test(d)) process.stderr.write(`  app: ${d}`) })
+  const main = await app.firstWindow()
+  main.setDefaultTimeout(8000)
+  await main.waitForSelector('article')
+  const opened = async (action) => {
+    const waiting = app.waitForEvent('window')
+    await action()
+    const page = await waiting
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', (e) => { throw e })
+    page.on('console', (m) => { if (m.type() === 'error') console.log('  console:', m.text()) })
+    return page
+  }
+  const reader = await opened(() => main.click('article h3 button'))
+  const drawn = (page, count) => page.waitForFunction((n) => [...document.querySelectorAll('.scroller')].filter((s) => [...s.querySelectorAll('canvas')].some((c) => c.width !== 300)).length === n, count)
+  const marks = (n) => reader.waitForSelector(`#marks[aria-label="Comments and highlights (${n})"]`)
+  await drawn(reader, 1)
+  /** Over a line of the first page in a pane. */
+  const select = async (page, pane) => {
+    const box = await page.locator(`${pane} .page`).first().boundingBox()
+    const at = (x) => [box.x + x * box.width, box.y + 0.31 * box.height]
+    await page.mouse.move(...at(0.1)); await page.mouse.down(); await page.mouse.move(...at(0.3)); await page.mouse.move(...at(0.6)); await page.waitForTimeout(150); await page.mouse.up(); await page.waitForTimeout(150)
+  }
+
+  // A second pane has a page and zoom of its own, and shows the same marks.
+  await reader.click('#add-pane')
+  await drawn(reader, 2)
+  await select(reader, '.copy')
+  await reader.click('#highlight')
+  await marks(1)
+  await reader.click('#zoomIn')
+  await reader.waitForTimeout(300)
+  const widths = () => reader.evaluate(() => [...document.querySelectorAll('.scroller')].map((s) => Math.round(s.querySelector('.page').getBoundingClientRect().width)))
+  const [first, second] = await widths()
+  assert(second > first * 1.1, `the copy didn’t zoom alone: ${first} ${second}`)
+  await reader.evaluate(() => { document.querySelector('.copy .scroller').scrollTop = 1200 })
+  assert.equal(await reader.evaluate(() => document.querySelector('#scroller').scrollTop) < 100, true)
+
+  // Notes make three. Changing the layout, resizing and rotating leave the PDFs where they are.
+  await reader.click('#notes')
+  await reader.waitForSelector('.pane #notes-pane .cm-content')
+  assert.equal(await reader.locator('.pane').count(), 3)
+  assert(await reader.locator('#add-pane').isDisabled())
+  await reader.screenshot({ path: `${shots}/three.png` })
+  await reader.click('#layout')
+  await reader.screenshot({ path: `${shots}/layouts.png` })
+  await reader.click('#layouts button:has-text("Three columns")')
+  const boxes = () => reader.evaluate(() => [...document.querySelectorAll('.pane')].map((p) => { const b = p.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width)] }))
+  const columns = await boxes()
+  assert(columns[0][0] < columns[1][0] && columns[1][0] < columns[2][0] && columns.every((b) => b[1] === columns[0][1]), JSON.stringify(columns))
+  const divider = await reader.locator('.divider').first().boundingBox()
+  await reader.mouse.move(divider.x + 4, divider.y + 200); await reader.mouse.down(); await reader.mouse.move(divider.x + 60, divider.y + 200); await reader.mouse.move(divider.x + 104, divider.y + 200); await reader.mouse.up()
+  const resized = await boxes()
+  assert(Math.abs(resized[0][2] - columns[0][2] - 100) < 4, `${columns[0]} ${resized[0]}`)
+  await reader.locator('.divider').first().dblclick()
+  assert.deepEqual(await boxes(), columns)
+  await reader.click('#layout')
+  await reader.click('#layouts button:has-text("Rotate Panes")')
+  const rotated = await boxes()
+  assert.notDeepEqual(rotated, columns)
+  assert(await reader.evaluate(() => document.querySelector('.copy .scroller').scrollTop) > 800)
+
+  // The copy in a window of its own: the same document, tools and place.
+  const down = await reader.evaluate(() => { const s = document.querySelector('.copy .scroller'), p = [...s.querySelectorAll('.page')].findLast((e) => e.offsetTop <= s.scrollTop + 12); return p.dataset.page })
+  await reader.hover('.copy .scroller')
+  const copy = await opened(() => reader.click('[aria-label="Open this copy in its own window"]'))
+  await drawn(copy, 1)
+  assert.equal(await reader.locator('.pane').count(), 2)
+  assert.equal(await copy.title(), 'Hello')
+  assert.equal(await copy.evaluate(() => { const s = document.querySelector('.scroller'), p = [...s.querySelectorAll('.page')].findLast((e) => e.offsetTop <= s.scrollTop + 12); return p.dataset.page }), down)
+  assert.notEqual(await copy.textContent('.zoom-level'), 'Fit')
+  assert.equal(await copy.evaluate(() => getComputedStyle(document.querySelector('.toolbar')).display), 'flex')   // styled
+  await copy.evaluate(() => { document.querySelector('.scroller').scrollTop = 0 })
+  await copy.waitForTimeout(400)
+  await copy.click('[aria-label="Fit page"], .zoom-level')
+  await copy.waitForTimeout(400)
+  await select(copy, '')
+  await copy.click('[aria-label="Comment"]')
+  await copy.fill('#comment-text', 'From the other window')
+  await copy.screenshot({ path: `${shots}/copy.png` })
+  await copy.click('dialog button[value=ok]')
+  await marks(2)
+  await reader.waitForFunction(() => document.querySelector('#status').textContent === 'Saved')
+  assert.equal(readFileSync(file, 'latin1').match(/\(wp-[0-9a-f]{8}-0\)/g).length, 2)
+
+  // Notes in a window of their own take quotes from the PDF, and go back by closing it.
+  const notes = await opened(() => reader.click('[aria-label="Open the notes in their own window"]'))
+  await notes.waitForSelector('.cm-content')
+  assert.equal(await reader.locator('.pane').count(), 1)
+  await select(reader, '#scroller')
+  await notes.click('[aria-label="Quote"]')
+  await notes.waitForFunction(() => document.querySelector('.note-text').shadowRoot.textContent.includes('Hello brave world'))
+  await notes.click('.cm-content')
+  await notes.keyboard.press('ControlOrMeta+End')
+  await notes.keyboard.type('Typed outside')
+  await notes.screenshot({ path: `${shots}/notes.png` })
+  await notes.evaluate(() => window.close())
+  await reader.waitForSelector('.pane #notes-pane .cm-content')
+  await reader.waitForFunction(() => document.querySelector('.note-text').shadowRoot.textContent.includes('Typed outside'))
+  const note = readFileSync(join(folder, 'Notes', 'Lovelace_2026_Science_Hello.md'), 'utf8')
+  assert.match(note, /> .*Hello brave world.* \(p\. 1\)[^]*Typed outside/)
+  assert.deepEqual(readdirSync(join(folder, 'Notes')), ['Lovelace_2026_Science_Hello.md'])   // one version
+
+  // Or by dragging it onto the reader and holding it there. (A drag that starts there doesn't count.)
+  const dragged = async (from) => {
+    await opened(() => reader.click('[aria-label="Open the notes in their own window"]'))
+    await app.evaluate(({ BrowserWindow, screen }, start) => {
+      const windows = BrowserWindow.getAllWindows(), own = windows.find((w) => w.getTitle().startsWith('Notes: ')), b = windows.find((w) => w.webContents.getURL().endsWith('?reader')).getBounds()
+      const inside = { x: b.x + 50, y: b.y + 50 }
+      screen.getCursorScreenPoint = () => start === 'outside' ? { x: b.x - 50, y: b.y - 50 } : inside
+      own.emit('will-move', {}, own.getBounds())
+      screen.getCursorScreenPoint = () => inside
+      own.emit('move')
+    }, from)
+  }
+  await dragged('outside')
+  await reader.waitForSelector('#put-back')
+  await reader.waitForSelector('.pane #notes-pane .cm-content')
+  await reader.waitForSelector('#put-back', { state: 'detached' })
+  await dragged('inside')
+  await reader.waitForTimeout(900)
+  assert.equal(await reader.locator('.pane #notes-pane, #put-back').count(), 0)
+  await reader.click('#notes')   // off: the window goes too
+  for (let i = 0; app.windows().length > 3; i++) { assert(i < 50, 'the notes’ window stayed'); await main.waitForTimeout(100) }
+  await reader.click('#notes')
+  await reader.waitForSelector('.pane #notes-pane .cm-content')
+
+  // The toolbar fits the smallest window.
+  await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('?reader')).setSize(760, 700) })
+  await reader.waitForTimeout(400)
+  await reader.screenshot({ path: `${shots}/small.png` })
+  const right = await reader.evaluate(() => [document.querySelector('.toolbar').lastElementChild.getBoundingClientRect().right, innerWidth])
+  assert(right[0] <= right[1], `the toolbar is ${right[0]} wide in ${right[1]}`)
+
+  // Everything closes with the reader.
+  await opened(() => reader.click('[aria-label="Open the notes in their own window"]'))
+  await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('?reader')).close() })
+  for (let i = 0; app.windows().length > 1; i++) { assert(i < 50, `${app.windows().length} windows are left`); await main.waitForTimeout(100) }
+  await app.close()
+  console.log(`arranged panes, and gave a copy and the notes windows of their own (${shots})`)
 }

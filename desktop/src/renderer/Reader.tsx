@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Command } from '../main/menu'
 import type { ReaderView } from '../main/reader'
 import { SupplementButton } from './Files'
@@ -6,7 +6,9 @@ import { ColumnsIcon, Icon, MarkIcon } from './Icon'
 import { LabelPicker } from './Labels'
 import { MarksPane } from './MarksPane'
 import { ReaderNotes } from './notes/ReaderNotes'
-import { COLORS, isEditing, ReaderSession, type ColorName, type ReaderState } from './session'
+import { CommentDialog, CopyPane, CopyWindow, LayoutMenu, PaneArea, PopOut, type Pane } from './Panes'
+import { MOST_PANES, rememberedLayout, rememberedPlaces, type Layout } from './layouts'
+import { COLORS, ReaderSession, useSession, type ColorName, type ReaderState } from './session'
 
 const mac = navigator.platform.startsWith('Mac')
 const keys = (other: string, onMac: string) => mac ? onMac : other
@@ -22,10 +24,15 @@ const SHORTCUTS: Record<string, Command> = {
 const session = new ReaderSession()
 
 export function Reader() {
-  const state = useSyncExternalStore(session.subscribe, () => session.state)
+  const state = useSession(session)
   const scroller = useRef<HTMLElement>(null)
   const pages = useRef<HTMLDivElement>(null)
   const [labelling, setLabelling] = useState(false)
+  const [layouts, setLayouts] = useState<Record<number, Layout>>({ 2: rememberedLayout(2), 3: rememberedLayout(3) })
+  /** Where dividers were dragged to, by layout. */
+  const [places, setPlaces] = useState<Partial<Record<Layout, [number, number]>>>({})
+  const [shift, setShift] = useState(0)
+  const [notesOver, setNotesOver] = useState(false)
 
   useEffect(() => {
     session.attach(scroller.current!, pages.current!)
@@ -38,23 +45,46 @@ export function Reader() {
       clearTimeout(still)
       still = window.setTimeout(() => classList.remove('moving'), 1200)
     }, { passive: true })
-    window.addEventListener('keydown', (e) => {
+    window.api.reader.onNotesOver(setNotesOver)
+    session.onKey = (e) => {
       if (session.state.commenting) return
       if (e.key === 'Escape') return session.escape()
       if (mac) return
       // While typing, undo is the field's own, and AltGr (Ctrl+Alt) types characters.
-      if (isEditing() && (e.altKey || /^[zy]$/i.test(e.key))) return
+      if (session.isTyping() && (e.altKey || /^[zy]$/i.test(e.key))) return
       const key = `${e.ctrlKey ? 'ctrl+' : ''}${e.shiftKey ? 'shift+' : ''}${e.altKey ? 'alt+' : ''}${e.key.toLowerCase()}`
       if (!SHORTCUTS[key]) return
       e.preventDefault()
       session.run(SHORTCUTS[key])
-    })
+    }
   }, [])
 
-  const { view, error } = state
+  const { view, error, copies } = state
+  const open = view.stage.at === 'pdf' && !!state.name
+  const panes = open ? session.paneCount : 1
+  const layout = panes > 1 ? layouts[panes] : undefined
+  const notes = open && state.notes && view.paper
+    && <ReaderNotes session={session} paperId={view.paper.id} pages={view.supplement ? `${view.supplement.pages} p.` : 'p.'} canDetach={!view.supplement} out={state.notesOut} />
+  const title = view.supplement?.name ?? view.paper?.title ?? state.name ?? 'PDF'
+  const shown: Pane[] = [
+    { id: 'pdf', view: (
+      <>
+        <div className="paper-area" hidden={view.stage.at !== 'pdf'}>
+          <main id="scroller" className="scroller" ref={scroller} tabIndex={0} aria-label="PDF" data-tool={state.tool}>
+            <div id="pages" className="pages" ref={pages} />
+          </main>
+          {state.name && <output id="page" className="page-number">Page {state.page + 1} of {state.pageCount}</output>}
+        </div>
+        {view.stage.at !== 'pdf' ? <Arriving view={view} /> : state.pane && state.name && <MarksPane session={session} state={state} pane={state.pane} />}
+      </>
+    ) },
+    ...(open ? copies.filter((c) => !c.popped).map((c) => ({ id: c.id, view: <CopyPane session={session} copy={c} /> })) : []),
+    ...(notes && !state.notesOut ? [{ id: 'notes', view: notes }] : []),
+  ]
   return (
     <>
-      <Toolbar state={state} labelling={labelling} label={() => setLabelling(true)} />
+      <Toolbar state={state} labelling={labelling} label={() => setLabelling(true)}
+        layout={layout && <LayoutMenu panes={panes} layout={layout} choose={(l) => setLayouts({ ...layouts, [panes]: l })} rotate={() => setShift(shift + 1)} />} />
       {labelling && view.paper && <LabelPicker title="Labels" labels={view.labels} on={view.paper.labels} close={() => setLabelling(false)} canAdd
         toggle={(l, on) => void window.api.weekly.setLabel(view.paper!.id, l, on)} />}
       {view.problem && <div className="banner bad" role="alert">{view.problem}</div>}
@@ -67,16 +97,12 @@ export function Reader() {
       )}
       {state.finding && <FindBar finding={state.finding} />}
       <div id="reading">
-        <div className="paper-area" hidden={view.stage.at !== 'pdf'}>
-          <main id="scroller" ref={scroller} tabIndex={0} aria-label="PDF" data-tool={state.tool}>
-            <div id="pages" ref={pages} />
-          </main>
-          {state.name && <output id="page">Page {state.page + 1} of {state.pageCount}</output>}
-        </div>
-        {view.stage.at !== 'pdf' ? <Arriving view={view} /> : state.pane && state.name && <MarksPane session={session} state={state} pane={state.pane} />}
-        {view.stage.at === 'pdf' && state.name && state.notes && view.paper && <ReaderNotes session={session} paperId={view.paper.id} pages={view.supplement ? `${view.supplement.pages} p.` : 'p.'} />}
+        <PaneArea panes={shown} layout={layout} shift={shift} places={layout ? places[layout] ?? rememberedPlaces(layout) : [0.5, 0.5]} move={(to) => setPlaces({ ...places, [layout!]: to })} />
+        {notesOver && <div id="put-back"><span>Hold it here to put the notes back</span></div>}
       </div>
-      {state.commenting && <CommentDialog comment={'mark' in state.commenting ? state.commenting.mark.comment : ''} />}
+      {open && copies.filter((c) => c.popped).map((c) => <CopyWindow key={c.id} session={session} copy={c} title={title} />)}
+      {notes && state.notesOut && <PopOut name="notes" title={`Notes: ${title}`} session={session} closed={() => session.dockNotes()}>{notes}</PopOut>}
+      {state.commenting && !state.commenting.copy && <CommentDialog session={session} />}
     </>
   )
 }
@@ -84,7 +110,7 @@ export function Reader() {
 const rgb = (name: ColorName) => `rgb(${COLORS[name].join(' ')})`
 
 /** In the order of the Swift app's. label opens the label list. */
-function Toolbar({ state, labelling, label }: { state: ReaderState; labelling: boolean; label: () => void }) {
+function Toolbar({ state, labelling, label, layout }: { state: ReaderState; labelling: boolean; label: () => void; layout?: ReactNode }) {
   const { paper, supplement } = state.view
   const { color, name } = state
   const button = (command: Command, face: ReactNode, label: string, shortcut: string, options: { hint?: string; pressed?: boolean; off?: boolean } = {}) => (
@@ -129,6 +155,10 @@ function Toolbar({ state, labelling, label }: { state: ReaderState; labelling: b
           {button('zoomOut', <Icon name="zoomOut" />, 'Zoom out', keys('Ctrl+−', '⌘−'))}
           {button('fit', <output id="zoom">{state.fitting ? state.columns ? 'Column' : 'Fit' : `${Math.round(state.zoom * 100)}%`}</output>, state.columns ? 'Fit column' : 'Fit page', keys('Ctrl+0', '⌘0'))}
           {button('zoomIn', <Icon name="zoomIn" />, 'Zoom in', keys('Ctrl++', '⌘+'))}
+        </div>
+        <div className="group">
+          <button id="add-pane" aria-label="Add a PDF pane" title={session.paneCount < MOST_PANES ? 'Show the PDF in another pane, at a page and zoom of its own' : 'Three panes are the most'} disabled={session.paneCount >= MOST_PANES} onClick={() => session.addCopy()}><Icon name="addPane" /></button>
+          {layout}
         </div>
         {paper && <div className={state.notes ? 'group on' : 'group'}>{button('notes', <Icon name="note" />, 'Notes', keys('Ctrl+Shift+N', '⇧⌘N'), { pressed: state.notes })}</div>}
       </>}
@@ -217,22 +247,5 @@ function SignIn({ journal, choose }: { journal: string; choose: ReactNode }) {
       </div>
       <div id="site" ref={area} />
     </div>
-  )
-}
-
-function CommentDialog({ comment }: { comment: string }) {
-  const [text, setText] = useState(comment)
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => dialog.current!.showModal(), [])
-  return (
-    <dialog ref={dialog} onCancel={() => session.finishComment(false, text)}>
-      <label htmlFor="comment-text">{comment ? 'Edit comment' : 'Comment'}</label>
-      <textarea id="comment-text" rows={5} autoFocus value={text} onChange={(e) => setText(e.target.value)} />
-      <menu>
-        <span className="spring" />
-        <button onClick={() => session.finishComment(false, text)}>Cancel</button>
-        <button value="ok" className="main" onClick={() => session.finishComment(true, text)}>OK</button>
-      </menu>
-    </dialog>
   )
 }

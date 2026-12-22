@@ -59,7 +59,7 @@ export function NoteEditor({ file: name, template, children, ref }: { file: stri
   const edit = (change: (editor: NoteTextEditor) => void) => {
     if (mode === 'reading') setMode('live')
     // Once the editor is showing.
-    requestAnimationFrame(() => open.current && change(open.current.editor))
+    host.current!.ownerDocument.defaultView!.requestAnimationFrame(() => open.current && change(open.current.editor))
   }
   const insert = (block: string) => edit((e) => e.insertBlock(block))
   useImperativeHandle(ref, () => ({ text: () => open.current?.file.text ?? '', insert, append: (text) => edit((e) => e.append(text)) }))

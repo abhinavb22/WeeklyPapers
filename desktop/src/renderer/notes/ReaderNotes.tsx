@@ -2,7 +2,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { NoteEntry } from '../../core/notes'
 import type { PaperNote } from '../../main/notes'
-import { Edge } from '../Edge'
 import { Icon } from '../Icon'
 import type { ReaderSession } from '../session'
 import { PaperDialog, TitleDialog } from './dialogs'
@@ -11,12 +10,12 @@ import { NoteEditor, type NoteHandle } from './NoteEditor'
 const { notes, menu } = window.api
 const LAST = 'lastStandaloneNote'
 
-export function ReaderNotes({ session, paperId, pages }: { session: ReaderSession; paperId: string; /** Before a page number: "p." */ pages: string }) {
-  const [width, setWidth] = useState(Number(localStorage.getItem('notesWidth')) || 400)
+export function ReaderNotes({ session, paperId, pages, canDetach, out }: { session: ReaderSession; paperId: string; /** Before a page number: "p." */ pages: string; canDetach: boolean; /** In a window of their own. */ out: boolean }) {
   const [own, setOwn] = useState<PaperNote>()
   const [others, setOthers] = useState<NoteEntry[]>([])
   /** The standalone note shown; '' while choosing one; undefined for the paper's own. */
-  const [standalone, setStandalone] = useState<string>()
+  const [standalone, setStandalone] = useState(session.standalone)
+  useEffect(() => { session.standalone = standalone }, [session, standalone])
   const [asking, setAsking] = useState<'title' | 'paper'>()
   const [hint, setHint] = useState('')
   const editor = useRef<NoteHandle>(null)
@@ -53,14 +52,15 @@ export function ReaderNotes({ session, paperId, pages }: { session: ReaderSessio
     else editor.current!.insert(reference)
   }
   return (
-    <aside id="notes-pane" aria-label="Notes" style={{ width }}>
-      <Edge side="left" label="Notes width" width={width} min={280} max={900} resize={(w) => { setWidth(w); localStorage.setItem('notesWidth', String(w)) }} />
+    <aside id="notes-pane" aria-label="Notes">
       <div className="note-bar">
         <div className="segments" role="radiogroup" aria-label="Which note">
           <button role="radio" aria-checked={standalone === undefined} onClick={() => setStandalone(undefined)}>This Paper</button>
           <button role="radio" aria-checked={standalone !== undefined} onClick={() => { if (standalone === undefined) switchTo() }}>Standalone</button>
         </div>
         {standalone && <button className="which" title="Choose another standalone note" onClick={choose}><span>{others.find((n) => n.file === standalone)?.title ?? standalone}</span><Icon name="down" /></button>}
+        <span className="spring" />
+        {canDetach && <button aria-label={out ? 'Put the notes back' : 'Open the notes in their own window'} title={out ? 'Put the notes back beside the PDF' : 'Open in their own window'} onClick={() => out ? session.dockNotes() : session.detachNotes()}><Icon name={out ? 'putBack' : 'popOut'} /></button>}
       </div>
       {hint && <div className="banner" role="status"><span>{hint}</span></div>}
       {standalone === '' ? (
