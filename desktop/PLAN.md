@@ -233,14 +233,17 @@ Ordered by how much they are likely to be missed.
     Still to do: publish both, and try Firefox and the `.deb` on real computers.
 14. [x] **Supplementary files**, dropping files on a paper's row, the dropped-files sheet and Manage Files. The rules are those in `SPEC.md`.
     Different here: a PDF open in the reader stays open, with its marks, when Manage Files gives it another role; dropped files that can't be
-    read are reported; and on Windows and Linux "Add Supplementary Files…" takes files only (folders can be dropped). Exporting them in ZIPs
-    comes with item 16.
+    read are reported; and on Windows and Linux "Add Supplementary Files…" takes files only (folders can be dropped).
 15. [x] **Several PDF panes**, layouts, pop-out PDF and detached notes. The rules are those in `SPEC.md`. A window of its own is drawn by the
     reader's page (`PopOut` in `Panes.tsx`), so it's the same PDF, marks, undo and notes, not a copy kept in step. That means code for the PDF
     and notes must use its own element's window and document, not the global ones.
     Different here: dragged onto the reader, the notes' window goes back after being held there for a moment, as Electron can't tell when the
     mouse is let go; on Linux only the button and closing it do that. A pane's divider also moves with the arrow keys.
-16. [ ] **Export**: ZIP exports, notes as PDF, Add Notes to Paper.
+16. [x] **Export**: ZIP exports, notes as PDF, Add Notes to Paper. The rules are those in `SPEC.md`. ZIPs are written by `src/main/zip.ts`, as packages
+    either can't keep links or can't go past 4 GB. Notes are printed by a hidden window (`src/main/notePdf.ts`), and their footer has the Swift
+    app's words, so each app replaces the other's pages.
+    Different here: on Windows "Everything" always has copies in the label folders, as links don't unpack there; adding notes from the Notes
+    page while a reader has the paper open is done by that reader; and undo starts afresh after adding or removing notes.
 17. [ ] **Cell full issues**. Emailing a paper works from its row, with the wording chosen in Settings ▸ Email (link only; mail
     links can't carry attachments, and on Windows a long abstract is cut short, as longer links don't open).
 18. [x] **Backup and restore**. The Mac's `backup.plist` is only read, never written. This app's own are in
@@ -258,8 +261,7 @@ Ordered by how much they are likely to be missed.
 23. [ ] Update `README.md`, `SPEC.md` (a Windows and Linux section) and `SYNC.md`, then merge into `main`.
 24. [x] **Same look as the Mac app**: sidebar, header, filters, paper rows, reading list, notes list and the reader's
     toolbar. Icons are
-    our own drawings, as Apple's may only be used on Apple's systems. The buttons for Export ZIP
-    and the ? tours come with those features.
+    our own drawings, as Apple's may only be used on Apple's systems. The ? tours come with item 19.
 
 25. [x] **Mac widgets**: the Swift app's own, compiled into this one when it's packaged (`scripts/widgets.mjs`), with their settings.
     Three pieces of Swift in `widget/`: a helper program for the storage shared with the widgets and Apple Intelligence (`main.swift`), and a

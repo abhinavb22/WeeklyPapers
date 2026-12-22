@@ -2,7 +2,7 @@
 // label folders and is left alone, and .weeklypapers/backup.plist is read, never written.
 import { constants } from 'node:fs'
 import { copyFile, cp, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import type { Collection, ReadingItem } from '../core/collection'
 import { suggestedFileName, type Paper } from '../core/papers'
 import type { Settings } from '../core/settings'
@@ -31,6 +31,7 @@ export class Folder {
   supplementFolder = (p: Paper) => this.file(p).replace(/\.pdf$/, SUPPLEMENTS)
   supplements = (p: Paper): SupplementFile[] => this.supplementary.get(basename(this.supplementFolder(p))) ?? NONE
   isSaved = (p: Paper) => this.names.has(suggestedFileName(p))
+  get hasPdfs() { return this.names.size > 0 }
   hasSupplements = (p: Paper) => exists(this.supplementFolder(p))
 
   /** Looks at Papers/ again. Returns whether anything changed. Fails when the folder itself isn't there. */
@@ -53,6 +54,19 @@ export class Folder {
     this.names = names
     this.supplementary = supplementary
     return changed
+  }
+
+  /** Every PDF, and what's in the supplementary folders. name: from Papers/, with / between folders. */
+  async everything(): Promise<{ name: string; path: string }[]> {
+    const inside = await Promise.all([...this.supplementary.keys()].map(async (folder) => {
+      const entries = await readdir(join(this.papers, folder), { recursive: true, withFileTypes: true })
+      const files = await Promise.all(entries.map(async (e) => {
+        const path = join(e.parentPath, e.name), name = relative(this.papers, path).split(sep)
+        return !name.some(isHidden) && (await stat(path).catch(() => undefined))?.isFile() ? [{ name: name.join('/'), path }] : []
+      }))
+      return files.flat()
+    }))
+    return [...[...this.names].map((name) => ({ name, path: join(this.papers, name) })), ...inside.flat()]
   }
 
   // MARK: Supplementary files

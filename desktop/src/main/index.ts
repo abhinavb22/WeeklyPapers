@@ -11,30 +11,33 @@ import { searchOrcid } from '../core/peopleSearch'
 import { FORMATS, isStyle, writeCitations, type CitationFormat } from '../core/citations'
 import { articleURL, arxivIdOf, CONTENT_TYPES, displayJournal, doiOf, doiURL, plainTitle, pmidOf, TYPE_TITLES, type Paper } from '../core/papers'
 import type { Wording } from '../core/email'
+import { noteEntry } from '../core/notes'
 import type { ImportFields, ManualDraft } from '../core/imports'
 import { opensInBrowser, proxied } from '../core/pdfs'
 import type { Settings } from '../core/settings'
 import { opensHere } from '../core/supplements'
 import type { TopicGroup } from '../core/topics'
-import type { PdfAbout } from '../pdf/types'
+import type { PageSize, PdfAbout } from '../pdf/types'
 import { Backups } from './backups'
 import { BrowserAdd } from './browserAdd'
 import { Downloads } from './downloads'
 import { Drops } from './drops'
 import { Folder, type Backup } from './folder'
+import { notePdf, usualPage } from './notePdf'
 import { Fetched } from './fetched'
-import { replaceFile } from './files'
+import { PdfFile, replaceFile } from './files'
 import { createMenu, styleItem, type Command } from './menu'
 import { Citations } from './citations'
 import { Imports } from './imports'
 import { Library } from './library'
-import { Notes } from './notes'
+import { Notes, type PrintedNote } from './notes'
 import { Publishers } from './publishers'
 import { Reader } from './reader'
 import { Secret } from './secrets'
 import { JsonFile } from './store'
 import { devicesIn, Sync } from './sync'
 import { widgetHelper, Widgets } from './widgets'
+import { ZipExport } from './zipExport'
 import { Weekly, type TopicCount, type View } from './weekly'
 
 const PDF_FILTER = [{ name: 'PDF', extensions: ['pdf'] }]
@@ -51,6 +54,7 @@ let sync: Sync
 let backups: Backups
 let widgets: Widgets | undefined
 let notes: Notes
+let zips: ZipExport
 let fetched: Fetched
 let downloads: Downloads
 let drops: Drops
@@ -66,6 +70,9 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 
 // MARK: Windows
 
+const addressOf = (page: '' | '?reader' | '?print') => (process.env.ELECTRON_RENDERER_URL ?? 'app://weeklypapers/index.html') + page
+const webPreferences = { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false }
+
 function openWindow(page: '' | '?reader', width: number): BrowserWindow {
   const window = new BrowserWindow({
     width,
@@ -75,11 +82,11 @@ function openWindow(page: '' | '?reader', width: number): BrowserWindow {
     // On a Mac the page's own toolbar is the title bar.
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 19 } } : {}),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1A1D24' : '#F7F8FA',
-    webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
+    webPreferences,
   })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => event.preventDefault())
-  void window.loadURL((process.env.ELECTRON_RENDERER_URL ?? 'app://weeklypapers/index.html') + page)
+  void window.loadURL(addressOf(page))
   return window
 }
 
@@ -319,6 +326,49 @@ ipcMain.handle('notes:choose-pictures', async (event) => {
 ipcMain.handle('notes:add-pictures', (event, sources: (string | Uint8Array)[]) => addPictures(windowOf(event), sources))
 ipcMain.handle('notes:link', (_, url: string) => { if (/^(https?|mailto):/i.test(url)) return shell.openExternal(url) })
 
+// MARK: Notes as PDF pages
+
+/** Never shown: only for printing. */
+function printer() {
+  const window = new BrowserWindow({ show: false, webPreferences })
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.webContents.on('will-navigate', (event) => event.preventDefault())
+  return { window, loaded: window.loadURL(addressOf('?print')) }
+}
+function printed({ file, text, paper: id }: PrintedNote, size: PageSize) {
+  const paper = id === undefined ? undefined : weekly.paper(id)
+  return notePdf(printer, text, paper ? plainTitle(paper) : noteEntry(file, 0, text).title, size)
+}
+/** Papers' PDFs that notes are being added to, which mustn't change meanwhile. */
+const receiving = new Map<string, PdfFile>()
+
+ipcMain.handle('notes:pdf', (_, note: PrintedNote, size: PageSize) => printed(note, size))
+ipcMain.handle('notes:export-pdf', async (event, note: PrintedNote, size?: PageSize) => {
+  const { filePath } = await dialog.showSaveDialog(windowOf(event), { defaultPath: join(notes.folder ?? app.getPath('documents'), note.file.replace(/\.md$/i, '.pdf')), filters: PDF_FILTER })
+  if (!filePath) return undefined
+  await replaceFile(filePath, await printed(note, size ?? usualPage()))
+  return basename(filePath)
+})
+ipcMain.handle('notes:read-paper', async (_, note: PrintedNote & { paper: string }, remove: boolean) => {
+  const paper = fileOwner(note.paper), path = library.isSaved(paper) ? library.folder!.file(paper) : fetched.has(paper) ? fetched.file(paper) : undefined
+  if (!path) throw new Error('This paper has no PDF yet. Get its PDF first, then add the notes.')
+  const reader = [...readers.values()].find((r) => r.file?.path === path)
+  if (reader) {
+    if (reader.window.isMinimized()) reader.window.restore()
+    reader.window.focus()
+    reader.window.webContents.send('reader:note-pages', note, remove)
+    return undefined
+  }
+  const file = new PdfFile(path)
+  receiving.set(note.paper, file)
+  return (await file.read()).bytes
+})
+ipcMain.handle('notes:write-paper', async (_, id: string, bytes: Uint8Array) => {
+  const file = receiving.get(id)!
+  receiving.delete(id)
+  return file.write(bytes)
+})
+
 async function addPictures(window: BrowserWindow, sources: (string | Uint8Array)[]): Promise<string[]> {
   const names: string[] = []
   for (const source of sources) await attempt(window, 'Couldn’t add the picture', async () => { names.push(await notes.addPicture(source)) })
@@ -327,7 +377,7 @@ async function addPictures(window: BrowserWindow, sources: (string | Uint8Array)
 
 // MARK: Weekly
 
-const view = (): View => ({ ...weekly.view(publishers.savedAt), downloading: downloads.left, sync: sync.view(), backup: backups.view(), widgets: widgets?.view() })
+const view = (): View => ({ ...weekly.view(publishers.savedAt), downloading: downloads.left, exporting: zips.busy, sync: sync.view(), backup: backups.view(), widgets: widgets?.view() })
 
 ipcMain.handle('weekly:view', () => view())
 ipcMain.handle('weekly:refresh', () => weekly.refresh(true))
@@ -419,6 +469,9 @@ ipcMain.handle('library:rename-label', (_, label: string, name: string) => libra
 ipcMain.handle('library:delete-label', async (event, label: string) => {
   if (await confirm(windowOf(event), `Delete the label “${label}”?`, 'It’s taken off every paper, with any labels inside it. The papers and their PDFs stay.', 'Delete')) library.deleteLabel(label)
 })
+/** ids: the papers in the list now. */
+ipcMain.handle('library:export-menu', (event, ids: string[], name: string) => zips.menu(windowOf(event), ids.flatMap((id) => library.collection.papers.find((p) => p.id === id) ?? []), name).popup({ window: windowOf(event) }))
+ipcMain.handle('library:export-label', (event, label: string) => zips.label(windowOf(event), label))
 ipcMain.handle('library:remove', (_, id: string) => library.toggleRemoving(id))
 ipcMain.handle('library:list', (_, id: string) => library.toggleListed(id))
 ipcMain.handle('library:read', (_, id: string) => library.toggleRead(id))
@@ -686,7 +739,7 @@ function paperMenu(paper: Paper, window: BrowserWindow): Menu {
 /** Changes often come in bursts, so the windows are told at most once every 50 ms. */
 function sendChanges() {
   let waiting = false, papers: Paper[] | undefined, folder: Folder | undefined
-  weekly.onChange = publishers.onChange = downloads.onChange = sync.onChange = backups.onChange = () => {
+  weekly.onChange = publishers.onChange = downloads.onChange = sync.onChange = backups.onChange = zips.onChange = () => {
     sync.changed()
     backups.changed()
     widgets?.changed()
@@ -758,6 +811,7 @@ function start() {
     widgets = new Widgets(helper, stored('widgets.json'), library, weekly)
     widgets.onChange = () => main?.webContents.send('view', view())
   }
+  zips = new ZipExport(library)
   sendChanges()
 
   Menu.setApplicationMenu(createMenu((command) => void run(command), (style) => weekly.changeSettings({ defaultCitationStyle: style })))
@@ -801,7 +855,7 @@ if (app.requestSingleInstanceLock()) {
     event.preventDefault()
     // Every window is closed by now. Quitting again from here would hang.
     // A cloud drive may be slow to answer. What isn't shared now is next time.
-    void Promise.race([Promise.all([sync.finish(), backups.finish(), widgets?.finish()]), sleep(5000)]).then(() => Promise.all([drops.forgetAll(), weekly.saved(), publishers.saved(), notes.saved(), citations.saved()])).finally(() => app.exit())
+    void Promise.race([Promise.all([sync.finish(), backups.finish(), widgets?.finish()]), sleep(5000)]).then(() => Promise.all([zips.stop(), drops.forgetAll(), weekly.saved(), publishers.saved(), notes.saved(), citations.saved()])).finally(() => app.exit())
   })
   void app.whenReady().then(start)
 } else {

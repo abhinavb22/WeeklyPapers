@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { isInside } from '../core/collection'
+import { isInside, labelParts } from '../core/collection'
 import type { Row } from '../core/weekly'
 import type { View } from '../main/weekly'
 import { Icon } from './Icon'
@@ -30,7 +30,8 @@ export function usePaperFilter(known: string[]) {
   }
 }
 
-export function LabelBar({ filter, view }: { filter: ReturnType<typeof usePaperFilter>; view: View }) {
+/** shown: the papers in the list now. */
+export function LabelBar({ filter, view, shown }: { filter: ReturnType<typeof usePaperFilter>; view: View; shown: Row[] }) {
   const [picking, setPicking] = useState(false)
   const [renaming, setRenaming] = useState<string>()
   const papers = filter.savedOnly ? view.collection.filter((r) => r.saved) : view.collection
@@ -38,10 +39,12 @@ export function LabelBar({ filter, view }: { filter: ReturnType<typeof usePaperF
   const unlabelled = papers.filter((r) => !r.labels.length).length
   const isGroup = (label: string) => view.labels.some((l) => l !== label && isInside(l, label))
   const change = async (label: string) => {
-    const chosen = await menu(['Rename or Move…', isGroup(label) ? 'Delete Group…' : 'Delete Label…'])
+    const chosen = await menu(['Rename or Move…', isGroup(label) ? 'Delete Group…' : 'Delete Label…', 'Export as ZIP…'])
     if (chosen === 0) { setPicking(false); setRenaming(label) }
     if (chosen === 1) void weekly.deleteLabel(label)
+    if (chosen === 2) void weekly.exportLabel(label)
   }
+  const name = filter.labels.map((l) => labelParts(l).join(' - ')).join(filter.matchAll ? ' + ' : ' or ') || (filter.noLabel ? 'No label' : filter.savedOnly ? 'Saved papers' : 'Collections')
   return (
     <div className="bar" role="group" aria-label="Labels">
       <button className="chip" data-color="green" aria-pressed={filter.savedOnly} title="Show only papers with a PDF in your Papers folder" onClick={filter.toggleSaved}><Icon name="ticked" />Saved <span>{view.collection.filter((r) => r.saved).length}</span></button>
@@ -60,6 +63,8 @@ export function LabelBar({ filter, view }: { filter: ReturnType<typeof usePaperF
       )}
       <button className="chip dashed" id="filter-labels" aria-expanded={picking} title="Filter by a label, or show papers with no label" onClick={() => setPicking(true)}><Icon name="plus" />Filter</button>
       {(filter.savedOnly || filter.noLabel || filter.labels.length > 0) && <button className="link" onClick={filter.clear}>Clear</button>}
+      <span className="spring" />
+      <button className="link" id="export-zip" aria-busy={view.exporting} disabled={view.exporting} title="Save the PDFs of the papers shown, of a label or of everything as a ZIP file" onClick={() => weekly.exportMenu(shown.map((r) => r.id), name)}><Icon name="share" />{view.exporting ? 'Exporting…' : 'Export ZIP'}</button>
       {picking && <LabelPicker title="Filter by label" labels={view.labels} on={filter.labels} count={count} toggle={filter.setLabel} close={() => setPicking(false)} change={change}
         noLabel={{ on: filter.noLabel, count: unlabelled, toggle: filter.toggleNoLabel }} />}
       {renaming && <RenameDialog label={renaming} close={() => setRenaming(undefined)} />}

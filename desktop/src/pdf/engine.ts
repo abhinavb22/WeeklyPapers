@@ -1,4 +1,5 @@
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium'
+import { NOTES_PAGE } from '../core/notes'
 import { plainText, textIn } from './selection'
 import type { Mark, MarkKind, NewMark, PageSize, PageText, PdfAbout, Rect, RGB } from './types'
 
@@ -221,6 +222,32 @@ export class PdfEngine {
     return this.removed.size ? this.withoutRemoved(bytes) : bytes
   }
 
+  /** The PDF with the pages of another at its end, in place of notes added there before. The open one doesn't change. bytes: undefined if there's nothing to do. */
+  withNotes(notes?: Uint8Array): { bytes?: Uint8Array<ArrayBuffer>; removed: number; added: number } {
+    const { p } = this
+    const count = p.FPDF_GetPageCount(this.doc)
+    let kept = count
+    while (kept > 1 && this.text(kept - 1).chars.join('').replace(/\s+/g, ' ').includes(NOTES_PAGE)) kept--
+    const removed = count - kept
+    if (!removed && !notes) return { removed, added: 0 }
+    return this.edited(this.save(), (copy) => {
+      for (let i = count - 1; i >= kept; i--) p.FPDFPage_Delete(copy, i)
+      if (!notes) return { bytes: this.write(copy), removed, added: 0 }
+      return this.scratch(notes.length, (file) => {
+        p.pdfium.HEAPU8.set(notes, file)
+        const source = p.FPDF_LoadMemDocument(file, notes.length, '')
+        if (!source) throw new Error('The notes couldn’t be made into pages.')
+        try {
+          const added = p.FPDF_GetPageCount(source)
+          if (!p.FPDF_ImportPages(copy, source, '', kept)) throw new Error('The notes couldn’t be added to this PDF.')
+          return { bytes: this.write(copy), removed, added }
+        } finally {
+          p.FPDF_CloseDocument(source)
+        }
+      })
+    })
+  }
+
   /** Deletes the removed marks from a copy, so the open document can still bring them back. */
   private withoutRemoved(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
     const { p } = this
@@ -230,20 +257,24 @@ export class PdfEngine {
       this.eachMarkAnnotation(index, (_annot, _subtype, group, i) => { if (this.removed.has(`${index}:${group}`)) list.unshift(i) })
       doomed.set(index, list)
     }
+    return this.edited(bytes, (copy) => {
+      for (const [index, list] of doomed) {
+        const page = p.FPDF_LoadPage(copy, index)
+        for (const i of list) p.FPDFPage_RemoveAnnot(page, i)
+        p.FPDF_ClosePage(page)
+      }
+      return this.write(copy)
+    })
+  }
+
+  /** Works on a copy, beside the open document. */
+  private edited<T>(bytes: Uint8Array, edit: (copy: number) => T): T {
+    const { p } = this
     return this.scratch(bytes.length, (file) => {
       p.pdfium.HEAPU8.set(bytes, file)
       const copy = p.FPDF_LoadMemDocument(file, bytes.length, '')
       if (!copy) throw new Error('The PDF couldn’t be written.')
-      try {
-        for (const [index, list] of doomed) {
-          const page = p.FPDF_LoadPage(copy, index)
-          for (const i of list) p.FPDFPage_RemoveAnnot(page, i)
-          p.FPDF_ClosePage(page)
-        }
-        return this.write(copy)
-      } finally {
-        p.FPDF_CloseDocument(copy)
-      }
+      try { return edit(copy) } finally { p.FPDF_CloseDocument(copy) }
     })
   }
 

@@ -92,7 +92,7 @@ export function NotesPage({ entries, search }: { entries: NoteEntry[]; search: s
         {!shown.length && (query || entries.length ? <Empty icon="notes" title={query ? 'No notes match' : 'None of this kind yet'} /> : <Empty icon="notes" title="No notes yet">Open a paper and click Notes, or make a standalone note.</Empty>)}
       </div>
       {open ? (
-        <NoteEditor key={open.file} file={open.file} ref={editor}>
+        <NoteEditor key={open.file} file={open.file} paper={open.paperId} ref={editor}>
           {!open.linked && <button aria-label="Add a paper" title="Add a paper from Collections to the note" onClick={() => setAddingPaper(true)}><Icon name="bookmark" /></button>}
         </NoteEditor>
       ) : <Empty icon="note" title="Choose a note">Click a note on the left to read or edit it.</Empty>}

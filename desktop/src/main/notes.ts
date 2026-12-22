@@ -10,6 +10,8 @@ const PICTURES = /\.(png|jpe?g|gif|webp|bmp|svg|tiff?|heic)$/i
 
 /** What a paper's reader needs to show its note. */
 export interface PaperNote { file: string; template: string; citation: string; reference: string }
+/** To be made into pages. paper: the id of the one it's about. */
+export interface PrintedNote { file: string; text: string; paper?: string }
 export interface PaperChoice { id: string; title: string; detail: string; reference: string }
 /** known: the text the editor last read or saved, undefined for a new note. */
 export type NoteSaved = { ok: true } | { ok: false; error: string; theirs?: string }

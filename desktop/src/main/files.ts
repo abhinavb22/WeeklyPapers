@@ -39,17 +39,21 @@ export async function checkPdf(path: string) {
   if (!isPdf(buffer)) throw new Error('that file isn’t a PDF')
 }
 
-/** Writes a temporary file beside the target and swaps it in. */
-export async function replaceFile(path: string, bytes: Uint8Array) {
+export const replaceFile = (path: string, bytes: Uint8Array) => replaceWith(path, async (temporary) => {
+  const handle = await open(temporary, 'w')
+  try {
+    await handle.writeFile(bytes)
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+})
+
+/** Has a temporary file written beside the target and swaps it in. */
+export async function replaceWith(path: string, write: (temporary: string) => Promise<void>) {
   const temporary = join(dirname(path), `.${basename(path)}.tmp`)
   try {
-    const handle = await open(temporary, 'w')
-    try {
-      await handle.writeFile(bytes)
-      await handle.sync()
-    } finally {
-      await handle.close()
-    }
+    await write(temporary)
     for (let attempt = 0; ; attempt++) {
       try {
         return await rename(temporary, path)

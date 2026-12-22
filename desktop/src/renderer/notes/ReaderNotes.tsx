@@ -71,7 +71,7 @@ export function ReaderNotes({ session, paperId, pages, canDetach, out }: { sessi
           <ul className="choices">{others.map((n) => <li key={n.file}><button onClick={() => show(n.file)}><span>{n.title}</span><small>Edited {new Date(n.modified).toLocaleDateString()}</small></button></li>)}</ul>
         </div>
       ) : (
-        <NoteEditor key={standalone ?? own.file} file={standalone ?? own.file} template={standalone ? undefined : own.template} ref={editor}>
+        <NoteEditor key={standalone ?? own.file} file={standalone ?? own.file} template={standalone ? undefined : own.template} paper={standalone ? undefined : paperId} session={session} ref={editor}>
           {standalone && <button aria-label="Add a paper" title="Add this paper, or another from Collections, to the note" onClick={() => setAsking('paper')}><Icon name="bookmark" /></button>}
           <button aria-label="Quote" title="Add the text selected in the PDF as a quote, with its page" onClick={quote}><Icon name="quote" /></button>
         </NoteEditor>

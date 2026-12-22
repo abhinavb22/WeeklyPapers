@@ -5,8 +5,8 @@ import type { NoteEntry } from '../core/notes'
 import type { ImportFields, ManualDraft } from '../core/imports'
 import type { BrowserAddView } from '../main/browserAdd'
 import type { ImportsView, StagedPdf } from '../main/imports'
-import type { PdfAbout } from '../pdf/types'
-import type { NoteSaved, PaperChoice, PaperNote } from '../main/notes'
+import type { PageSize, PdfAbout } from '../pdf/types'
+import type { NoteSaved, PaperChoice, PaperNote, PrintedNote } from '../main/notes'
 import type { ReaderView } from '../main/reader'
 import type { TopicCount, View } from '../main/weekly'
 import type { Wording } from '../core/email'
@@ -49,6 +49,8 @@ const api = {
     /** The notes' window is being dragged over this one. */
     onNotesOver: (show: (over: boolean) => void) => listen('reader:notes-over', show),
     onDockNotes: (dock: () => void) => listen('reader:dock-notes', dock),
+    /** The paper's note is to be added to the PDF open here, or taken out of it. */
+    onNotePages: (change: (note: PrintedNote, remove: boolean) => void) => listen('reader:note-pages', change),
     drop: (file: File): Promise<void> => ipcRenderer.invoke('reader:drop', webUtils.getPathForFile(file)),
     /** Where the sign-in page goes. */
     place: (area: { x: number; y: number; width: number; height: number }): Promise<void> => ipcRenderer.invoke('reader:place', area),
@@ -76,6 +78,14 @@ const api = {
     addPictures: async (files: File[]): Promise<string[]> => ipcRenderer.invoke('notes:add-pictures',
       await Promise.all(files.map(async (f) => webUtils.getPathForFile(f) || new Uint8Array(await f.arrayBuffer())))),
     openLink: (url: string): Promise<void> => ipcRenderer.invoke('notes:link', url),
+    /** As a PDF of its own. size: of its pages. */
+    pdf: (note: PrintedNote, size: PageSize): Promise<Uint8Array> => ipcRenderer.invoke('notes:pdf', note, size),
+    /** Asks where. Returns the file's name, if saved. */
+    exportPdf: (note: PrintedNote, size?: PageSize): Promise<string | undefined> => ipcRenderer.invoke('notes:export-pdf', note, size),
+    /** The PDF of the note's paper, to add the note to. Undefined when a reader has it open: that one is told to do it. */
+    readPaper: (note: PrintedNote, remove: boolean): Promise<Uint8Array | undefined> => ipcRenderer.invoke('notes:read-paper', note, remove),
+    /** After reading it. */
+    writePaper: (paper: string, bytes: Uint8Array): Promise<SaveResult> => ipcRenderer.invoke('notes:write-paper', paper, bytes),
     onSaved: (saved: (file: string, text: string, editor: string) => void) => listen('notes:saved', saved),
     onRenamed: (renamed: (from: string, to: string) => void) => listen('notes:renamed', renamed),
     onChanged: (changed: () => void) => listen('notes:changed', changed),
@@ -161,6 +171,9 @@ const api = {
     setLabel: (id: string, label: string, on: boolean): Promise<void> => ipcRenderer.invoke('library:label', id, label, on),
     renameLabel: (label: string, name: string): Promise<void> => ipcRenderer.invoke('library:rename-label', label, name),
     deleteLabel: (label: string): Promise<void> => ipcRenderer.invoke('library:delete-label', label),
+    /** What can go in a ZIP: these papers, everything or a label. name: for a ZIP of these. */
+    exportMenu: (ids: string[], name: string): Promise<void> => ipcRenderer.invoke('library:export-menu', ids, name),
+    exportLabel: (label: string): Promise<void> => ipcRenderer.invoke('library:export-label', label),
     toggleRemoving: (id: string): Promise<void> => ipcRenderer.invoke('library:remove', id),
     toggleListed: (id: string): Promise<void> => ipcRenderer.invoke('library:list', id),
     toggleRead: (id: string): Promise<void> => ipcRenderer.invoke('library:read', id),

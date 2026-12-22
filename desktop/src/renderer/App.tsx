@@ -108,7 +108,7 @@ export function App() {
               toggle={() => weekly.change({ listTypes: toggled(settings.listTypes, type) })} />
           ))}
         </div>}
-        {current === 'collections' && <LabelBar filter={filter} view={view} />}
+        {current === 'collections' && <LabelBar filter={filter} view={view} shown={rows} />}
         {onPeople && <PeopleBar people={settings.people} rows={searched} chosen={authors} choose={setPeople} edit={() => setSettingsTab('people')} />}
         {!own && !onPeople && <div className="bar" role="group" aria-label="Topics">
           <span className="symbol" data-color="cyan"><Icon name="number" /></span>

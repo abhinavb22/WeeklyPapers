@@ -45,6 +45,8 @@ export interface View {
   refreshing: boolean
   /** How many PDFs are still to be fetched without asking. */
   downloading?: number
+  /** A ZIP is being made. */
+  exporting?: boolean
   lastRefresh?: number
   apiKey: { set: boolean; temporary: boolean }
   /** When the library sign-in was last saved. */

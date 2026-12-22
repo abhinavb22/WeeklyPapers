@@ -69,7 +69,7 @@ export function table(rows: string[][]): HTMLElement {
 export const properties = (pairs: [string, string][]) =>
   element('dl', 'properties', ...pairs.flatMap(([key, value]) => [element('dt', '', key), element('dd', '', inline(value))]))
 
-function block(b: Block): HTMLElement {
+export function block(b: Block): HTMLElement {
   switch (b.is) {
     case 'properties': return properties(b.pairs)
     case 'heading': return element(`h${b.level}` as 'h1', '', inline(b.text))

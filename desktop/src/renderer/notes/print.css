@@ -1,0 +1,32 @@
+/* A note on white pages, for printing into a PDF. After printStyle in App/NotesPDF.swift. Used with markdown.css. */
+:root, body { color-scheme: light; background: #fff; }
+/* The margins, which are dark otherwise when the computer's in dark mode. */
+@page { background: #fff; }
+#root { display: block; height: auto; }
+.printed {
+  --note-text: #1f2329; --note-secondary: #5f6672; --note-faint: #8a9099; --note-accent: #b0325a; --note-code: #f0f1f3; --note-mark: #ffe27ab3; --note-line: #b9bec6;
+  color: var(--note-text); font: 10.5pt/1.4 system-ui, sans-serif; overflow-wrap: anywhere;
+}
+.printed > * { margin: 0 0 6pt; }
+.printed > :is(h1, h2, h3, h4, h5, h6) { margin: 6pt 0 4pt; break-after: avoid; }
+.printed > :is(h1, h2) { margin-top: 10pt; }
+.printed > :first-child { margin-top: 0; }
+.printed h1 { font-size: 19pt; }
+.printed h2 { font-size: 15pt; }
+.printed h3 { font-size: 12.5pt; }
+.printed h4 { font-size: 11.5pt; }
+.printed :is(h5, h6) { font-size: 10.5pt; }
+.printed .about { margin-bottom: 10pt; font-size: 8.5pt; color: var(--note-secondary); white-space: pre-wrap; }
+.printed p { white-space: pre-wrap; }
+.printed .link { text-decoration: none; }
+.printed blockquote { padding: 2pt 0 2pt 9pt; border-left: 2.5pt solid #b0325ab3; color: var(--note-secondary); font-style: italic; white-space: pre-wrap; }
+.printed pre { padding: 7pt; background: var(--note-code); font: 9pt/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
+.printed hr { border: 0; border-top: 0.75pt solid var(--note-line); }
+.printed .item { display: flex; gap: 6pt; margin-bottom: 3pt; }
+.printed .item input { flex: none; margin: 2.5pt 0 0; }
+.printed .item.done span { text-decoration: line-through; color: var(--note-secondary); }
+.printed .picture { break-inside: avoid; padding: 0; }
+.printed .picture img { max-height: calc(var(--page-height) * 0.85); object-fit: contain; object-position: left top; }
+.printed .table { overflow: visible; }
+.printed table { font-size: 9.5pt; }
+.printed tr { break-inside: avoid; }

@@ -16,6 +16,34 @@ function mark(kind: 'highlight' | 'underline', start: number, end: number, comme
   return lines
 }
 
+describe('pages of notes', () => {
+  const words = () => engine.text(engine.open(engine.save()).length - 1).chars.join('')
+
+  it('are added, replaced and taken away, and marks on the paper stay', () => {
+    engine.open(makePdf(undefined, 3))
+    mark('highlight', 0, 5, 'mine')
+    const first = engine.withNotes(makePdf('/MediaBox [0 0 300 500]', 2, ['Weekly Papers notes', 'old']))
+    expect(first).toMatchObject({ removed: 0, added: 2 })
+    expect(engine.open(first.bytes!)).toHaveLength(5)
+    expect(engine.marks()).toMatchObject([{ comment: 'mine', page: 0 }])
+    const second = engine.withNotes(makePdf(undefined, 1, ['Weekly Papers notes', 'new']))
+    expect(second).toMatchObject({ removed: 2, added: 1 })
+    expect(engine.open(second.bytes!)).toHaveLength(4)
+    expect(words()).toContain('new')
+    const third = engine.withNotes()
+    expect(third).toMatchObject({ removed: 1, added: 0 })
+    expect(engine.open(third.bytes!)).toHaveLength(3)
+    expect(words()).toContain('Hello brave world')
+    expect(engine.marks()).toMatchObject([{ comment: 'mine' }])
+    expect(engine.withNotes()).toEqual({ removed: 0, added: 0 })
+  })
+
+  it('never take the first page away', () => {
+    engine.open(makePdf(undefined, 2, ['Weekly Papers notes']))
+    expect(engine.open(engine.withNotes().bytes!)).toHaveLength(1)
+  })
+})
+
 describe('markups', () => {
   it('survive saving and reopening', () => {
     engine.open(makePdf())

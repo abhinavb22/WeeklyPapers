@@ -14,6 +14,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron } from 'playwright'
@@ -515,6 +516,26 @@ if (scenario === 'library') {
   assert(copied.types.some((t) => t.includes('rtf')), `no rich text among ${copied.types}`)
   const ris = join(shots, 'out.ris')
   await app.evaluate(({ dialog }, path) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: path }) }, ris)
+  // This list as a ZIP. The menu is the system's, so its item is clicked from inside.
+  const zip = join(shots, 'list.zip')
+  await app.evaluate(({ dialog, Menu, shell }, path) => {
+    const { showSaveDialog } = dialog, { buildFromTemplate } = Menu
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: path })
+    shell.showItemInFolder = (shown) => { globalThis.shown = shown }
+    Menu.buildFromTemplate = (items) => {
+      Menu.buildFromTemplate = buildFromTemplate
+      globalThis.offered = items.map((i) => i.label ?? '-')
+      setTimeout(() => { items[0].click(); setTimeout(() => { dialog.showSaveDialog = showSaveDialog }, 500) })
+      return { popup() {} }
+    }
+  }, zip)
+  await page.click('#export-zip')
+  for (let i = 0; !await app.evaluate(() => globalThis.shown); i++) { assert(i < 80, 'no ZIP was made'); await page.waitForTimeout(100) }
+  assert.equal(await app.evaluate(() => globalThis.shown), zip)
+  assert.match((await app.evaluate(() => globalThis.offered)).join('|'), /^This List: 1 PDF…\|Everything…\|-\|One Label\|AI: 1 PDF…/)
+  assert(readFileSync(zip).includes('Collections/Lovelace_2026_Nature-Methods_Boltz-test.pdf'))
+  await page.waitForTimeout(600)
+  await app.evaluate(({ dialog }, path) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: path }) }, ris)
   await page.click('#export-citations')
   await page.screenshot({ path: `${shots}/citations.png` })
   await page.click('#citations button:has-text("Save…")')
@@ -550,7 +571,8 @@ if (scenario === 'library') {
 
   // An earlier day's backup brings a deleted label back.
   const kept = join(folder, '.weeklypapers', 'backups')
-  for (let i = 0; !existsSync(kept) || !readFileSync(join(kept, readdirSync(kept)[0], 'latest.json'), 'utf8').includes('m|To cite|manual-1'); i++) { assert(i < 120, 'nothing was backed up'); await page.waitForTimeout(100) }
+  const latest = () => { try { return readFileSync(join(kept, readdirSync(kept)[0], 'latest.json'), 'utf8') } catch { return '' } }   // the folder comes before the file
+  for (let i = 0; !latest().includes('m|To cite|manual-1'); i++) { assert(i < 120, 'nothing was backed up'); await page.waitForTimeout(100) }
   const mine = join(kept, readdirSync(kept)[0])
   const older = JSON.parse(readFileSync(join(mine, 'latest.json'), 'utf8'))
   writeFileSync(join(mine, '2026-01-02 090000.json'), JSON.stringify({ ...older, savedAt: new Date(2026, 0, 2, 9).getTime() }))
@@ -843,6 +865,45 @@ if (scenario === 'notes') {
   await page.waitForSelector('.note-text .cm-line.quote:has-text("Hello brave world")')
   await reader.screenshot({ path: `${shots}/reader-notes.png` })
 
+  // The note as a PDF, then at the end of the paper's: added, updated and taken out, with the marks kept.
+  const share = async (where, item) => {
+    await app.evaluate(({ Menu }, label) => {
+      const { buildFromTemplate } = Menu
+      Menu.buildFromTemplate = (items) => { Menu.buildFromTemplate = buildFromTemplate; setTimeout(() => items.find((i) => i.label === label).click()); return { popup() {} } }
+    }, item)
+    await where.click('[aria-label=Export]')
+    await where.waitForSelector('.note .banner', { timeout: 20000 })
+    return where.textContent('.note .banner')
+  }
+  // The app's code leaves out ".ts", which Node needs.
+  registerHooks({ resolve: (what, about, next) => next(/^\.\.?\/.*\/?[^.]+$/.test(what) && about.parentURL?.endsWith('.ts') ? `${what}.ts` : what, about) })
+  const { newEngine } = await import('./fixture.ts')
+  const engine = await newEngine(), exported = join(shots, 'note.pdf'), paperFile = join(folder, 'Papers', `${name}.pdf`)
+  const words = (i) => engine.text(i).chars.join('')
+  await app.evaluate(({ dialog }, path) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: path }) }, exported)
+  assert.equal(await share(reader, 'Export as PDF…'), 'Saved “note.pdf”.')
+  assert(engine.open(readFileSync(exported)).every((s) => Math.round(s.width) === 400 && Math.round(s.height) === 300))
+  assert.deepEqual(Array.from(engine.render(0, 400, 300).slice(0, 3)), [255, 255, 255])   // white margins, in dark mode too
+  assert.match(words(0), /Weekly Papers notes\s+·\s+Copper paper\s+·\s+page 1 of \d/)
+  await drag(reader, 0.1, 0.44, 0.7, 0.44)
+  await reader.click('#highlight')   // the menu's only for the app in front
+  assert.match(await share(reader, 'Add Notes to Paper'), /^Added \d pages? of notes/)
+  const pages = engine.open(readFileSync(paperFile)).length
+  assert(pages > 1)
+  assert.equal(engine.marks().length, 1)
+  assert.match(words(1), /Copper paper/)
+  await reader.waitForFunction((n) => document.querySelectorAll('.page').length === n, pages)
+  await reader.waitForFunction(() => [...document.querySelectorAll('.page canvas')].some((c) => c.width !== 300 && c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v) => v < 128)))
+  await reader.screenshot({ path: `${shots}/notes-in-paper.png` })
+  // From the Notes page the open reader does it.
+  assert.match(await share(page, 'Add Notes to Paper'), /is open/)
+  await reader.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Updated the notes'), null, { timeout: 20000 })
+  assert.equal(engine.open(readFileSync(paperFile)).length, pages)
+  await reader.waitForFunction(() => !document.querySelector('.note .banner'), null, { timeout: 12000 })
+  assert.match(await share(reader, 'Remove Notes from Paper'), /^Removed/)
+  assert.equal(engine.open(readFileSync(paperFile)).length, 1)
+  assert.equal(engine.marks().length, 1)
+
   // A standalone note, with a list that goes on, a paper, and a quote with its source.
   await reader.click('[role=radio]:has-text("Standalone")')
   await reader.click('button:has-text("New Standalone Note…")')
@@ -869,6 +930,12 @@ if (scenario === 'notes') {
   await page.click('.note .banner button:has-text("The Other")')
   await page.waitForSelector('.note-text .cm-line:has-text("theirs")')
   assert.equal(content(), 'theirs')
+
+  // With no reader open, the PDF on disk is changed.
+  await reader.close()
+  assert.match(await share(page, 'Add Notes to Paper'), /^Added 1 page of notes/)
+  assert.equal(engine.open(readFileSync(paperFile)).length, 2)
+  assert.match(words(1), /theirs/)
 
   // Closing straight after typing still saves.
   await page.click('.note-text .cm-content')
@@ -1155,6 +1222,7 @@ if (scenario === 'panes') {
   assert(columns[0][0] < columns[1][0] && columns[1][0] < columns[2][0] && columns.every((b) => b[1] === columns[0][1]), JSON.stringify(columns))
   const divider = await reader.locator('.divider').first().boundingBox()
   await reader.mouse.move(divider.x + 4, divider.y + 200); await reader.mouse.down(); await reader.mouse.move(divider.x + 60, divider.y + 200); await reader.mouse.move(divider.x + 104, divider.y + 200); await reader.mouse.up()
+  await reader.waitForTimeout(300)
   const resized = await boxes()
   assert(Math.abs(resized[0][2] - columns[0][2] - 100) < 4, `${columns[0]} ${resized[0]}`)
   await reader.locator('.divider').first().dblclick()

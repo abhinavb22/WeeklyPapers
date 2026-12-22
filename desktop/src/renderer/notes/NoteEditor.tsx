@@ -5,6 +5,8 @@ import { Icon } from '../Icon'
 import { NoteTextEditor } from './editor'
 import { NoteFile } from './file'
 import { render } from './markdown'
+import { changeNotePages } from './notePages'
+import type { ReaderSession } from '../session'
 
 const { notes, menu } = window.api
 const MODES = { source: 'Source', live: 'Live', reading: 'Reading' }
@@ -19,12 +21,15 @@ export interface NoteHandle {
   append: (text: string) => void
 }
 
-/** Give it a key per file. children: more buttons. */
-export function NoteEditor({ file: name, template, children, ref }: { file: string; template?: string; children?: ReactNode; ref?: Ref<NoteHandle> }) {
+/** Give it a key per file. paper: the one the note is about, by its id. session: of the reader it's in. children: more buttons. */
+export function NoteEditor({ file: name, template, paper, session, children, ref }: { file: string; template?: string; paper?: string; session?: ReaderSession; children?: ReactNode; ref?: Ref<NoteHandle> }) {
   const [mode, setMode] = useRemembered<Mode>('notesMode', 'live')
   const [theme, setTheme] = useRemembered<'day' | 'night'>('notesTheme', matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day')
   const [, redraw] = useState(0)
   const [obsidian, setObsidian] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [told, setTold] = useState<{ text: string; bad?: boolean }>()
+  useEffect(() => { if (!told || told.bad) return; const t = setTimeout(() => setTold(undefined), 8000); return () => clearTimeout(t) }, [told])
   const host = useRef<HTMLDivElement>(null)
   const reading = useRef<HTMLDivElement>(null)
   const open = useRef<{ file: NoteFile; editor: NoteTextEditor }>(undefined)
@@ -70,6 +75,26 @@ export function NoteEditor({ file: name, template, children, ref }: { file: stri
     const names = chosen === 0 ? await notes.choosePictures() : []
     if (names.length) insert(names.map((n) => `![[${n}]]`).join('\n'))
   }
+  const share = async () => {
+    const chosen = await menu(['Export as PDF…', ...(paper === undefined ? [] : ['Add Notes to Paper', 'Remove Notes from Paper'])])
+    if (chosen === undefined || !open.current) return
+    const { file } = open.current
+    setTold(undefined)
+    setExporting(true)
+    try {
+      await file.save(false, chosen !== 2)
+      const note = { file: name, text: file.text }
+      if (chosen > 0) setTold({ text: await changeNotePages({ ...note, paper: paper! }, chosen === 2, session) })
+      else {
+        const saved = await notes.exportPdf({ ...note, paper }, paper === undefined ? undefined : session?.pageSize)
+        if (saved) setTold({ text: `Saved “${saved}”.` })
+      }
+    } catch (e) {
+      setTold({ text: (e as Error).message.replace(/^.*Error: /, ''), bad: true })
+    } finally {
+      setExporting(false)
+    }
+  }
   const file = open.current?.file
   return (
     <section className="note" data-notes-theme={theme} aria-label="Note">
@@ -80,11 +105,13 @@ export function NoteEditor({ file: name, template, children, ref }: { file: stri
         <span className="spring" />
         {children}
         <button aria-label="Insert" title="Insert a picture or a table. You can also paste or drop pictures into the note" onClick={add}><Icon name="plus" /></button>
+        <button aria-label="Export" disabled={exporting || !file?.loaded} title={paper === undefined ? 'Export the note as a PDF' : 'Export the note as a PDF, or add it as pages at the end of the paper’s PDF'} onClick={share}><Icon name="share" /></button>
         <button aria-label={theme === 'night' ? 'Day theme' : 'Night theme'} title={theme === 'night' ? 'Day theme' : 'Night theme'} onClick={() => setTheme(theme === 'night' ? 'day' : 'night')}><Icon name={theme === 'night' ? 'moon' : 'sun'} /></button>
         <button aria-label="Show the file" title="Show the note’s file" onClick={() => file?.showInFolder()}><Icon name="folder" /></button>
         {obsidian && <button aria-label="Open in Obsidian" title="Open in Obsidian (when your folder is an Obsidian vault)" onClick={() => file?.openInObsidian()}><Icon name="gem" /></button>}
       </div>
       {file?.error && <div className="banner bad" role="alert"><span>{file.error}</span></div>}
+      {told && <div className={told.bad ? 'banner bad' : 'banner'} role={told.bad ? 'alert' : 'status'}><span>{told.text}</span></div>}
       {file?.theirs !== undefined && (
         <div className="banner" role="alert">
           <span>This note was changed somewhere else while you were typing. Which version do you want to keep?</span>

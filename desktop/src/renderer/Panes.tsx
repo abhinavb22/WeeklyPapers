@@ -160,9 +160,13 @@ export function PopOut({ name, title, session, opened, closed, children }: { nam
     const child = window.open('about:blank', name)
     if (!child) return latest.current.closed()
     const page = child.document
+    const styled: Promise<unknown>[] = []
     for (const style of document.querySelectorAll<HTMLElement>('link[rel=stylesheet], style')) {
       const copy = page.importNode(style, true)
-      if (style instanceof HTMLLinkElement) (copy as HTMLLinkElement).href = style.href   // the address in full
+      if (style instanceof HTMLLinkElement) {
+        (copy as HTMLLinkElement).href = style.href   // the address in full
+        styled.push(new Promise((done) => { copy.onload = copy.onerror = done }))
+      }
       page.head.append(copy)
     }
     const root = page.createElement('div')
@@ -172,7 +176,8 @@ export function PopOut({ name, title, session, opened, closed, children }: { nam
     let open = true
     // Closed by hand: what's in it is put away while its page is still there.
     child.addEventListener('beforeunload', () => { if (open) { open = false; latest.current.closed() } })
-    setShown(child)
+    // Without its styles a PDF can't scroll to its place.
+    void Promise.all(styled).then(() => { if (open) setShown(child) })
     return () => { open = false; stop(); child.close() }
   }, [name, session])
   useEffect(() => { if (shown) shown.document.title = title }, [shown, title])

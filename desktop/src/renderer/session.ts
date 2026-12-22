@@ -2,7 +2,9 @@ import type { Command } from '../main/menu'
 import type { ReaderView } from '../main/reader'
 import { createPdfClient } from '../pdf/client'
 import type { Mark, NewMark, PageSize, RGB } from '../pdf/types'
+import type { PrintedNote } from '../main/notes'
 import { undoTyping } from './notes/editor'
+import { told } from './notes/notePages'
 import { useSyncExternalStore } from 'react'
 import { MOST_PANES } from './layouts'
 import { Viewer, type Place } from './viewer'
@@ -128,6 +130,8 @@ export class ReaderSession {
       void this.save().then(() => { if (!this.dirty) window.close() })
     })
     this.listen(window, () => { if (this.isPopped(this.active)) this.activate(this.viewer) })
+    window.api.reader.onNotePages((note, remove) => void this.changeNotePages(note, remove).then((changed) => this.set({ status: told(changed, remove) }),
+      (e: Error) => this.set({ status: `Couldn’t change the notes in the paper: ${e.message}` })))
     window.api.reader.onDockNotes(() => this.dockNotes())
     window.addEventListener('dragover', (e) => e.preventDefault())
     window.addEventListener('drop', (e) => {
@@ -296,6 +300,50 @@ export class ReaderSession {
         this.set({ status: 'Saved', error: undefined })
       }
     })
+  }
+
+  /** The PDF open here is the paper's own, not a supplementary one. */
+  get showsPaper() { return this.state.name !== undefined && this.state.view.paper !== undefined && !this.state.view.supplement }
+  /** Of the first page. */
+  get pageSize() { return this.sizes?.[0] }
+
+  /** The note's pages go at the end of the PDF, in place of any there, or those are only taken away. Undo starts afresh, as its marks may have been on them. */
+  changeNotePages(note: PrintedNote, remove: boolean): Promise<{ removed: number; added: number }> {
+    const change = this.saving.then(async () => {
+      if (!this.sizes) throw new Error('The PDF isn’t open yet.')
+      const pages = remove ? undefined : await window.api.notes.pdf(note, this.sizes[0])
+      clearTimeout(this.saveTimer)
+      const unsaved = this.dirty
+      try {
+        for (;;) {
+          this.dirty = false
+          const { bytes, ...counts } = await this.pdf.withNotes(pages)
+          const result = bytes && await window.api.reader.write(bytes)
+          if (result && !result.ok) throw new Error(result.error)
+          if (!bytes) { this.dirty ||= unsaved; return counts }
+          if (this.dirty) continue   // marked meanwhile
+          // Marks made from here on reach the engine after it has opened the new PDF.
+          const opening = this.pdf.open(bytes)
+          this.done = []
+          this.undone = []
+          const sizes = this.sizes = await opening
+          this.set({ status: 'Saved', error: undefined, canUndo: false, canRedo: false })
+          await Promise.all([this.viewer, ...this.copies.values()].map((v) => {
+            const place = v.whereabouts
+            return v.showAt(sizes, { ...place, page: Math.min(place.page, sizes.length - 1) })
+          }))
+          if (this.state.finding) void this.search()
+          return counts
+        }
+      } catch (e) {
+        this.dirty ||= unsaved
+        throw e
+      } finally {
+        if (this.dirty) this.saveTimer = window.setTimeout(() => this.save(), SAVE_DELAY)
+      }
+    })
+    this.saving = change.then(() => {}, () => {})
+    return change
   }
 
   /** Copies the PDF, with its marks, into the user's folder. */

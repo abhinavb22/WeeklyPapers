@@ -150,6 +150,15 @@ export function tableLength(lines: string[], start: number): number {
   return end - start
 }
 
+/** In the footer of every page of notes in a PDF. The Swift app looks for the same words, so they can't change. */
+export const NOTES_PAGE = 'Weekly Papers notes'
+
+/** The authors on one line, and where and when it was published on the next. */
+export function printedAbout(pairs: [string, string][]): string {
+  const of = (key: string) => pairs.find(([k]) => k === key)?.[1]
+  return [of('authors'), ['journal', 'date', 'doi'].map(of).filter(Boolean).join('  ·  ')].filter(Boolean).join('\n')
+}
+
 /** Properties worth reading: long author lists are cut short, and the title and tags left out. */
 export function shownProperties(lines: string[]): [string, string][] {
   const pairs: [string, string[]][] = []
