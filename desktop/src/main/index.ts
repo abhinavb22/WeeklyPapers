@@ -1,5 +1,7 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, net, powerMonitor, protocol, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import { hostname } from 'node:os'
 import { basename, join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { setFetch } from '../core/http'
 import { linkArgument, readLink } from '../core/browserAdd'
@@ -27,6 +29,8 @@ import { Publishers } from './publishers'
 import { Reader } from './reader'
 import { Secret } from './secrets'
 import { JsonFile } from './store'
+import { devicesIn, Sync } from './sync'
+import { widgetHelper, Widgets } from './widgets'
 import { Weekly, type TopicCount, type View } from './weekly'
 
 const PDF_FILTER = [{ name: 'PDF', extensions: ['pdf'] }]
@@ -39,6 +43,8 @@ const rendererFolder = join(import.meta.dirname, '../renderer')
 let main: BrowserWindow | undefined
 let weekly: Weekly
 let library: Library
+let sync: Sync
+let widgets: Widgets | undefined
 let notes: Notes
 let fetched: Fetched
 let downloads: Downloads
@@ -105,6 +111,7 @@ function openLink(link: string) {
   const paper = what && 'open' in what ? weekly.paper(what.open) : undefined
   if (paper) return openReader({ paper })
   showMain()
+  if (what && 'readingList' in what) sendWhenLoaded('readingList')
   if (what && 'add' in what) void browserAdd.receive(what.add)
 }
 
@@ -250,7 +257,7 @@ async function addPictures(window: BrowserWindow, sources: (string | Uint8Array)
 
 // MARK: Weekly
 
-const view = (): View => ({ ...weekly.view(publishers.savedAt), downloading: downloads.left })
+const view = (): View => ({ ...weekly.view(publishers.savedAt), downloading: downloads.left, sync: sync.view(), widgets: widgets?.view() })
 
 ipcMain.handle('weekly:view', () => view())
 ipcMain.handle('weekly:refresh', () => weekly.refresh(true))
@@ -261,6 +268,9 @@ ipcMain.handle('weekly:api-key', (_, key: string) => weekly.setApiKey(key))
 ipcMain.handle('weekly:test-key', (_, key: string) => weekly.testApiKey(key))
 ipcMain.handle('weekly:count-topic', (_, source: TopicCount, topic: TopicGroup) => weekly.countTopic(source, topic))
 ipcMain.handle('weekly:preview-email', (_, wording: Wording) => weekly.previewEmail(wording))
+ipcMain.handle('widgets:rewrite', () => widgets?.rewriteSummaries())
+ipcMain.handle('sync:turn', (_, on: boolean) => sync.turn(on))
+ipcMain.handle('sync:forget', (event, id: string) => attempt(windowOf(event), 'Couldn’t forget the device', () => sync.forget(id)))
 ipcMain.handle('weekly:dismiss', (_, id: string) => weekly.toggleDismissed(id))
 ipcMain.handle('weekly:later', (_, id: string) => weekly.toggleLater(id))
 ipcMain.handle('weekly:restore', (_, id: string) => weekly.restore(id))
@@ -413,12 +423,22 @@ async function chooseFolder(window?: BrowserWindow): Promise<boolean> {
     return false
   }
   await attempt(window, 'Couldn’t use the folder', async () => {
-    const backup = await folder.backup()
-    if (backup) {
+    const others = await devicesIn(folder.path, sync.device)
+    const backup = others.length ? undefined : await folder.backup()
+    if (others.length && !sync.on) {
+      const { response } = await ask(window, {
+        type: 'question', buttons: ['Turn On Sync', 'Not Now', 'Cancel'], defaultId: 0, cancelId: 2,
+        message: `Sync with ${new Intl.ListFormat(undefined).format(others)}?`,
+        detail: 'This folder is already synced with another device. With sync on, Collections, labels, the reading list, Come back later, Dismissed and settings are the same on both.\n\nThe first time, the two devices’ Collections are combined. Where both have a different setting, the other device’s is kept.',
+      })
+      if (response === 2) return
+      await library.use(folder)
+      if (response === 0) await sync.turn(true)
+    } else if (backup) {
       const { response } = await ask(window, {
         type: 'question', buttons: ['Bring In', 'Start Without', 'Cancel'], defaultId: 0, cancelId: 2,
         message: 'Bring in the Collections from this folder?',
-        detail: `The Mac app backed up ${backup.collection.papers.length} papers with their labels, the reading list and settings here on ${backup.savedAt.toLocaleString()}. Changes you make here afterwards don’t reach the Mac app yet.`,
+        detail: `The Mac app backed up ${backup.collection.papers.length} papers with their labels, the reading list and settings here on ${backup.savedAt.toLocaleString()}. To keep the two the same afterwards, turn on sync in both apps’ settings.`,
       })
       if (response === 2) return
       await library.use(folder)
@@ -491,7 +511,9 @@ function paperMenu(paper: Paper, window: BrowserWindow): Menu {
 /** Changes often come in bursts, so the windows are told at most once every 50 ms. */
 function sendChanges() {
   let waiting = false, papers: Paper[] | undefined, folder: Folder | undefined
-  weekly.onChange = publishers.onChange = downloads.onChange = () => {
+  weekly.onChange = publishers.onChange = downloads.onChange = sync.onChange = () => {
+    sync.changed()
+    widgets?.changed()
     if (library.collection.papers !== papers || library.folder !== folder) {
       ({ folder, collection: { papers } } = library)
       citations.changed()
@@ -535,6 +557,7 @@ function start() {
   const stored = <T extends object>(name: string) => new JsonFile<T>(join(app.getPath('userData'), name))
   library = new Library({ folder: stored('folder.json'), collection: stored('collection.json'), reading: stored('reading-list.json') }, (path) => shell.trashItem(path))
   weekly = new Weekly({ settings: stored('settings.json'), data: stored('weekly.json'), triage: stored('triage.json'), people: stored('people.json') }, new Secret(stored('keys.json'), 'springerKey'), library)
+  sync = new Sync({ sync: stored('sync.json'), ledger: stored('sync-ledger.json') }, library, weekly, hostname().replace(/\.local$/, ''), (path) => shell.trashItem(path))
   fetched = new Fetched(join(app.getPath('userData'), 'Fetched PDFs'))
   publishers = new Publishers(new Secret(stored('sign-in.json'), 'cookies'))
   downloads = new Downloads(fetched, publishers, () => weekly.proxyPrefix, () => weekly.wanted())
@@ -551,6 +574,11 @@ function start() {
   weekly.others = imports.papers
   browserAdd = new BrowserAdd(library)
   browserAdd.onChange = () => weekly.onChange()
+  const helper = widgetHelper()
+  if (helper) {
+    widgets = new Widgets(helper, stored('widgets.json'), library, weekly)
+    widgets.onChange = () => main?.webContents.send('view', view())
+  }
   sendChanges()
 
   Menu.setApplicationMenu(createMenu((command) => void run(command), (style) => weekly.changeSettings({ defaultCitationStyle: style })))
@@ -561,6 +589,7 @@ function start() {
   else if (pdf) openReader({ path: pdf })
   else showMain()
 
+  sync.start()
   const check = () => {
     void weekly.refresh(false)
     fetched.cleanUp(new Set([...readers.values()].flatMap((r) => r.file?.path ?? []))).catch((e) => console.error('Couldn’t clean up fetched PDFs:', e))
@@ -590,7 +619,8 @@ if (app.requestSingleInstanceLock()) {
     if (!weekly) return
     event.preventDefault()
     // Every window is closed by now. Quitting again from here would hang.
-    void Promise.all([weekly.saved(), publishers.saved(), notes.saved(), citations.saved()]).finally(() => app.exit())
+    // A cloud drive may be slow to answer. What isn't shared now is next time.
+    void Promise.race([Promise.all([sync.finish(), widgets?.finish()]), sleep(5000)]).then(() => Promise.all([weekly.saved(), publishers.saved(), notes.saved(), citations.saved()])).finally(() => app.exit())
   })
   void app.whenReady().then(start)
 } else {

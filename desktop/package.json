@@ -16,7 +16,7 @@
     "extension": "node scripts/extension.mjs",
     "package": "npm run build && electron-builder --publish never",
     "package:local": "npm run build && electron-builder --publish never -c.productName=WeeklyPapers-electron -c.directories.output=dist/local",
-    "test:app": "node test/app.mjs smoke && node test/app.mjs weekly && node test/app.mjs people && node test/app.mjs imports && node test/app.mjs browser && node test/app.mjs library && node test/app.mjs reader && node test/app.mjs notes"
+    "test:app": "node test/app.mjs smoke && node test/app.mjs weekly && node test/app.mjs people && node test/app.mjs imports && node test/app.mjs browser && node test/app.mjs library && node test/app.mjs reader && node test/app.mjs notes && node test/app.mjs sync"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -57,7 +57,8 @@
         "weeklypapers"
       ]
     },
-    "icon": "../Artwork/AppIcon-dark.png",
+    "icon": "icons/icon.png",
+    "afterPack": "scripts/widgets.mjs",
     "linux": {
       "target": [
         "tar.gz",
@@ -69,6 +70,12 @@
     },
     "mac": {
       "appId": "com.weeklypapers.desktop",
+      "icon": "icons/mac.png",
+      "signIgnore": [
+        "/PlugIns/",
+        "/MacOS/weekly-papers-widgets$",
+        "/Resources/widgets\\.node$"
+      ],
       "target": "dir"
     },
     "win": {

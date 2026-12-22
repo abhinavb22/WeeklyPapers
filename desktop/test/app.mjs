@@ -6,9 +6,11 @@
 // node test/app.mjs browser [executable] is sent papers by the browser button, with pretend answers from the network.
 // node test/app.mjs reader [executable] signs in to a pretend library, then finds, marks, undoes and saves.
 // node test/app.mjs notes [executable] writes notes in the reader and on the Notes page.
+// node test/app.mjs sync [executable] joins a folder a Mac syncs through, and shares changes both ways.
+// node test/app.mjs widgets <executable> feeds the Mac's widgets and takes in ticks made there. Needs an app packaged with them.
 // node test/app.mjs smoke [executable] makes its own PDF and can test the packaged app.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,7 +21,7 @@ import { makePdf } from './makePdf.ts'
 const scenario = process.argv[2]
 /** Gives a dying app time to say how it ended before the test does. */
 process.once('uncaughtException', (error) => { console.error(error); setTimeout(() => process.exit(1), 3000) })
-const smoke = ['smoke', 'weekly', 'people', 'imports', 'browser', 'library', 'reader', 'notes'].includes(scenario)
+const smoke = ['smoke', 'weekly', 'people', 'imports', 'browser', 'library', 'reader', 'notes', 'sync', 'widgets'].includes(scenario)
 const executablePath = smoke ? process.argv[3] : undefined
 const shots = smoke ? mkdtempSync(join(tmpdir(), 'weekly-papers-')) : process.argv[4]
 const pdf = smoke ? join(shots, 'smoke.pdf') : process.argv[3]
@@ -857,4 +859,106 @@ if (scenario === 'notes') {
   assert.equal(content(), 'theirs and mine')
   assert.deepEqual(readdirSync(join(folder, 'Notes')).filter((f) => !f.startsWith('.')).sort(), ['Copper- a theme.md', `${name}.md`, 'attachments'].sort())
   console.log(`read, ticked, quoted, kept in step, made a standalone note and saved on closing (${shots})`)
+}
+if (scenario === 'sync') {
+  const profile = join(shots, 'profile'), folder = join(shots, 'Dropbox', 'Weekly Papers'), shared = join(folder, '.weeklypapers', 'sync')
+  for (const d of [profile, shared]) mkdirSync(d, { recursive: true })
+  writeFileSync(join(folder, '.weeklypapers', 'backup.plist'), BACKUP)   // not offered: syncing brings everything
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ enabledJournals: [], topics: [], pubmedEnabled: false, biorxivEnabled: false, medrxivEnabled: false, arxivEnabled: false }))
+  const paper = (id, title) => ({ id, journal: 'manual', title, authors: ['Ada Lovelace'], date: '2026-01-02', isOpenAccess: false, journalName: 'Report' })
+  const mac = (entries) => writeFileSync(join(shared, 'MAC.json'), JSON.stringify({ format: 1, device: 'MAC', name: 'Test Mac', updated: Date.now() / 1000, entries }))
+  const widget = { v: 'j:{"allThisWeek":true}', t: 1, d: 'MAC' }
+  const entries = { 'c|manual-1': { v: JSON.stringify({ paper: paper('manual-1', 'From the Mac'), added: 5 }), t: 0, d: 'MAC' }, 'l|AI': { v: '1', t: 0, d: 'MAC' }, 'm|AI|manual-1': { v: '1', t: 0, d: 'MAC' }, 's|widgetSelection': widget }
+  mac(entries)
+  const app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${profile}`] })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(20000)
+  page.on('pageerror', (e) => { throw e })
+  await app.evaluate(({ dialog }, path) => {
+    globalThis.asked = []
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+    dialog.showMessageBox = async (...args) => { globalThis.asked.push(args.at(-1).message); return { response: 0, checkboxChecked: false } }
+  }, folder)
+  await page.click('nav button:has-text("Settings")')
+  await page.click('[role=tab]:has-text("Folder")')
+  await page.click('button:has-text("Choose Folder")')
+  await page.click('[role=tab]:has-text("Sync")')
+  await page.waitForSelector('#settings:has-text("Test Mac"):has-text("Last synced")')
+  assert.deepEqual(await app.evaluate(() => globalThis.asked), ['Sync with Test Mac?'])
+  await page.waitForSelector('#settings:has-text("In Dropbox")')
+  await page.screenshot({ path: `${shots}/sync.png` })
+  await page.click('#settings button:has-text("Done")')
+  await page.click('nav button:has-text("Collections")')
+  await page.waitForSelector('[data-id="manual-1"]:has-text("AI")')
+  // A change here reaches the shared file, and the Mac's own setting is still there.
+  const own = () => { const [name] = readdirSync(shared).filter((n) => n !== 'MAC.json' && n.endsWith('.json')); return JSON.parse(readFileSync(join(shared, name), 'utf8')).entries }
+  await page.evaluate(() => window.api.weekly.toggleListed('manual-1'))
+  for (let i = 0; !own()['r|manual-1']; i++) { assert(i < 100, 'the change wasn’t shared'); await page.waitForTimeout(100) }
+  assert.deepEqual(own()['s|widgetSelection'], widget)
+  // A change on the Mac comes by itself.
+  mac({ ...entries, 'c|manual-2': { v: JSON.stringify({ paper: paper('manual-2', 'Later from the Mac'), added: 6 }), t: Date.now() / 1000, d: 'MAC' } })
+  await page.waitForSelector('[data-id="manual-2"]')
+  // Quitting straight after a change still shares it.
+  await page.evaluate(() => window.api.weekly.setLabel('manual-2', 'Last', true))
+  const exited = new Promise((resolve) => { app.process().once('exit', resolve) })
+  await app.evaluate(({ BrowserWindow }) => { setTimeout(() => BrowserWindow.getAllWindows()[0].close()) })
+  await exited
+  assert.equal(own()['m|Last|manual-2'].v, '1')
+  console.log(`joined a Mac, shared changes both ways and on quitting (${shots})`)
+}
+if (scenario === 'widgets') {
+  const profile = join(shots, 'profile'), store = join(shots, 'store')
+  for (const d of [profile, store]) mkdirSync(d)
+  const save = (name, value) => writeFileSync(join(profile, name), JSON.stringify(value))
+  const paper = (id, title, extra = {}) => ({ id, journal: 'science', title, authors: ['Ada Lovelace'], date: '2026-01-02', isOpenAccess: false, crossrefAbstract: 'What happened.', ...extra })
+  save('settings.json', { enabledJournals: ['science'], topics: [], pubmedEnabled: false, biorxivEnabled: false, medrxivEnabled: false, arxivEnabled: false })
+  save('weekly.json', { issues: { science: { journal: 'science', volume: '1', number: '2', dateText: '1 January 2026', papers: [paper('n1', 'Some news', { feedType: 'In Depth' }), paper('r1', 'Research', { feedType: 'Report' })] } },
+    log: { fetched: { science: Date.now() }, attempted: {} } })
+  save('collection.json', { papers: [paper('a', 'First'), paper('b', 'Second')], labels: ['AI'], members: { AI: ['a'] }, removing: {}, added: {} })
+  save('reading-list.json', { items: ['a', 'b'].map((id) => ({ id, title: id, journal: 'Science', date: '2026-01-02', read: false, added: 1 })) })
+  const open = async () => {
+    const app = await _electron.launch({ executablePath, args: ['--use-mock-keychain', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--user-data-dir=${profile}`], env: { ...process.env, WEEKLY_PAPERS_WIDGET_TEST: store } })
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', (e) => { throw e })
+    await page.waitForSelector('nav')
+    return { app, page }
+  }
+  const list = () => { try { return JSON.parse(readFileSync(join(store, 'reading-list.json'), 'utf8')) } catch { return [] } }
+  const until = async (page, what, ready) => { for (let i = 0; !await ready(); i++) { assert(i < 80, what); await page.waitForTimeout(100) } }
+  /** As ReadingList.toggleRead in the widget does. */
+  const tick = (id) => {
+    writeFileSync(join(shots, 'ticked.json'), JSON.stringify(list().map((i) => i.id === id ? { ...i, read: !i.read } : i)))
+    renameSync(join(shots, 'ticked.json'), join(store, 'reading-list.json'))   // replaced, as Swift's atomic writing does
+  }
+  const read = (page) => page.evaluate(async () => { const v = await window.api.weekly.view(); return v.collection.filter((r) => r.reading === 'read').map((r) => r.id) })
+  const quit = async (app) => {
+    const exited = new Promise((resolve) => { app.process().once('exit', resolve) })
+    await app.evaluate(({ BrowserWindow }) => { setTimeout(() => BrowserWindow.getAllWindows()[0].close()) })
+    await exited
+  }
+  let { app, page } = await open()
+  await until(page, 'the widget got no list', () => list().length === 2)
+  assert.deepEqual(list().map((i) => i.labels), [['AI'], []])
+  const shown = JSON.parse(readFileSync(join(store, 'widget-snapshot.json'), 'utf8'))
+  assert.deepEqual(shown.papers.map((p) => [p.id, p.typeLabel, p.summary, p.issueDate]), [['n1', 'In Depth', 'What happened.', '1 Jan 2026']])
+  tick('a')
+  await until(page, 'the tick didn’t reach the app', async () => (await read(page)).includes('a'))
+  await until(page, 'the list wasn’t sent again', () => list().map((i) => i.id).join() === 'b,a')
+  await page.click('nav button:has-text("Settings")')
+  await page.click('[role=tab]:has-text("Widgets")')
+  await page.screenshot({ path: `${shots}/widgets.png` })
+  // A change just before quitting still gets there.
+  await page.evaluate(() => window.api.weekly.toggleListed('b'))
+  await quit(app)
+  assert.deepEqual(list().map((i) => [i.id, i.read]), [['a', true]])
+  tick('a')   // while the app is closed
+  ;({ app, page } = await open())
+  await until(page, 'the tick made while closed was lost', async () => (await read(page)).length === 0)
+  // The widget's empty space opens the reading list.
+  await app.evaluate(({ app: a }) => { a.emit('open-url', { preventDefault() {} }, 'weeklypapers://reading-list') })
+  await page.waitForSelector('nav [aria-current=page]:has-text("My reading list")')
+  await quit(app)
+  assert.equal(list()[0].read, false)
+  console.log(`fed the widgets, and took in ticks made while open and closed (${shots})`)
 }

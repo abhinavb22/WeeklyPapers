@@ -35,6 +35,11 @@ export interface Settings {
   /** What "Email" writes, with fields such as {title}. */
   emailSubject: string
   emailBody: string
+  /** The Mac's widgets: whose news they show, what topics and people add, how often the paper changes, and its description. */
+  widgetJournals: JournalID[]
+  widgetSelection: PaperSelection
+  rotationMinutes: number
+  summarySource: 'nature' | 'ai'
   titleFont: TitleFont
   /** The library's, e.g. "https://login.ezproxy.myschool.edu/login?url=". */
   proxyPrefix: string
@@ -66,6 +71,7 @@ export const defaultSettings = (): Settings => ({
   updateSchedules: {},
   downloadLevel: 'openAccess', downloadSelection: { allThisWeek: true, topicIDs: [] },
   emailSubject: DEFAULT_SUBJECT, emailBody: DEFAULT_BODY,
+  widgetJournals: ['nature', 'science'], widgetSelection: { allThisWeek: true, topicIDs: [] }, rotationMinutes: 30, summarySource: 'nature',
   titleFont: 'charter',
   proxyPrefix: '',
   defaultCitationStyle: 'nature',

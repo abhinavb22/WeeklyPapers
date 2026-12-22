@@ -286,7 +286,7 @@ article:is(:hover, :focus-within) .quiet-action, .quiet-action[aria-pressed='tru
 .round:checked::before { content: ''; width: 30%; height: 55%; border: solid #fff; border-width: 0 1.6px 1.6px 0; translate: 0 -10%; rotate: 45deg; }
 .listed .round { --tint: light-dark(#ff383c, #ff4245); width: 19px; height: 19px; margin-top: 2px; }
 
-#settings { width: min(800px, 94vw); height: min(640px, 85vh); padding: 0; background: var(--surface); color: var(--title); }
+#settings { width: min(860px, 94vw); height: min(640px, 85vh); padding: 0; background: var(--surface); color: var(--title); }
 #settings[open] { display: flex; flex-direction: column; }
 #settings::backdrop { background: #0006; }
 #settings .tabs { display: flex; justify-content: center; gap: 2px; padding: 10px; background: var(--bar); border-bottom: 1px solid var(--divider); }
@@ -303,6 +303,8 @@ article:is(:hover, :focus-within) .quiet-action, .quiet-action[aria-pressed='tru
 #settings textarea { margin: 6px 0; }
 #settings p.good { color: var(--green); }
 #settings p.bad { color: light-dark(#ff383c, #ff4245); }
+#settings p.warn { color: light-dark(#c25e00, #ff9230); }
+#settings .device { flex: 1; font-weight: 600; }
 #settings .hint { flex-basis: 100%; }
 .times { display: flex; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--divider); }
 .times > .name { flex: 1; padding-top: 4px; }

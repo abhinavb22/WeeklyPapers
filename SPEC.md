@@ -107,6 +107,7 @@ Intended to be shared for free, non-commercially.
 - Card: journal name and article type small at top, title, summary; ‹ › arrows; "n/N" counter.
 - Auto-advances every 15 min – 2 h (setting); clicking opens the paper in the app.
 - Summary: the publisher's abstract or an Apple Intelligence summary (on-device, from the abstract, marked ✦).
+- The Electron app on a Mac contains the same widgets, with their own storage (`desktop/PLAN.md`, item 25).
 
 ## Reader (in-app)
 - Research papers: PDFKit viewer with last-page memory. Paywalled papers show the institution

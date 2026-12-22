@@ -45,7 +45,7 @@ export function App() {
     void weekly.view().then(setView)
     window.api.onCommand((command) => {
       if (command === 'settings') setSettingsTab((tab) => tab ?? 'journals')
-      if (command === 'notes') setSelection('notes')
+      if (command === 'notes' || command === 'readingList') setSelection(command)
       if (command === 'undo' || command === 'redo') undoTyping(command)
       if (command === 'find') searchBox.current?.select()
     })

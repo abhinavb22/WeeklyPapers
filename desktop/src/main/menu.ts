@@ -3,7 +3,7 @@ import { Menu, type MenuItemConstructorOptions } from 'electron'
 
 export type Command = 'open' | 'saveCopy' | 'highlight' | 'underline' | 'comment' | 'erase' | 'undo' | 'redo' | 'zoomIn' | 'zoomOut' | 'fit' | 'columns' | 'marks'
   | 'notes' | 'saveFile' | 'findNext' | 'findPrevious'
-  | 'folder' | 'weekly' | 'refresh' | 'find' | 'settings'
+  | 'folder' | 'readingList' | 'weekly' | 'refresh' | 'find' | 'settings'
 
 const mac = process.platform === 'darwin'
 

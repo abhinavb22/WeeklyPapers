@@ -1,0 +1,25 @@
+{
+  "same": [
+    ["s:a", "s:a", true], ["s:a", "s:b", false], [null, null, true], [null, "s:", false],
+    ["j:[\"b\",\"a\"]", "j:[\"a\", \"b\"]", true], ["j:[2,1]", "j:[1,2]", true], ["j:[{\"id\":\"1\"},{\"id\":\"2\"}]", "j:[{\"id\":\"2\"},{\"id\":\"1\"}]", false],
+    ["j:{\"b\":1,\"a\":[\"y\",\"x\"]}", "j:{\"a\":[\"x\",\"y\"],\"b\":1}", true], ["j:{\"a\":\"x\\/y\"}", "j:{\"a\":\"x/y\"}", true], ["j:true", "j:false", false],
+    ["j:[]", "j:{}", false], ["{\"a\":1,\"b\":2}", "{\"b\":2,\"a\":1}", false]
+  ],
+  "merge": [
+    { "name": "the newest wins, deletions too", "tables": [
+      { "a": { "v": "1", "t": 5, "d": "X" }, "b": { "v": "1", "t": 5, "d": "X" }, "gone": { "v": "1", "t": 1, "d": "X" } },
+      { "a": { "v": "2", "t": 6, "d": "Y" }, "b": { "v": "2", "t": 4, "d": "Y" }, "gone": { "t": 2, "d": "Y" }, "new": { "v": "n", "t": 0, "d": "Y" } }] },
+    { "name": "ties go by device", "tables": [
+      { "a": { "v": "x", "t": 5, "d": "B" }, "b": { "v": "x", "t": 5, "d": "B" } }, { "a": { "v": "y", "t": 5, "d": "C" }, "b": { "v": "y", "t": 5, "d": "A" } }, { "a": { "v": "z", "t": 5, "d": "BB" } }] },
+    { "name": "what was there before gives way", "tables": [
+      { "s|x": { "v": "s:joining", "t": -1, "d": "Z" }, "s|y": { "v": "s:only here", "t": -1, "d": "Z" } }, { "s|x": { "v": "s:first", "t": 0, "d": "A" } }] },
+    { "name": "a setting in another order isn’t a change", "tables": [
+      { "s|j": { "v": "j:[\"a\",\"b\"]", "t": 1, "d": "A" } }, { "s|j": { "v": "j:[\"b\",\"a\"]", "t": 2, "d": "B" } }] }
+  ],
+  "stamp": [
+    { "name": "changes, additions and deletions", "local": { "td|a": "1", "tr|b": "1", "s|proxyPrefix": "s:new" }, "time": 10,
+      "table": { "td|a": { "v": "1", "t": 1, "d": "A" }, "td|gone": { "v": "1", "t": 2, "d": "A" }, "td|before": { "t": 3, "d": "A" }, "s|proxyPrefix": { "v": "s:old", "t": 4, "d": "A" } } },
+    { "name": "nothing", "local": { "s|excludedFields": "j:[\"physics\",\"ecology\"]" }, "time": 10, "table": { "s|excludedFields": { "v": "j:[\"ecology\",\"physics\"]", "t": 1, "d": "A" } } },
+    { "name": "brought back", "local": { "td|a": "1" }, "time": 10, "table": { "td|a": { "t": 3, "d": "A" } } }
+  ]
+}

@@ -18,8 +18,10 @@ import {
 import type { Backup } from './folder'
 import type { Library } from './library'
 import { People } from './people'
+import type { SyncView } from './sync'
 import type { Secret } from './secrets'
 import type { JsonFile } from './store'
+import type { WidgetsView } from './widgets'
 
 export interface View {
   rows: Row[]
@@ -46,6 +48,9 @@ export interface View {
   apiKey: { set: boolean; temporary: boolean }
   /** When the library sign-in was last saved. */
   signedIn?: number
+  sync?: SyncView
+  /** Only where there are widgets. */
+  widgets?: WidgetsView
 }
 
 interface Files { settings: JsonFile<Settings>; data: JsonFile<WeeklyData>; triage: JsonFile<Triage>; people: JsonFile<PeopleData> }
@@ -59,6 +64,8 @@ export class Weekly {
   onReady = () => {}
   /** Papers shown elsewhere, such as search results. */
   others: () => Paper[] = () => []
+  /** While syncing: another computer may still list a paper this one doesn't, and would show it again. */
+  keepsDismissals = () => false
   private settings: Settings
   private data: WeeklyData
   private triage: Triage
@@ -105,6 +112,17 @@ export class Weekly {
   }
 
   saved = () => Promise.all([...Object.values(this.files).map((f) => f.saved()), this.library.stored()])
+
+  get found() { return { triage: this.files.triage.found, settings: this.files.settings.found } }
+  get failedToSave() { return this.files.settings.failed || this.files.triage.failed || this.library.failedToSave }
+  get widgetSources() { return { data: this.data, settings: this.settings, triage: this.triage, people: this.people } }
+  get state() { return { triage: this.triage, settings: this.settings } }
+
+  /** What the other computers have. */
+  take(triage: Triage | undefined, settings: Partial<Settings>) {
+    if (triage) this.setTriage(triage)
+    if (Object.keys(settings).length) this.changeSettings(settings)
+  }
 
   paper = (id: string): Paper | undefined =>
     this.current().find((p) => p.id === id) ?? this.triage.later.find((p) => p.id === id)
@@ -288,7 +306,7 @@ export class Weekly {
     data.details = keep(data.details)
     data.openAlex = keep(data.openAlex)
     for (const field of FIELD_IDS) data.fieldMembers[field] = data.fieldMembers[field]?.filter((id) => kept.has(id))
-    this.setTriage({ ...triage, dismissed: triage.dismissed.filter((id) => listed.has(id)), restored: triage.restored.filter((id) => listed.has(id)) })
+    if (!this.keepsDismissals()) this.setTriage({ ...triage, dismissed: triage.dismissed.filter((id) => listed.has(id)), restored: triage.restored.filter((id) => listed.has(id)) })
   }
 
   // MARK: Settings

@@ -8,12 +8,13 @@ import { clock, defaultSlots, describeSlots, slotsFor, weekdayName, withSlots, t
 import { newId, type PaperSelection, type Settings, type TitleFont } from '../core/settings'
 import { termsOf, type TopicGroup } from '../core/topics'
 import { usesSource } from '../core/weekly'
+import { ROTATIONS } from '../core/widgets'
 import type { TopicCount, View } from '../main/weekly'
 import { Icon, type IconName } from './Icon'
 import { PeopleSettings } from './PeopleSettings'
 
-const TABS = { folder: 'Folder', downloads: 'Downloads', journals: 'Journals', topics: 'Topics', filters: 'Filters', pubmed: 'PubMed journals', people: 'People', email: 'Email', browser: 'Browser', appearance: 'Appearance' }
-const TAB_ICONS: Record<keyof typeof TABS, IconName> = { folder: 'folder', downloads: 'save', journals: 'book', topics: 'number', filters: 'filter', pubmed: 'books', people: 'people', email: 'envelope', browser: 'browser', appearance: 'text' }
+const TABS = { folder: 'Folder', sync: 'Sync', downloads: 'Downloads', journals: 'Journals', topics: 'Topics', filters: 'Filters', pubmed: 'PubMed journals', people: 'People', email: 'Email', browser: 'Browser', widgets: 'Widgets', appearance: 'Appearance' }
+const TAB_ICONS: Record<keyof typeof TABS, IconName> = { folder: 'folder', sync: 'refresh', downloads: 'save', journals: 'book', topics: 'number', filters: 'filter', pubmed: 'books', people: 'people', email: 'envelope', browser: 'browser', widgets: 'page', appearance: 'text' }
 export type SettingsTab = keyof typeof TABS
 const change = (settings: Partial<Settings>) => void window.api.weekly.change(settings)
 
@@ -27,6 +28,7 @@ export function SettingsDialog({ view, tab, show, close }: { view: View; tab: Se
   const { settings } = view
   const pages: Record<SettingsTab, ReactNode> = {
     folder: <FolderPage view={view} />,
+    sync: <SyncPage view={view} />,
     downloads: <Downloads view={view} />,
     journals: <Journals view={view} />,
     topics: <Topics settings={settings} />,
@@ -35,12 +37,13 @@ export function SettingsDialog({ view, tab, show, close }: { view: View; tab: Se
     people: <PeopleSettings settings={settings} />,
     email: <Email settings={settings} />,
     browser: <Browser />,
+    widgets: view.widgets && <Widgets view={view} />,
     appearance: <Appearance settings={settings} />,
   }
   return (
     <dialog id="settings" ref={dialog} onClose={close} aria-label="Settings">
       <div className="tabs" role="tablist">
-        {(Object.keys(TABS) as SettingsTab[]).map((id) => (
+        {(Object.keys(TABS) as SettingsTab[]).filter((id) => pages[id]).map((id) => (
           <button key={id} role="tab" aria-selected={id === tab} onClick={() => show(id)}><Icon name={TAB_ICONS[id]} />{TABS[id]}</button>
         ))}
       </div>
@@ -50,8 +53,8 @@ export function SettingsDialog({ view, tab, show, close }: { view: View; tab: Se
   )
 }
 
-function Check({ label, on, set }: { label: string; on: boolean; set: (on: boolean) => void }) {
-  return <label className="check"><input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} /> {label}</label>
+function Check({ label, on, set, disabled }: { label: string; on: boolean; set: (on: boolean) => void; disabled?: boolean }) {
+  return <label className="check"><input type="checkbox" checked={on} disabled={disabled} onChange={(e) => set(e.target.checked)} /> {label}</label>
 }
 
 const included = <T,>(items: T[], item: T, on: boolean) => on ? [...items, item] : items.filter((i) => i !== item)
@@ -61,8 +64,37 @@ function FolderPage({ view: { folder } }: { view: View }) {
     <>
       <h3>Your folder</h3>
       <p>{folder ? <><span className="path">{folder.path}</span>{folder.missing && ' (can’t be found)'}</> : 'None chosen yet.'}</p>
-      <p>Saved PDFs go in its Papers folder. A folder the Mac app uses works too: its Collections, labels, reading list and settings can be brought in. The two apps don’t sync with each other yet.</p>
+      <p>Saved PDFs go in its Papers folder. A folder the Mac app uses works too: its Collections, labels, reading list and settings can be brought in. To keep several computers the same, see Sync.</p>
       <button onClick={() => window.api.run('folder')}>{folder ? 'Change Folder…' : 'Choose Folder…'}</button>
+    </>
+  )
+}
+
+function SyncPage({ view: { folder, sync } }: { view: View }) {
+  if (!sync) return null
+  return (
+    <>
+      <Check label="Sync this computer through my folder" on={sync.on} set={(on) => void window.api.weekly.turnSync(on)} disabled={!folder} />
+      <p>Keeps Collections, labels, the reading list, Come back later, Dismissed and settings the same on all your computers, including Macs and iPads. PDFs, notes and citations are in the folder already. Your API key and library sign-in stay on this computer.</p>
+      <h3>Folder</h3>
+      {!folder ? <p>Choose a folder first, under Folder.</p> : <>
+        <p><span className="path">{folder.path}</span></p>
+        {sync.service ? <p className="good">In {sync.service}</p>
+          : <p className="warn">This doesn’t look like a folder that iCloud Drive, Dropbox, Google Drive or OneDrive keeps in step. If another service does, ignore this.</p>}
+      </>}
+      {sync.on && <>
+        <h3>Devices</h3>
+        <div className="line"><span className="device">{sync.name}</span><span className="quiet">this computer</span></div>
+        {sync.peers.map((p) => (
+          <div className="line" key={p.id}>
+            <span className="device">{p.name}</span>
+            <span className="quiet">{p.updated ? `changed ${new Date(p.updated).toLocaleString()}` : 'joined'}</span>
+            <button title="Removes this device’s sync file. What it shared stays." onClick={() => window.api.weekly.forgetDevice(p.id)}>Forget</button>
+          </div>
+        ))}
+        {!sync.peers.length && <p>No other device yet. On the other one, choose the same folder and turn on sync.</p>}
+        {sync.problem ? <p className="warn" role="status">{sync.problem}</p> : sync.last && <p>Last synced {new Date(sync.last).toLocaleTimeString()}</p>}
+      </>}
     </>
   )
 }
@@ -102,23 +134,23 @@ function Downloads({ view: { settings, signedIn } }: { view: View }) {
         </label>
       ))}
       <p>Research and reviews in Nature’s journals. Other sites don’t give PDFs to an app.</p>
-      {settings.downloadLevel === 'openAccess' && <WhichPapers settings={settings} />}
+      {settings.downloadLevel === 'openAccess' && <WhichPapers title="Which papers" selection={settings.downloadSelection} topics={settings.topics} choose={(downloadSelection) => change({ downloadSelection })} none="Nothing is ticked, so nothing is downloaded." />}
       <h3>PDFs you haven’t saved</h3>
       <p>Papers you open are kept in the app for 30 days, with your marks. Click Save File in the reader to keep one in your folder.</p>
     </>
   )
 }
 
-function WhichPapers({ settings: { downloadSelection: selection, topics } }: { settings: Settings }) {
-  const set = (edits: Partial<PaperSelection>) => change({ downloadSelection: { ...selection, ...edits } })
+function WhichPapers({ title, selection, topics, choose, none }: { title: string; selection: PaperSelection; topics: TopicGroup[]; choose: (selection: PaperSelection) => void; none: string }) {
+  const set = (edits: Partial<PaperSelection>) => choose({ ...selection, ...edits })
   return (
     <fieldset>
-      <legend>Which papers</legend>
+      <legend>{title}</legend>
       <Check label="Everything this week (after the filters)" on={selection.allThisWeek} set={(allThisWeek) => set({ allThisWeek })} />
       {!selection.allThisWeek && <>
         <Check label="By people you follow" on={selection.people === true} set={(people) => set({ people })} />
         {topics.map((t) => <Check key={t.id} label={t.name} on={selection.topicIDs.includes(t.id)} set={(on) => set({ topicIDs: included(selection.topicIDs, t.id, on) })} />)}
-        {!selection.people && !topics.some((t) => selection.topicIDs.includes(t.id)) && <p>Nothing is ticked, so nothing is downloaded.</p>}
+        {!selection.people && !topics.some((t) => selection.topicIDs.includes(t.id)) && <p>{none}</p>}
       </>}
     </fieldset>
   )
@@ -394,6 +426,31 @@ function Browser() {
         <li>Click the puzzle piece in the browser’s toolbar and pin <b>Add to Weekly Papers</b>.</li>
       </ol>
       <p>The first time, the browser asks whether it may open Weekly Papers. You can also right-click a link to a paper. Only the page’s address, title and paper ids are read, when you click, and they go only to this app.</p>
+    </>
+  )
+}
+
+function Widgets({ view: { settings, widgets } }: { view: View }) {
+  const journals = ISSUE_JOURNALS.filter((j) => settings.enabledJournals.includes(j))
+  return (
+    <>
+      <p>To add a widget, right-click the desktop and choose Edit Widgets, then search for Weekly Papers. There’s one for this week’s news and one for your reading list.</p>
+      <h3>News from</h3>
+      {journals.map((j) => <Check key={j} label={JOURNALS[j].name} on={settings.widgetJournals.includes(j)} set={(on) => change({ widgetJournals: included(settings.widgetJournals, j, on) })} />)}
+      <p>{journals.length ? 'Shows each issue’s news and other non-research pages, unfiltered.' : 'Tick journals under Journals first.'}</p>
+      <WhichPapers title="Show papers from" selection={settings.widgetSelection} topics={settings.topics} choose={(widgetSelection) => change({ widgetSelection })} none="Nothing is ticked, so topics and people add nothing." />
+      <label>Change paper every{' '}
+        <select id="rotation" value={settings.rotationMinutes} onChange={(e) => change({ rotationMinutes: Number(e.target.value) })}>
+          {Object.entries(ROTATIONS).map(([minutes, title]) => <option key={minutes} value={minutes}>{title}</option>)}
+        </select>
+      </label>
+      <h3>Summaries</h3>
+      {([['nature', 'Publisher’s abstract'], ['ai', 'Apple Intelligence summary']] as const).map(([source, title]) => (
+        <label className="check" key={source}><input type="radio" name="summary-source" checked={settings.summarySource === source} onChange={() => change({ summarySource: source })} /> {title}</label>
+      ))}
+      {settings.summarySource === 'ai' && (widgets?.noSummaries ? <p className="warn">{widgets.noSummaries}</p>
+        : widgets?.summarizing ? <p role="status">Writing summaries…</p> : <button onClick={() => window.api.weekly.rewriteSummaries()}>Rewrite AI Summaries</button>)}
+      <p>AI summaries (✦) are written on this Mac, only for papers in the widget. They can get details wrong.</p>
     </>
   )
 }

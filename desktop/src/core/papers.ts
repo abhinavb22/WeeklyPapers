@@ -50,7 +50,7 @@ export interface OpenAlexInfo { type?: string; fields: Field[]; abstract?: strin
 
 export const doiOf = (p: Paper) => p.storedDOI ?? (p.journal === 'manual' ? '' : JOURNALS[p.journal].doiPrefix + p.id)
 /** Some sources leave formatting tags in titles. The stored title keeps them: file names are made from it. */
-export const plainTitle = (p: Paper) => p.title.replace(/<\/?(?:i|b|em|strong|sub|sup|u|sc|scp)>/gi, '')
+export const plainTitle = (p: { title: string }) => p.title.replace(/<\/?(?:i|b|em|strong|sub|sup|u|sc|scp)>/gi, '')
 export const displayJournal = (p: Paper) => p.journalName ?? JOURNALS[p.journal].name
 export const arxivIdOf = (p: Paper) => p.id.startsWith('arxiv-') ? p.id.slice(6).replaceAll('_', '/') : undefined
 export const pmidOf = (p: Paper) => p.pmid ?? (p.id.startsWith('pmid-') ? p.id.slice(5) : undefined)

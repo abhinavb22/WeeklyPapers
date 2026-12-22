@@ -2,7 +2,9 @@ import Foundation
 
 /// Values and storage shared between the app and its widget (through the App Group container).
 enum AppGroup {
-    #if os(macOS)
+    #if WEEKLY_PAPERS_DESKTOP
+    static let id = "2535BCAZHN.weeklypapers.desktop"   // the Electron app's, so the Swift app's stays its own
+    #elseif os(macOS)
     static let id = "2535BCAZHN.weeklypapers"
     #else
     static let id = "group.com.weeklypapers.app"   // iOS needs the "group." form

@@ -1,13 +1,13 @@
 # Weekly Papers for the desktop (Electron): porting plan
 
-An Electron + TypeScript version of Weekly Papers for macOS, Windows and Linux. The Swift app for Mac and
-iPad stays as it is, and both can be installed on the same Mac (bundle `com.weeklypapers.desktop`). `SPEC.md` in the repo root remains the source of truth for how features behave; this file says
-what gets built, in what order, and when each step counts as done.
+The Electron + TypeScript version of Weekly Papers for macOS, Windows and Linux. Since 22 December 2026 it's the only version being
+developed: it replaces the Swift Mac app, which stays as the reference and is still what the iPad app is built from. Both can be installed on
+the same Mac (this one is `com.weeklypapers.desktop`). `SPEC.md` in the repo root remains the source of truth for how features behave; this
+file says what gets built, in what order, and when each step counts as done.
 
 ## Ground rules
 
-- All new code lives in `desktop/`. Nothing in `App/`, `Shared/` or `Widget/` changes on this branch, so
-  merging `main` into it stays easy.
+- All new code lives in `desktop/`. The Mac's widgets are the exception: they're the Swift ones in `Widget/` and `Shared/`.
 - **The user's folder is shared with the Mac app.** PDFs, notes, citations and sync files must stay
   readable and writable by both. This matters more than any single feature.
 - Same data rules as the Mac app: public APIs and feeds only, no scraping, no getting around bot checks,
@@ -35,7 +35,7 @@ ported from `App/Citations.swift` instead.
 
 ## Not in the desktop version
 
-Widgets, Apple Intelligence summaries, and *drawing* with Apple Pencil. Existing Pencil drawings in PDFs
+*Drawing* with Apple Pencil, and widgets on Windows and Linux. (On the Mac, Apple Intelligence summaries are for the widgets only.) Existing Pencil drawings in PDFs
 and handwriting pictures in notes must still display and must survive saving.
 
 ## Risks to design around
@@ -123,7 +123,7 @@ Findings: the Swift files and this port were run side by side on live data for 7
 - [x] PDF file naming identical to the Mac's, checked against Windows' rules.
 
 Findings: a folder the Mac app uses is brought in once, from its `.weeklypapers/backup.plist` (which item 18 covers for
-reading; it is never written). Until step 8 nothing goes back to the Mac except PDFs in `Papers/`: ones saved here
+reading; it is never written). Without sync (step 8) nothing goes back to the Mac except PDFs in `Papers/`: ones saved here
 appear there, and ones moved to the Trash here are gone there; and notes, which are the same files. So papers waiting for deletion on the Mac aren't brought in, or
 this app could delete a PDF the Mac has since kept. Tested with a copy of a real folder holding the Boltz-1 paper
 (`sample/`): nothing in it changed, and highlights made on the Mac show in the reader.
@@ -174,11 +174,24 @@ PDF, item 16. The Notes page has a paper picker instead of the Mac's Collections
 **Done when:** notes made on a Mac or in Obsidian open, edit and save correctly here, and the reverse.
 
 ### Step 8. Sync with Macs
-- [ ] Port `App/SyncMerge.swift` and `App/FolderSync.swift` with the same file format and tie-break rule.
-- [ ] Pass unknown keys through unchanged (risk 1). Test this first.
-- [ ] Joining an existing folder: the Macs' values win, as when a second Mac joins.
-- [ ] Shared test cases run against both the Swift and TypeScript merge code.
-- [ ] Sync settings page. Test with Dropbox and Google Drive on Windows, and a synced folder on Linux.
+- [x] Port `App/SyncMerge.swift` and `App/FolderSync.swift` with the same file format and tie-break rule (`src/core/sync.ts`, `src/main/sync.ts`).
+- [x] Pass unknown keys through unchanged (risk 1), and known ones with values this version can't read.
+- [x] Joining an existing folder: the Macs' values win, as when a second Mac joins.
+- [x] Shared test cases (`test/sync/cases.json`) run against both the Swift and TypeScript merge code. On a Mac, `npm test` also compiles the
+      Mac app's merge code and models into a stand-in Mac that syncs with this app through a folder.
+- [x] Sync settings page.
+- [ ] Try it with the real Mac app on a copy of a folder, then with Dropbox and Google Drive on Windows, and a synced folder on Linux.
+
+Findings: the Macs compare papers as text, so this app writes them exactly as Swift does. Any other spelling would come back as a change
+with a newer time, which could undo a real one.
+Different here, all within the same format:
+- What this app had before it was the first to sync gets the time -0.5, so a Mac that starts later (0) isn't overruled.
+- It joins only once every device's file can be read, and one paper known by two ids becomes one, under the id used there.
+- A change is always newer than the value it replaces, even when this computer's clock is behind.
+- If its own Collections, reading list, triage or settings file is lost or damaged, that part comes back from the ledger instead of being
+  shared as deletions. The ledger is only saved after those files are.
+- While syncing it doesn't forget dismissals, as another computer may still list the paper; nor collect a removed paper again because its PDF
+  is still there; nor delete papers a week after ✕ before it knows what the others did.
 
 **Done when:** a Mac and a PC converge after edits on both, including offline edits, with no settings lost.
 Test on a **copy** of a real folder first.
@@ -206,8 +219,8 @@ Ordered by how much they are likely to be missed.
 12. [x] **Citations**: `citations.json`, copy citation, export to RIS, BibTeX, CSL-JSON and styles. Compared with the Swift
     code on 233 real records in all nine formats: the same but for backslashes in BibTeX, which Swift escapes wrongly.
     Different here: doi.org's type names are turned into CSL's (`journal-article` → `article-journal`); a lookup that
-    fails for lack of a connection is tried again rather than put off for a week; until step 8, records are only
-    dropped for papers removed in this app; and a damaged `citations.json` is left alone.
+    fails for lack of a connection is tried again rather than put off for a week; records are only dropped for
+    papers removed in this app, or on another computer while syncing; and a damaged `citations.json` is left alone.
 13. [x] **Browser button** and handling of `weeklypapers://add`. The rules are those in `SPEC.md`.
     Different here: a browser extension (`extension/`, for Chrome 127 or later and browsers like it) instead of the
     bookmark, which still works. Its popup opens the link, so the browser's permission can be remembered once for the
@@ -237,12 +250,21 @@ Ordered by how much they are likely to be missed.
     our own drawings, as Apple's may only be used on Apple's systems. The buttons for Export ZIP
     and the ? tours come with those features.
 
+25. [x] **Mac widgets**: the Swift app's own, compiled into this one when it's packaged (`scripts/widgets.mjs`), with their settings.
+    Three pieces of Swift in `widget/`: a helper program for the storage shared with the widgets and Apple Intelligence (`main.swift`), and a
+    module that asks macOS to redraw them (`reload.swift`). The module runs inside the app because macOS refuses that from the helper.
+    They need the team's certificate, so apps built on GitHub have none; they need macOS 26; and `npm run dev` has none.
+    Different here: AI summaries are written only for papers in the widget. The storage is this app's own, apart from the Swift app's.
+    `node test/app.mjs widgets <packaged app>` tests all but how they look.
+26. [ ] **Distributing the Mac app**: a Developer ID certificate, notarization and a `.dmg`. Without them it only opens easily on Macs it was
+    built on.
+
 ## Where it stands
 
 `npm run dev` in `desktop/` opens the weekly window; `npm run package:local` makes an app called WeeklyPapers-electron
 in `dist/local/`, to tell it from the Mac app. Titles open the reader, which finds or
-fetches the PDF. Notes open beside the PDF and on the Notes page. Next: sync with Macs
-(step 8), and what's left of step 5 (keyboard, screen readers and scaling).
+fetches the PDF. Notes open beside the PDF and on the Notes page. Syncs with
+Macs (step 8), still to be tried with real ones. Next: the first beta (step 9), and what's left of step 5 (keyboard, screen readers and scaling).
 
 ## Decisions for the owner
 

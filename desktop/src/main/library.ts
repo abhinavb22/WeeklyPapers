@@ -18,6 +18,10 @@ export class Library {
   missing = false
   /** From the paper's note. */
   noteSummary: (p: Paper) => string | undefined = () => undefined
+  /** Taken out of Collections, maybe on another computer whose PDF is still being deleted. */
+  wasRemoved: (p: Paper) => boolean = () => false
+  /** Whether it's known what the other computers did. */
+  upToDate: () => boolean = () => true
   collection: Collection
   reading: ReadingItem[]
   private lookedUp = new Set<string>()
@@ -31,6 +35,8 @@ export class Library {
   }
 
   stored = () => Promise.all(Object.values(this.files).map((f) => f.saved()))
+  get found() { return { collection: this.files.collection.found, reading: this.files.reading.found } }
+  get failedToSave() { return Object.values(this.files).some((f) => f.failed) }
   isSaved = (p: Paper) => this.folder?.isSaved(p) ?? false
   copyOf = (p: Paper) => collectionFinder(this.collection)(p)
 
@@ -45,6 +51,12 @@ export class Library {
     this.reading = items
     this.files.reading.save({ items })
     this.onChange()
+  }
+
+  /** What the other computers have. */
+  take({ collection, reading }: { collection?: Collection; reading?: ReadingItem[] }) {
+    if (collection) this.set(collection)
+    if (reading) this.setReading(reading)
   }
 
   // MARK: Folder
@@ -73,10 +85,10 @@ export class Library {
       if (this.folder) {
         const missing = !await this.folder.look().then((changed) => { if (changed) this.onChange(); return true }, () => false)
         if (missing !== this.missing) { this.missing = missing; this.onChange() }
-        for (const p of current) if (this.isSaved(p)) this.add(p)
+        for (const p of current) if (this.isSaved(p) && !this.wasRemoved(p)) this.add(p)
       }
-      // With the folder away, the PDFs couldn't go to the Trash.
-      if (!this.missing) for (const id of expired(this.collection, Date.now())) {
+      // With the folder away, the PDFs couldn't go to the Trash. Another computer may have brought a paper back.
+      if (!this.missing && this.upToDate()) for (const id of expired(this.collection, Date.now())) {
         const paper = this.collection.papers.find((p) => p.id === id)
         if (paper) await this.remove(paper)
       }
