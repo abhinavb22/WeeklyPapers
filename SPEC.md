@@ -513,7 +513,8 @@ Intended to be shared for free, non-commercially.
   default Everything; up to 1000 PubMed results per person). Rows have the bookmark, ? and ✕ buttons.
   Weekly and its PubMed row only include people's papers from the last 30 days.
 - **Imports** (own section below People): PubMed search with Title, Author, Journal and PMID fields.
-  Fields combine with AND: title words as word[ti], author as typed + [au] ("Jared Rutter" or
+  Fields combine with AND: title words as word[ti] (PubMed's stopwords, such as "the" and "with",
+  are left out: it doesn't index them, so asking for one finds nothing), author as typed + [au] ("Jared Rutter" or
   "Rutter J"), journal as "name"[jour] (full or abbreviated); title searches sort by relevance,
   others newest first; up to 100 results. PMIDs (comma/space separated) fetch just those papers.
   Details come from Europe PMC. Each result: journal, PMID, date, title (opens the reader), authors,
