@@ -29,6 +29,9 @@ final class PubMedRecordParser: NSObject, XMLParserDelegate {
     private var path: [String] = []
     private var attrs: [String: String] = [:]
     private var text = ""
+    /// The title or abstract paragraph being read. Tags inside it (<i>, <sub>, …) are formatting, so its
+    /// text carries on through them.
+    private var prose: String?
 
     static func parse(_ data: Data) -> [Paper] {
         let p = PubMedRecordParser()
@@ -40,10 +43,12 @@ final class PubMedRecordParser: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
         path.append(name)
+        if prose != nil { return }
         attrs = attributes
         text = ""
         if name == "PubmedArticle" { current = Record() }
         if name == "Author", path.contains("AuthorList") { author = Author() }
+        if name == "ArticleTitle" || name == "AbstractText" { prose = name }
         if name == "AbstractText", let label = attributes["Label"], !label.isEmpty { text = label.capitalized + ": " }
     }
 
@@ -51,6 +56,7 @@ final class PubMedRecordParser: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
         defer { path.removeLast() }
+        if prose == name { prose = nil } else if prose != nil { return }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let parent = path.dropLast().last ?? ""
         guard current != nil else { return }

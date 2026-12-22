@@ -757,6 +757,23 @@ enum ORCIDClient {
 }
 
 extension PubMedClient {
+    /// PubMed's stopwords. It doesn't index them, and an AND with one of them finds nothing.
+    private static let stopwords = Set("""
+        a about again all almost also although always among an and another any are as at be because been before being
+        between both but by can could did do does done due during each either enough especially etc for found from
+        further had has have having here how however i if in into is it its itself just kg km made mainly make may mg
+        might ml mm most mostly must nearly neither no nor obtained of often on our overall perhaps pmid quite rather
+        really regarding seem seen several should show showed shown shows significantly since so some such than that
+        the their theirs them then there therefore these they this those through thus to upon use used using various
+        very was we were what when which while with within without would
+        """.split(whereSeparator: \.isWhitespace).map(String.init))
+
+    /// The words of a title worth searching PubMed for.
+    static func titleWords(_ title: String) -> [String] {
+        title.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "-" }).map(String.init)
+            .filter { !stopwords.contains($0.lowercased()) }
+    }
+
     /// Imports: PubMed search by any of title words, author, journal (all must match), or PMIDs
     /// (comma/space separated, which override the other fields). Returns papers in PubMed's order.
     func searchFields(title: String, author: String, journal: String, pmid: String, doi: String = "") async throws -> [Paper] {
@@ -772,7 +789,7 @@ extension PubMedClient {
                     .replacingOccurrences(of: "\"", with: " ").trimmingCharacters(in: .whitespaces)
             }
             var parts: [String] = []
-            let words = clean(title).split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "-" }).map(String.init)
+            let words = Self.titleWords(clean(title))
             parts += words.map { "\($0)[ti]" }
             if !clean(author).isEmpty { parts.append("\(clean(author))[au]") }        // "Jared Rutter" or "Rutter J"
             if !clean(journal).isEmpty { parts.append("\"\(clean(journal))\"[jour]") }  // "Mol Cell" or "Molecular Cell"
