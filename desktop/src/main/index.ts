@@ -83,6 +83,12 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 const addressOf = (page: '' | '?reader' | '?print' | '?settings') => (process.env.ELECTRON_RENDERER_URL ?? 'app://weeklypapers/index.html') + page
 const webPreferences = { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false }
 
+/** Every window follows this, through prefers-color-scheme. */
+function useAppearance() {
+  const { appearance } = weekly.state.settings
+  nativeTheme.themeSource = appearance === 'light' || appearance === 'dark' ? appearance : 'system'
+}
+
 function openWindow(page: '' | '?reader', width: number): BrowserWindow {
   const window = new BrowserWindow({
     width,
@@ -91,7 +97,7 @@ function openWindow(page: '' | '?reader', width: number): BrowserWindow {
     minHeight: 400,
     // On a Mac the page's own toolbar is the title bar.
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 19 } } : {}),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1A1D24' : '#F7F8FA',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1C1C1E' : '#F7F8FA',
     webPreferences,
   })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -160,7 +166,7 @@ function allowPopOuts(reader: BrowserWindow) {
       action: 'allow',
       overrideBrowserWindowOptions: {
         ...besideReader(reader, notes), minWidth: 380, minHeight: 320, title: notes ? 'Notes' : 'PDF', autoHideMenuBar: true, titleBarStyle: 'default',
-        backgroundColor: nativeTheme.shouldUseDarkColors ? '#1A1D24' : '#F7F8FA', webPreferences: { preload: undefined, sandbox: true, contextIsolation: true, nodeIntegration: false },
+        backgroundColor: nativeTheme.shouldUseDarkColors ? '#1C1C1E' : '#F7F8FA', webPreferences: { preload: undefined, sandbox: true, contextIsolation: true, nodeIntegration: false },
       },
     }
   })
@@ -417,7 +423,10 @@ ipcMain.handle('settings:open', (_, tab?: string) => openSettings(tab))
 ipcMain.handle('settings:first-tab', () => settingsTab)
 ipcMain.handle('update:install', () => updates?.install())
 ipcMain.handle('weekly:refresh', () => weekly.refresh(true))
-ipcMain.handle('weekly:settings', (_, change: Partial<Settings>) => weekly.changeSettings(change))
+ipcMain.handle('weekly:settings', (_, change: Partial<Settings>) => {
+  weekly.changeSettings(change)
+  if (change.appearance) useAppearance()
+})
 ipcMain.handle('people:follow', (_, person: Person) => weekly.follow(person))
 ipcMain.handle('people:orcid', (_, person: Person) => searchOrcid(person))
 ipcMain.handle('weekly:api-key', (_, key: string) => weekly.setApiKey(key))
@@ -847,6 +856,7 @@ function start() {
   const stored = <T extends object>(name: string) => new JsonFile<T>(join(app.getPath('userData'), name))
   library = new Library({ folder: stored('folder.json'), collection: stored('collection.json'), reading: stored('reading-list.json') }, (path) => shell.trashItem(path))
   weekly = new Weekly({ settings: stored('settings.json'), data: stored('weekly.json'), triage: stored('triage.json'), people: stored('people.json') }, new Secret(stored('keys.json'), 'springerKey'), library)
+  useAppearance()   // before the first window, so it doesn't flash
   const computer = hostname().replace(/\.local$/, '')
   sync = new Sync({ sync: stored('sync.json'), ledger: stored('sync-ledger.json') }, library, weekly, computer, (path) => shell.trashItem(path))
   backups = new Backups(library, weekly, sync.device, computer)

@@ -19,6 +19,8 @@ if (!run('git', 'branch', '--remotes', '--contains', 'HEAD')) stop('Push the com
 
 const env = { ...process.env, GH_TOKEN: run('gh', 'auth', 'token') }
 execFileSync('npm', ['run', 'build'], { cwd: folder, stdio: 'inherit' })
+// Made first: electron-builder uploads several files at once, and without a draft to find, each would make its own.
+run('gh', 'release', 'create', tag, '--draft', '--title', `Weekly Papers ${version}`, '--notes', '')
 execFileSync('npx', ['electron-builder', '--publish', 'always'], { cwd: folder, stdio: 'inherit', env })
 run('git', 'tag', tag)
 run('git', 'push', 'origin', tag)

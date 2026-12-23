@@ -51,6 +51,9 @@ Intended to be shared for free, non-commercially.
 - The app does not try to get around publishers' bot checks.
 
 ## Look (Palette.swift)
+- Desktop app: Settings → Appearance → Light or dark: Light, Dark or Match system (the default). It applies at once to every window and is this device's own: not synced or backed up. Notes keep their own day/night switch, and Mac widgets follow macOS.
+- Desktop app, dark: neutral charcoal rather than the slate below, which is the Swift app's. Page and toolbar #1C1C1E, sidebar #252527, row hover #29292B, fields #303033, dividers #343437; title #F0F0F2,
+  abstract #B4B4B9, authors #8C8C92. Toned-down accents: blue #4F9FEE, red #EA6E66, purple #C072E0, orange #EDA052, indigo #8591EE, cyan #62C4DE, green #5CC47A. Chosen chips have a thin outline (55%) and a faint fill (10%).
 - Text levels: title #ECEEF2 (Charter 18.5 pt by default (New York 17 pt medium also offered); Settings → Appearance offers Charter, Iowan Old Style, Georgia, Baskerville), abstract #A6ACB8 (13 pt, 2 lines, click to expand,
   max ~72 characters/line = 560 pt), authors #727987 (11 pt). Light mode has matching darker values.
 - Slate ink page #1A1D24, row hover surface #22262F, dividers #2A2E37.
@@ -97,6 +100,7 @@ Intended to be shared for free, non-commercially.
   people / People settings change. The settings a full fetch was made for are remembered
   ("peopleFetchedFor"); if they differ at launch or on any refresh (e.g. a fetch was interrupted),
   the full range is fetched again. A newer People search wins over an older one still running.
+  In the desktop app the Weekly page is titled "Weekly Papers" (21 px; "Weekly" in bold italic Charter, "Papers" in the regular system font), with no subtitle; the sidebar has each journal's issue and date.
   People's subtitle shows "updating…" while a search runs.
 
 ## Widget

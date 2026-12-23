@@ -205,6 +205,9 @@ Test on a **copy** of a real folder first.
 - [ ] Licence notices, privacy page checked against what the app sends.
 - [ ] Try it on clean Windows 11, Ubuntu and Fedora machines.
 
+Trying a change first: `npm run test-copy` builds and opens "Weekly Papers Test" (`scripts/test-app.mjs`), with its own logo, settings and a
+copy of the installed app's library in `~/Weekly Papers Test`; `-- --fresh` copies the library again. It has no widgets and doesn't update itself.
+
 Releasing: raise `version` in `package.json`, commit, push, then `npm run release`. It makes a draft with the Mac app; GitHub adds Windows and
 Linux from the tag. Nothing reaches anyone until the draft is published. Versions start at 2.0.0, as 1.x were the Swift app's.
 

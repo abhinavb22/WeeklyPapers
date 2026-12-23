@@ -2,7 +2,7 @@
 #settings {
   --text: light-dark(#262626, #dedede); --quiet: light-dark(#7c7c7c, #9a9a9a); --card: light-dark(#f7f7f7, #252525); --rule: light-dark(#ebebeb, #2f2f2f);
   --button: light-dark(#e4e4e4, #363636); --off: light-dark(#dfdfdf, #3c3c3c); --box: light-dark(#eaeaea, #303030); --field: light-dark(#fff, #1e1e1e); --field-line: light-dark(#d2d2d2, #444);
-  --blue: light-dark(#0277f9, #117dff); --blue-text: light-dark(#0068da, #409bfe); --warn: light-dark(#e07b00, #ff9f0a);
+  --blue: light-dark(#0277f9, #3f8adc); --blue-text: light-dark(#0068da, #4f9fee); --warn: light-dark(#e07b00, #eda052);
   flex: 1; min-height: 0; display: flex; flex-direction: column; background: light-dark(#fff, #1e1e1e); color: var(--text); font: 13px/16px system-ui, sans-serif; user-select: none;
 }
 #settings > header { position: relative; z-index: 1; flex: none; -webkit-app-region: drag; }
@@ -13,7 +13,7 @@ html:not([data-mac]) #settings > header { padding-top: 4px; }
 #settings.scrolled > header { box-shadow: 0 1px var(--rule); }
 #settings [role='tab'] { -webkit-app-region: no-drag; display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 56px; height: 49px; padding: 4px 6px 0; border: 0; border-radius: 10px; background: none; color: var(--text); font: 11px/14px system-ui, sans-serif; }
 #settings [role='tab'] .icon { width: 28px; height: 28px; margin: -2px 0 -3px; overflow: visible; stroke-width: 1.15; }
-#settings [aria-selected='true'] { background: light-dark(#0000000d, #ffffff14); color: #007aff; }
+#settings [aria-selected='true'] { background: light-dark(#0000000d, #ffffff14); color: light-dark(#007aff, #4f9fee); }
 #settings :focus-visible { outline: 3px solid color-mix(in srgb, var(--blue) 50%, transparent); outline-offset: 0; }
 
 .form { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; padding: 20px 28px 20px; }

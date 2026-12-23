@@ -469,19 +469,28 @@ const TITLE_FONTS: Record<TitleFont, string> = {
 
 function Appearance({ settings }: { settings: Settings }) {
   return (
-    <Section title="Paper titles">
-      <div className="row stack">
-        <span>Title font</span>
-        <div className="fonts" role="radiogroup" aria-label="Title font">
-          {(Object.keys(TITLE_FONTS) as TitleFont[]).map((font) => (
-            <label key={font}>
-              <input type="radio" name="title-font" checked={settings.titleFont === font} onChange={() => change({ titleFont: font })} />
-              <span><b data-title-font={font}>Mitochondrial ATP promotes T cell differentiation</b><span className="caption">{TITLE_FONTS[font]}</span></span>
-            </label>
-          ))}
+    <>
+      <Section title="Light or dark">
+        <div className="row">
+          <div className="segmented" role="group" aria-label="Light or dark">
+            {([['light', 'Light'], ['dark', 'Dark'], ['system', 'Match system']] as const).map(([id, title]) => <button key={id} aria-pressed={settings.appearance === id} onClick={() => change({ appearance: id })}>{title}</button>)}
+          </div>
         </div>
-      </div>
-    </Section>
+      </Section>
+      <Section title="Paper titles">
+        <div className="row stack">
+          <span>Title font</span>
+          <div className="fonts" role="radiogroup" aria-label="Title font">
+            {(Object.keys(TITLE_FONTS) as TitleFont[]).map((font) => (
+              <label key={font}>
+                <input type="radio" name="title-font" checked={settings.titleFont === font} onChange={() => change({ titleFont: font })} />
+                <span><b data-title-font={font}>Mitochondrial ATP promotes T cell differentiation</b><span className="caption">{TITLE_FONTS[font]}</span></span>
+              </label>
+            ))}
+          </div>
+        </div>
+      </Section>
+    </>
   )
 }
 

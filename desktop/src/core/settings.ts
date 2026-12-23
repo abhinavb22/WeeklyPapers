@@ -40,6 +40,8 @@ export interface Settings {
   widgetSelection: PaperSelection
   rotationMinutes: number
   summarySource: 'nature' | 'ai'
+  /** This device's alone: not synced or backed up. */
+  appearance: Appearance
   titleFont: TitleFont
   /** The library's, e.g. "https://login.ezproxy.myschool.edu/login?url=". */
   proxyPrefix: string
@@ -54,6 +56,9 @@ export interface PaperSelection { allThisWeek: boolean; topicIDs: string[]; peop
 
 /** The Swift app's, in its order, then this app's own. */
 export type SettingsTab = 'data' | 'filters' | 'downloads' | 'pubmed' | 'people' | 'email' | 'widget' | 'appearance' | 'sync' | 'guide' | 'browser' | 'backup'
+
+/** As Electron's nativeTheme.themeSource has them. */
+export type Appearance = 'system' | 'light' | 'dark'
 
 export type TitleFont = 'newYork' | 'charter' | 'iowan' | 'georgia' | 'baskerville'
 
@@ -75,7 +80,7 @@ export const defaultSettings = (): Settings => ({
   downloadLevel: 'openAccess', downloadSelection: { allThisWeek: true, topicIDs: [] },
   emailSubject: DEFAULT_SUBJECT, emailBody: DEFAULT_BODY,
   widgetJournals: ['nature', 'science'], widgetSelection: { allThisWeek: true, topicIDs: [] }, rotationMinutes: 30, summarySource: 'nature',
-  titleFont: 'charter',
+  appearance: 'system', titleFont: 'charter',
   proxyPrefix: '',
   defaultCitationStyle: 'nature',
   citationFormat: 'ris',

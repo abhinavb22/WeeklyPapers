@@ -87,8 +87,8 @@ export function App() {
       <div id="content">
         <header id="title-bar">
           <div className="titles">
-            <h1>{TITLES[current] ?? JOURNALS[current as JournalID].name}</h1>
-            <p>{current === 'collections' ? librarySubtitle(view) : current === 'readingList' ? `${unread} to read · ${reading.length - unread} read` : current === 'notes' ? notesSubtitle(notes) : current === 'imports' ? 'Search PubMed, bioRxiv, medRxiv and arXiv, or drop PDFs you already have' : subtitle(view, current)}</p>
+            {current === 'weekly' ? <h1 className="big"><b>Weekly</b> Papers</h1> : <h1>{TITLES[current] ?? JOURNALS[current as JournalID].name}</h1>}
+            {current !== 'weekly' && <p>{current === 'collections' ? librarySubtitle(view) : current === 'readingList' ? `${unread} to read · ${reading.length - unread} read` : current === 'notes' ? notesSubtitle(notes) : current === 'imports' ? 'Search PubMed, bioRxiv, medRxiv and arXiv, or drop PDFs you already have' : subtitle(view, current)}</p>}
           </div>
           <span className="spring" />
           {current === 'readingList' && <LabelChoice labels={readingLabels} chosen={readingOnly} choose={setReadingLabel} />}
@@ -170,10 +170,7 @@ function subtitle(view: View, selection: Selection): string {
   const issue = issues.find((i) => i.journal === selection)
   if (issue) return `${issue.label} · ${issue.date}`
   if (selection === 'pubmed') return 'Your topics · last 7 days'
-  if (selection !== 'weekly') return `Preprints for your topics · last 7 days · via ${selection === 'arxiv' ? 'arXiv' : 'Europe PMC'}`
-  const names = issues.map((i) => `${i.name} ${i.date}`)
-  const journals = names.length > 3 ? [...names.slice(0, 3), `${names.length - 3} more`] : names
-  return [...journals, ...TOPIC_SOURCES.filter((s) => settings.topics.some((t) => usesSource(settings, s, t))).map((s) => JOURNALS[s].name), ...(view.rows.some((r) => r.newByPeople) ? ['People'] : [])].join(' · ')
+  return `Preprints for your topics · last 7 days · via ${selection === 'arxiv' ? 'arXiv' : 'Europe PMC'}`
 }
 
 function Nothing({ view, selection, hasPapers, filtered }: { view: View; selection: Selection; hasPapers: boolean; filtered: boolean }) {
