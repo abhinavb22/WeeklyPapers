@@ -294,9 +294,10 @@ article .title:hover { color: var(--link); text-decoration: underline; }
 #app .cite.copied { color: var(--green); }
 .cite.busy { animation: wait 0.8s ease-in-out infinite alternate; }
 @keyframes wait { to { opacity: 0.2; } }
-.summary { max-width: 560px; color: var(--abstract); line-height: 1.42; cursor: default; }
+/* Long words are split between lines, as justifying alone leaves wide gaps. */
+.summary { max-width: 672px; color: var(--abstract); line-height: 1.42; text-align: justify; hyphens: auto; hyphenate-limit-chars: 7 3 3; cursor: default; }
 .summary.folded { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.authors { max-width: 560px; display: flex; align-items: flex-start; gap: 4px; color: var(--authors); font-size: 11px; line-height: 1.4; cursor: default; }
+.authors { max-width: 672px; display: flex; align-items: flex-start; gap: 4px; color: var(--authors); font-size: 11px; line-height: 1.4; cursor: default; }
 .authors .icon { width: 13px; height: 13px; margin-top: 1px; }
 .authors .folded { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .actions { flex: none; display: flex; align-items: center; gap: 2px; height: 22px; margin-top: -1px; }
@@ -465,7 +466,7 @@ ul.choices small { color: var(--authors); }
 #notes-list li > .more { right: 8px; padding: 0; opacity: 0; }
 #notes-list li:is(:hover, :focus-within) > .more { opacity: 1; }
 #notes-list li > .pdf { display: flex; align-items: center; gap: 3px; right: 32px; padding: 2px 8px; background: light-dark(#c2453d22, #e5736a2e); color: light-dark(#c2453d, #e5736a); font: 600 10.5px system-ui, sans-serif; }
-.paper .mine { max-width: 560px; padding: 5px 10px; border-left: 3px solid light-dark(#c8456c, #f0849f); border-radius: 0 6px 6px 0; background: light-dark(#c8456c0d, #f0849f14); font-size: 13.5px; line-height: 1.45; white-space: pre-line; cursor: default; }
+.paper .mine { max-width: 672px; padding: 5px 10px; border-left: 3px solid light-dark(#c8456c, #f0849f); border-radius: 0 6px 6px 0; background: light-dark(#c8456c0d, #f0849f14); font-size: 13.5px; line-height: 1.45; white-space: pre-line; cursor: default; }
 .mine.folded { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 
 /* A Mac has no title bar of its own here: the toolbar makes room for the window's buttons and moves the window. */
