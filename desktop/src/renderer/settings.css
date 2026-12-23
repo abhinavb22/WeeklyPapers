@@ -41,7 +41,7 @@ html[data-mac] .form { scrollbar-gutter: auto; }
 .indent { padding-left: 20px; }
 #settings .orange { color: var(--warn); }
 #settings .red { color: light-dark(#ff383c, #ff4245); }
-#settings .green { color: light-dark(#28a745, #30d158); }
+#settings .green { color: light-dark(#23784a, #30d158); }
 #settings .with-icon { display: flex; align-items: center; gap: 6px; }
 #settings .with-icon .icon { width: 14px; height: 14px; }
 #settings .hint { font-size: 12px; }

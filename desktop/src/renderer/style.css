@@ -167,14 +167,14 @@ menu { display: flex; gap: 8px; padding: 0; margin: 0; }
 [data-color='blue'] { --color: light-dark(#0088ff, #4f9fee); }
 [data-color='purple'] { --color: light-dark(#cb30e0, #c072e0); }
 [data-color='red'] { --color: light-dark(#ff383c, #ea6e66); }
-[data-color='green'] { --color: light-dark(#34c759, #5cc47a); }
+[data-color='green'] { --color: light-dark(#23784a, #5cc47a); }
 [data-color='orange'] { --color: light-dark(#ff8d28, #eda052); }
 [data-color='cyan'] { --color: light-dark(#00c0e8, #62c4de); }
 [data-color='indigo'] { --color: light-dark(#6155f5, #8591ee); }
 [data-color='gray'] { --color: light-dark(#8e8e93, #8e8e93); }
 [data-color='amber'] { --color: light-dark(#b7762a, #e0a458); }
 [data-color='later'] { --color: light-dark(#2f6fae, #7fb2e5); }
-:root { --update: light-dark(#0a66d0, #0a6fe0); --sidebar: light-dark(#e9ebee, #252527); --bar: light-dark(#fff, #1c1c1e); --secondary: light-dark(#0000008c, #ffffff8c); --outline: light-dark(#00000030, #ffffff38); --green: light-dark(#34c759, #5cc47a); }
+:root { --update: light-dark(#0a66d0, #0a6fe0); --sidebar: light-dark(#e9ebee, #252527); --bar: light-dark(#fff, #1c1c1e); --secondary: light-dark(#0000008c, #ffffff8c); --outline: light-dark(#00000030, #ffffff38); --green: light-dark(#23784a, #5cc47a); }
 
 #app { flex: 1; min-height: 0; display: flex; background: var(--surface); }
 #app :is(h1, h2, h3, p) { margin: 0; }
