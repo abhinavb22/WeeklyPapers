@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, app: dist/linux-unpacked/weekly-papers, package: "desktop/dist/*.tar.gz\ndesktop/dist/*.deb", run: xvfb-run -a }
-          - { os: windows-latest, app: 'dist/win-unpacked/Weekly Papers.exe', package: 'desktop/dist/*.zip', run: '' }
+          - { os: ubuntu-latest, app: dist/linux-unpacked/weekly-papers, package: "desktop/dist/*.AppImage\ndesktop/dist/*.deb", run: xvfb-run -a }
+          - { os: windows-latest, app: 'dist/win-unpacked/Weekly Papers.exe', package: 'desktop/dist/*.exe', run: '' }
           # Only for development, so nothing to download.
           - { os: macos-latest, app: 'dist/mac-arm64/Weekly Papers.app/Contents/MacOS/Weekly Papers', package: '', run: '' }
     runs-on: ${{ matrix.os }}

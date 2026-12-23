@@ -52,6 +52,9 @@ export interface Settings {
 /** Everything this week, or only some topics and the people followed. */
 export interface PaperSelection { allThisWeek: boolean; topicIDs: string[]; people?: boolean }
 
+/** The Swift app's, in its order, then this app's own. */
+export type SettingsTab = 'data' | 'filters' | 'downloads' | 'pubmed' | 'people' | 'email' | 'widget' | 'appearance' | 'sync' | 'guide' | 'browser' | 'backup'
+
 export type TitleFont = 'newYork' | 'charter' | 'iowan' | 'georgia' | 'baskerville'
 
 export const defaultSettings = (): Settings => ({

@@ -1,6 +1,6 @@
 {
   "name": "weekly-papers-desktop",
-  "version": "0.0.1",
+  "version": "2.0.1",
   "description": "Weekly Papers for macOS, Windows and Linux",
   "license": "MIT",
   "private": true,
@@ -15,7 +15,8 @@
     "lint": "oxlint --deny-warnings src test extension scripts",
     "extension": "node scripts/extension.mjs",
     "package": "npm run build && electron-builder --publish never",
-    "package:local": "npm run build && electron-builder --publish never -c.productName=WeeklyPapers-electron -c.directories.output=dist/local",
+    "package:local": "npm run build && electron-builder --dir --publish never -c.productName=WeeklyPapers-electron -c.directories.output=dist/local",
+    "release": "node scripts/release.mjs",
     "test:app": "node test/app.mjs smoke && node test/app.mjs weekly && node test/app.mjs people && node test/app.mjs imports && node test/app.mjs browser && node test/app.mjs library && node test/app.mjs reader && node test/app.mjs notes && node test/app.mjs sync && node test/app.mjs files && node test/app.mjs panes && node test/app.mjs issue"
   },
   "devDependencies": {
@@ -61,12 +62,13 @@
     "afterPack": "scripts/widgets.mjs",
     "linux": {
       "target": [
-        "tar.gz",
+        "AppImage",
         "deb"
       ],
       "maintainer": "abhinavb22 <abhinavb22@users.noreply.github.com>",
       "category": "Science",
-      "executableName": "weekly-papers"
+      "executableName": "weekly-papers",
+      "artifactName": "WeeklyPapers-${version}-linux-${arch}.${ext}"
     },
     "mac": {
       "appId": "com.weeklypapers.desktop",
@@ -76,10 +78,23 @@
         "/MacOS/weekly-papers-widgets$",
         "/Resources/widgets\\.node$"
       ],
-      "target": "dir"
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "artifactName": "WeeklyPapers-${version}-mac-${arch}.${ext}"
     },
     "win": {
-      "target": "zip"
+      "target": "nsis",
+      "artifactName": "WeeklyPapers-${version}-windows-${arch}.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "abhinavb22",
+      "repo": "WeeklyPapers"
     }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

@@ -1,11 +1,12 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, net, powerMonitor, protocol, screen, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebContents } from 'electron'
-import { stat } from 'node:fs/promises'
+import { mkdir, stat } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { basename, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { setFetch } from '../core/http'
 import { linkArgument, readLink } from '../core/browserAdd'
+import { BOOKMARK } from '../core/bookmark'
 import type { Person } from '../core/people'
 import { searchOrcid } from '../core/peopleSearch'
 import { FORMATS, isStyle, writeCitations, type CitationFormat } from '../core/citations'
@@ -37,23 +38,30 @@ import { Reader } from './reader'
 import { Secret } from './secrets'
 import { JsonFile } from './store'
 import { devicesIn, Sync } from './sync'
+import { canUpdate, Updates } from './updates'
 import { widgetHelper, Widgets } from './widgets'
 import { ZipExport } from './zipExport'
 import { Weekly, type TopicCount, type View } from './weekly'
 
 const PDF_FILTER = [{ name: 'PDF', extensions: ['pdf'] }]
-const CONTENT_POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'"
+const CONTENT_POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'"
 /** Pictures in notes: app://weeklypapers/note-picture/<as written in the note> */
 const NOTE_PICTURE = '/note-picture/'
 const CHECK_EVERY = 15 * 60_000
+/** The title font "New York", read from macOS as it may not be shipped with an app. */
+const NEW_YORK = '/System/Library/Fonts/NewYork.ttf'
 const rendererFolder = join(import.meta.dirname, '../renderer')
 
 let main: BrowserWindow | undefined
+let settings: BrowserWindow | undefined
+/** The tab it opens at. */
+let settingsTab: string | undefined
 let weekly: Weekly
 let library: Library
 let sync: Sync
 let backups: Backups
 let widgets: Widgets | undefined
+let updates: Updates | undefined
 let notes: Notes
 let zips: ZipExport
 let fetched: Fetched
@@ -72,7 +80,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 
 // MARK: Windows
 
-const addressOf = (page: '' | '?reader' | '?print') => (process.env.ELECTRON_RENDERER_URL ?? 'app://weeklypapers/index.html') + page
+const addressOf = (page: '' | '?reader' | '?print' | '?settings') => (process.env.ELECTRON_RENDERER_URL ?? 'app://weeklypapers/index.html') + page
 const webPreferences = { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false }
 
 function openWindow(page: '' | '?reader', width: number): BrowserWindow {
@@ -99,8 +107,31 @@ function showMain() {
     return
   }
   main = openWindow('', 1200)
-  main.on('closed', () => { main = undefined })
+  main.on('closed', () => { main = undefined; settings?.close() })
 }
+
+/** A window of its own, the size it had in the Swift app. */
+function openSettings(tab?: string) {
+  if (settings) {
+    if (tab) settings.webContents.send('settings:tab', tab)
+    settings.focus()
+    return
+  }
+  settingsTab = tab
+  const mac = process.platform === 'darwin'
+  settings = new BrowserWindow({
+    title: 'Settings', width: 760, height: mac ? 708 : 680, useContentSize: true, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    ...(mac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 9, y: 9 } } : { autoHideMenuBar: true }),
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1E1E1E' : '#FFFFFF',
+    webPreferences,
+  })
+  settings.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  settings.webContents.on('will-navigate', (event) => event.preventDefault())
+  settings.on('closed', () => { settings = undefined })
+  void settings.loadURL(addressOf('?settings'))
+}
+
+const showView = () => { for (const window of [main, settings]) window?.webContents.send('view', view()) }
 
 /** For a paper, one of its supplementary PDFs, or any PDF. */
 function openReader(what: { paper: Paper; path?: string } | { path: string }) {
@@ -205,10 +236,8 @@ async function run(command: Command) {
   if (command === 'weekly') showMain()
   else if (command === 'folder') await chooseFolder(window)
   else if (command === 'refresh') void weekly.refresh(true)
-  else if (command === 'settings') {
-    showMain()
-    sendWhenLoaded(command)
-  }
+  else if (command === 'updates') await updates?.ask(window)
+  else if (command === 'settings') openSettings()
   else if (command === 'open') {
     const path = await choosePdf(window)
     if (path) openReader({ path })
@@ -219,7 +248,7 @@ async function run(command: Command) {
     sendWhenLoaded(command)
   }
   else if (command === 'find' || command === 'undo' || command === 'redo') window?.webContents.send('command', command)
-  else if (window && command in ZOOM) window.webContents.zoomLevel = command === 'fit' ? 0 : window.webContents.zoomLevel + ZOOM[command as keyof typeof ZOOM]
+  else if (window && window !== settings && command in ZOOM) window.webContents.zoomLevel = command === 'fit' ? 0 : window.webContents.zoomLevel + ZOOM[command as keyof typeof ZOOM]
 }
 
 function sendWhenLoaded(command: Command) {
@@ -381,9 +410,12 @@ async function addPictures(window: BrowserWindow, sources: (string | Uint8Array)
 
 // MARK: Weekly
 
-const view = (): View => ({ ...weekly.view(publishers.savedAt), downloading: downloads.left, exporting: zips.busy, fullIssues: fullIssues.view(), sync: sync.view(), backup: backups.view(), widgets: widgets?.view() })
+const view = (): View => ({ ...weekly.view(publishers.savedAt), downloading: downloads.left, exporting: zips.busy, fullIssues: fullIssues.view(), sync: sync.view(), backup: backups.view(), widgets: widgets?.view(), update: updates?.ready })
 
 ipcMain.handle('weekly:view', () => view())
+ipcMain.handle('settings:open', (_, tab?: string) => openSettings(tab))
+ipcMain.handle('settings:first-tab', () => settingsTab)
+ipcMain.handle('update:install', () => updates?.install())
 ipcMain.handle('weekly:refresh', () => weekly.refresh(true))
 ipcMain.handle('weekly:settings', (_, change: Partial<Settings>) => weekly.changeSettings(change))
 ipcMain.handle('people:follow', (_, person: Person) => weekly.follow(person))
@@ -443,6 +475,14 @@ ipcMain.handle('full-issue:get', async () => {
   fullIssues.watch()
 })
 ipcMain.handle('full-issue:stop', () => fullIssues.stop())
+/** Made if it isn't there yet, as in the Swift app. "fetched" is where PDFs for reading are. */
+ipcMain.handle('folder:show', async (_, which: 'Papers' | 'Collections' | 'fetched') => {
+  if (which !== 'fetched' && (!library.folder || library.missing)) return
+  const path = which === 'fetched' ? join(app.getPath('userData'), 'Fetched PDFs') : join(library.folder!.path, which)
+  await mkdir(path, { recursive: true })
+  await shell.openPath(path)
+})
+ipcMain.handle('browser:copy-bookmark', () => clipboard.writeText(BOOKMARK))
 ipcMain.handle('full-issue:show', () => shell.openPath(fullIssues.folder))
 ipcMain.handle('full-issue:delete', async (event) => {
   if (await confirm(windowOf(event), 'Delete the full issues now?', 'Papers you’ve opened from them or saved stay. The others have to be downloaded again.', 'Delete')) await fullIssues.deleteAll()
@@ -766,7 +806,7 @@ function sendChanges() {
     setTimeout(() => {
       waiting = false
       showStyle()
-      main?.webContents.send('view', view())
+      showView()
       main?.webContents.send('imports', imports.view())
       main?.webContents.send('browser-add', browserAdd.view)
       for (const reader of readers.values()) reader.changed()
@@ -796,6 +836,7 @@ function start() {
       const picture = await notes.picture(path.slice(NOTE_PICTURE.length))
       return picture ? net.fetch(pathToFileURL(picture).href) : new Response(null, { status: 404 })
     }
+    if (path === '/new-york.ttf') return process.platform === 'darwin' ? net.fetch(pathToFileURL(NEW_YORK).href).catch(() => new Response(null, { status: 404 })) : new Response(null, { status: 404 })
     const file = await net.fetch(pathToFileURL(join(rendererFolder, path)).href)
     const headers = new Headers(file.headers)
     headers.set('Content-Security-Policy', CONTENT_POLICY)
@@ -834,12 +875,17 @@ function start() {
   const helper = widgetHelper()
   if (helper) {
     widgets = new Widgets(helper, stored('widgets.json'), library, weekly)
-    widgets.onChange = () => main?.webContents.send('view', view())
+    widgets.onChange = showView
+  }
+  if (canUpdate()) {
+    updates = new Updates()
+    updates.onChange = showView
+    updates.start()
   }
   zips = new ZipExport(library)
   sendChanges()
 
-  Menu.setApplicationMenu(createMenu((command) => void run(command), (style) => weekly.changeSettings({ defaultCitationStyle: style })))
+  Menu.setApplicationMenu(createMenu((command) => void run(command), (style) => weekly.changeSettings({ defaultCitationStyle: style }), !!updates))
   showStyle()
   citations.changed()
   const pdf = pdfArgument(process.argv), link = waitingLink ?? linkArgument(process.argv)
@@ -875,7 +921,7 @@ if (app.requestSingleInstanceLock()) {
     else showMain()
   })
   app.on('open-url', (event, link) => { event.preventDefault(); openLink(link) })   // on a Mac
-  app.on('window-all-closed', () => app.quit())
+  app.on('window-all-closed', () => { if (!updates?.restarting) app.quit() })
   app.on('will-quit', (event) => {
     if (!weekly) return
     event.preventDefault()

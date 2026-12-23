@@ -1,0 +1,5 @@
+// The bookmark that adds the paper on a page. Bookmarklet.script in App/BrowserAdd.swift, unchanged.
+const SCRIPT = String.raw`(function(){var m=function(n){var e=document.querySelector('meta[name="'+n+'" i],meta[property="'+n+'" i]');return e&&e.content?e.content.trim():''};var u=location.href;var doi=m('citation_doi')||m('prism.doi')||m('bepress_citation_doi')||m('dc.identifier.doi')||m('dc.identifier')||m('DC.Identifier');var x=(doi.match(/10\.\d{4,9}\/[^\s"<>]+/)||[])[0]||'';var pmid=m('citation_pmid')||((u.match(/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)/)||[])[1]||'');var ax=m('citation_arxiv_id')||((u.match(/arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}|[a-z\-]+\/[0-9]{7})/i)||[])[1]||'');var t=m('citation_title')||document.title||'';var q=[['doi',x],['pmid',pmid],['arxiv',ax],['title',t.slice(0,300)],['url',u]].filter(function(p){return p[1]}).map(function(p){return p[0]+'='+encodeURIComponent(p[1])}).join('&');location.href='weeklypapers://add?'+q;})();`
+
+/** Its address, with the characters browsers trip over escaped. */
+export const BOOKMARK = `javascript:${SCRIPT.replaceAll('%', '%25').replaceAll(' ', '%20').replaceAll('"', '%22')}`

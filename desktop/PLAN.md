@@ -134,7 +134,8 @@ this app could delete a PDF the Mac has since kept. Tested with a copy of a real
 - [x] Sidebar, Weekly and per-journal lists, paper rows, type and topic filters, search.
 - [x] Dismissed and Come back later piles, reassigning types.
 - [x] Collections with label picker and filters, My reading list.
-- [x] Settings: Data, Downloads, Filters, Appearance, Email. Automatic downloads are on at first, as on the Mac: open-access research in
+- [x] Settings, in a window that looks like the Swift app's (see `SPEC.md` ▸ Settings). Different here: a saved API key shows as dots, as
+      the page never gets it; and "Show tmp" opens the app's own folder of fetched PDFs. Automatic downloads are on at first, as on the Mac: open-access research in
       Nature's journals, one at a time, into the app's own folder. A failed one is tried again after an hour.
 - [x] Test for the Springer Nature key and for topics (last week's papers per source). Topics are counted when Test is clicked, not
       while typing as on the Mac.
@@ -197,10 +198,18 @@ Different here, all within the same format:
 Test on a **copy** of a real folder first.
 
 ### Step 9. First beta
-- [ ] Windows installer; AppImage and `.deb` for Linux.
+- [ ] Windows installer; AppImage and `.deb` for Linux. (Set up in `package.json`; not tried on real computers.)
 - [ ] `weeklypapers://` links registered on both systems.
-- [ ] Updates through GitHub Releases, licence notices, privacy page checked against what the app sends.
+- [x] Updates through GitHub Releases (`src/main/updates.ts`). The rules are those in `SPEC.md` ▸ Updates.
+- [ ] Update from one published release to the next, on each system.
+- [ ] Licence notices, privacy page checked against what the app sends.
 - [ ] Try it on clean Windows 11, Ubuntu and Fedora machines.
+
+Releasing: raise `version` in `package.json`, commit, push, then `npm run release`. It makes a draft with the Mac app; GitHub adds Windows and
+Linux from the tag. Nothing reaches anyone until the draft is published. Versions start at 2.0.0, as 1.x were the Swift app's.
+
+Findings: tried on a Mac with two signed builds and a local server (22 December 2026): Restart to Update and installing on quitting. macOS
+only accepts an update signed like the installed app, so changing to a Developer ID certificate (item 26) needs one install by hand.
 
 **Done when:** someone else can install it, choose a folder and read this week's papers unaided.
 
@@ -252,10 +261,11 @@ Ordered by how much they are likely to be missed.
     links can't carry attachments, and on Windows a long abstract is cut short, as longer links don't open).
 18. [x] **Backup and restore**. The Mac's `backup.plist` is only read, never written. This app's own are in
     `.weeklypapers/backups/<device>/`: `latest.json`, saved 5 seconds after a change, and a dated copy for each of the last seven days that had
-    changes. Each computer has its own, so two never write the same file. Different here: the dated copies; Settings ▸ Folder restores any of
+    changes. Each computer has its own, so two never write the same file. Different here: the dated copies; Settings ▸ Backup restores any of
     them, from any computer, and keeps what was there first; and if the app's own files are missing or damaged at launch, it offers the backup
     (while syncing, sync brings them back instead). Papers marked with ✕ get their week again after restoring, so no PDF goes to the Trash at once.
-19. [ ] **Quick start, page tours and Guide**, reworded for Windows and Linux.
+19. [ ] **Quick start and page tours**, reworded for Windows and Linux. The Guide is done: Settings ▸ Guide (`src/renderer/guide.ts`), from
+    `App/Guide.swift` with what's different here, and other names for things on Windows and Linux.
 20. [ ] **Label folders** as Windows shortcuts or Linux links, only if risk 3 has a safe answer.
 
 ## Part C: 1.0

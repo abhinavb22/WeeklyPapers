@@ -1,6 +1,5 @@
 // Cell's whole issue as one download. Ported from CellFullIssueBar in App/Views/PaperListView.swift.
 import type { View } from '../main/weekly'
-import { sizeText } from './Files'
 import { Icon } from './Icon'
 
 const { weekly } = window.api
@@ -22,23 +21,5 @@ export function FullIssueBar({ view: { fullIssues } }: { view: View }) {
       <span className="spring" />
       {watching ? <Watching until={watching} /> : <button className="plain" onClick={() => weekly.getFullIssue()}>{here ? 'Get Again' : 'Get Full Issue…'}</button>}
     </div>
-  )
-}
-
-/** In Settings. */
-export function FullIssues({ view: { fullIssues } }: { view: View }) {
-  if (!fullIssues) return null
-  const { bundles, watching, problem } = fullIssues
-  return (
-    <>
-      <h3>Full issues of Cell</h3>
-      <p>Cell’s “Download full issue” has a PDF for each paper. Get it in your browser, and the app takes it from Downloads, so those papers open directly for 30 days.</p>
-      {bundles.map((b) => <p key={b.name + b.until}><b>{b.name}</b>: {b.pdfs} {b.pdfs === 1 ? 'PDF' : 'PDFs'}, {sizeText(b.bytes)}, deleted on {new Date(b.until).toLocaleDateString()}</p>)}
-      {problem && !watching && <p role="status">{problem}</p>}
-      <div className="line">
-        {watching ? <Watching until={watching} /> : <button onClick={() => weekly.getFullIssue()}>Get This Issue…</button>}
-        {bundles.length > 0 && <><button onClick={() => weekly.showFullIssues()}>Show Folder</button><button onClick={() => weekly.deleteFullIssues()}>Delete Now…</button></>}
-      </div>
-    </>
   )
 }

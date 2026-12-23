@@ -18,7 +18,6 @@ import { FOLLOWED, PeopleBar } from './People'
 import { useRemembered } from './remembered'
 import { ManageFiles } from './Files'
 import { Empty, PaperRow, SectionHeader, TYPE_LOOK } from './Row'
-import { SettingsDialog, type SettingsTab } from './Settings'
 import { Sidebar, type Selection, type WeeklyList } from './Sidebar'
 
 const { weekly } = window.api
@@ -34,7 +33,6 @@ export function App() {
   const [people, setPeople] = useState<string[]>([])
   const [search, setSearch] = useState('')
   const [exporting, setExporting] = useState(false)
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>()
   const [sidebar, setSidebar] = useRemembered<'shown' | 'hidden'>('sidebar', 'shown')
   const [readingLabel, setReadingLabel] = useRemembered<string>('readingListLabel', '')
   const filter = usePaperFilter(view?.labels ?? [])
@@ -46,7 +44,6 @@ export function App() {
     weekly.onView(setView)
     void weekly.view().then(setView)
     window.api.onCommand((command) => {
-      if (command === 'settings') setSettingsTab((tab) => tab ?? 'journals')
       if (command === 'notes' || command === 'readingList') setSelection(command)
       if (command === 'undo' || command === 'redo') undoTyping(command)
       if (command === 'find') searchBox.current?.select()
@@ -82,7 +79,7 @@ export function App() {
 
   return (
     <div id="app" data-title-font={settings.titleFont}>
-      {sidebar === 'shown' && <Sidebar current={current} select={setSelection} openSettings={() => setSettingsTab('journals')}
+      {sidebar === 'shown' && <Sidebar update={view.update} current={current} select={setSelection} openSettings={() => void window.api.settings.open()}
         lists={lists.slice(1).map(({ id, name, rows: all }) => ({ id: id as WeeklyList['id'], name, caption: caption(view, id as WeeklyList['id']), count: all.length }))}
         counts={{ weekly: lists[0].rows.length, collections: view.collection.filter((r) => r.daysLeft === undefined).length, readingList: unread, notes: notes.length, people: view.people.length }}
         people={settings.people.length ? PEOPLE_RANGES[settings.peopleRange].title : undefined} />}
@@ -111,7 +108,7 @@ export function App() {
         </div>}
         {current === 'collections' && <LabelBar filter={filter} view={view} shown={rows} />}
         {current === 'cell' && <FullIssueBar view={view} />}
-        {onPeople && <PeopleBar people={settings.people} rows={searched} chosen={authors} choose={setPeople} edit={() => setSettingsTab('people')} />}
+        {onPeople && <PeopleBar people={settings.people} rows={searched} chosen={authors} choose={setPeople} edit={() => void window.api.settings.open('people')} />}
         {!own && !onPeople && <div className="bar" role="group" aria-label="Topics">
           <span className="symbol" data-color="cyan"><Icon name="number" /></span>
           {!settings.topics.length && !settings.people.length && <span className="quiet">No topics yet</span>}
@@ -123,11 +120,11 @@ export function App() {
             toggle={() => setTopics(toggled(chosen, FOLLOWED))} />}
           {chosen.length > 0 && <button className="link" onClick={() => setTopics([])}>Show all</button>}
           <span className="spring" />
-          <button className="link" onClick={() => setSettingsTab('topics')}><Icon name="settings" />Edit topics</button>
+          <button className="link" onClick={() => void window.api.settings.open('filters')}><Icon name="settings" />Edit topics</button>
         </div>}
         {current === 'notes' ? <NotesPage entries={notes} search={search} /> : current === 'imports' ? <ImportsPage view={imports} /> : <main id="list" tabIndex={-1} key={current}>
           {[...(own ? [] : view.errors), ...(onPeople && view.peopleNote ? [view.peopleNote] : []), ...folderNote(view, own)].map((message) => <p key={message} className="notice" role="status">{message}</p>)}
-          {view.abstractsNote && (current === 'weekly' || current === 'nature') && <p className="notice mild" role="status">{view.abstractsNote}<span className="spring" /><button className="plain" onClick={() => setSettingsTab('journals')}>Open Settings</button></p>}
+          {view.abstractsNote && (current === 'weekly' || current === 'nature') && <p className="notice mild" role="status">{view.abstractsNote}<span className="spring" /><button className="plain" onClick={() => void window.api.settings.open('data')}>Open Settings</button></p>}
           {current === 'readingList' ? <ReadingList rows={searched} order={view.reading} labels={view.labels} only={readingOnly} />
             : rows.length ? <Sections rows={onPeople ? rows.map((r) => ({ ...r, skipped: false })) : rows} view={view} own={own} />
             : <Nothing view={view} selection={current} hasPapers={inList.length > 0} filtered={own ? filter.savedOnly || filter.noLabel || filter.labels.length > 0 || query !== '' : (onPeople ? authors : chosen).length > 0 || query !== ''} />}
@@ -136,7 +133,6 @@ export function App() {
       <BrowserSheet view={view} />
       <ManageFiles view={view} />
       {exporting && <CitationExport shown={rows} all={view.collection} format={settings.citationFormat} close={() => setExporting(false)} />}
-      {settingsTab && <SettingsDialog view={view} tab={settingsTab} show={setSettingsTab} close={() => setSettingsTab(undefined)} />}
     </div>
   )
 }

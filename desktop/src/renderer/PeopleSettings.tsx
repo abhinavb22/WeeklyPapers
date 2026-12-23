@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import { byFirstName, PEOPLE_RANGES, personName, validOrcid, type PeopleRange, type Person } from '../core/people'
 import type { OrcidSearch } from '../core/peopleSearch'
 import { newId, type Settings } from '../core/settings'
+import { Bare, change, Note, Popup, Radios, Row, Section, Switch } from './SettingsForm'
 
 const { weekly } = window.api
 
@@ -10,31 +11,27 @@ export function PeopleSettings({ settings }: { settings: Settings }) {
   const { people } = settings
   return (
     <>
-      <h3>Following</h3>
-      {!people.length && <p>No one yet.</p>}
-      {byFirstName(people).map((p) => (
-        <div className="person" key={p.id}>
-          <span>{personName(p)}<small>{details(p)}</small></span>
-          <button aria-label={`Stop following ${personName(p)}`} onClick={() => weekly.change({ people: people.filter((o) => o.id !== p.id) })}>Remove</button>
-        </div>
-      ))}
-      <AddPerson />
-      <h3>Their papers</h3>
-      <label>Show their papers from{' '}
-        <select id="people-range" value={settings.peopleRange} onChange={(e) => weekly.change({ peopleRange: e.target.value as PeopleRange })}>
-          {Object.entries(PEOPLE_RANGES).map(([id, { title }]) => <option key={id} value={id}>{title}</option>)}
-        </select>
-      </label>
-      <label className="check"><input type="checkbox" checked={settings.peopleChosenJournalsOnly} onChange={(e) => weekly.change({ peopleChosenJournalsOnly: e.target.checked })} /> Only search the chosen PubMed journals</label>
-      <h3>People with an ORCID iD</h3>
-      <div role="radiogroup" aria-label="Find their papers with">
-        {[false, true].map((openAlex) => (
-          <label className="check" key={String(openAlex)}>
-            <input type="radio" name="people-source" checked={settings.peopleOpenAlex === openAlex} onChange={() => weekly.change({ peopleOpenAlex: openAlex })} /> {openAlex ? 'Europe PMC + OpenAlex' : 'Europe PMC'}
-          </label>
+      <Section title="Following">
+        {!people.length && <div className="row"><span className="value">No one yet.</span></div>}
+        {byFirstName(people).map((p) => (
+          <div className="row person" key={p.id}>
+            <span className="form-label">{personName(p)}<br /><span className="caption">{details(p)}</span></span>
+            <Bare icon="minusCircle" title="Remove" label={`Stop following ${personName(p)}`} onClick={() => change({ people: people.filter((o) => o.id !== p.id) })} />
+          </div>
         ))}
-      </div>
-      <p>OpenAlex also finds papers missing the ORCID iD. Slower; may add a namesake’s paper.</p>
+      </Section>
+      <Section>
+        <Switch label="Only search the chosen PubMed journals" on={settings.peopleChosenJournalsOnly} set={(peopleChosenJournalsOnly) => change({ peopleChosenJournalsOnly })} />
+        <Row label="Show their papers from">
+          <Popup label="Show their papers from" id="people-range" value={settings.peopleRange} set={(range) => change({ peopleRange: range as PeopleRange })}>
+            {Object.entries(PEOPLE_RANGES).map(([id, { title }]) => <option key={id} value={id}>{title}</option>)}
+          </Popup>
+        </Row>
+      </Section>
+      <Section title="People with an ORCID iD" footer="OpenAlex also finds papers missing the ORCID iD. Slower; may add a namesake’s paper.">
+        <Row label="Find their papers with"><Radios label="Find their papers with" options={{ no: 'Europe PMC', yes: 'Europe PMC + OpenAlex' }} value={settings.peopleOpenAlex ? 'yes' : 'no'} set={(v) => change({ peopleOpenAlex: v === 'yes' })} /></Row>
+      </Section>
+      <AddPerson />
     </>
   )
 }
@@ -86,44 +83,42 @@ function AddPerson() {
 
   return (
     <form id="add-person" onSubmit={(e) => { e.preventDefault(); add() }}>
-      <fieldset>
-        <legend>Add a person</legend>
-        <div className="fields">
-          {(Object.keys(FIELDS) as (keyof typeof FIELDS)[]).map((k) => [
-            <label key={k} htmlFor={`person-${k}`}>{FIELDS[k][0]}</label>,
-            <input key={`${k}-input`} id={`person-${k}`} placeholder={FIELDS[k][1]} value={fields[k]} onChange={(e) => { setFields({ ...fields, [k]: e.target.value }); reset() }} />,
-          ])}
-          <label htmlFor="person-orcid">ORCID iD</label>
-          <input id="person-orcid" placeholder="optional, if you know it, e.g. 0000-0002-1825-0097" value={typedOrcid} onChange={(e) => setTypedOrcid(e.target.value)} />
+      <Section title="Add a person">
+        {(Object.keys(FIELDS) as (keyof typeof FIELDS)[]).map((k) => (
+          <label className="row halves" key={k}><span className="form-label">{FIELDS[k][0]}</span>
+            <input className="field" id={`person-${k}`} placeholder={FIELDS[k][1]} value={fields[k]} onChange={(e) => { setFields({ ...fields, [k]: e.target.value }); reset() }} /></label>
+        ))}
+        <label className="row halves"><span className="form-label">ORCID</span>
+          <input className="field" id="person-orcid" placeholder="optional, if you know it, e.g. 0000-0002-1825-0097" value={typedOrcid} onChange={(e) => setTypedOrcid(e.target.value)} /></label>
+        {(wrong || own) && <div className="row"><span className={wrong ? 'caption red' : 'caption'}>{wrong ? 'Not a valid ORCID iD.' : 'Using this ORCID iD.'}</span></div>}
+        <div className="row">
+          <button type="button" className="button" disabled={!typed.lastName || search === 'busy'} onClick={() => void find()}>Find ORCID</button>
+          {search === 'busy' && <span className="caption" role="status">Searching…</span>}
+          <span className="form-spring" />
+          <button className="button" disabled={!typed.lastName || !(typed.firstName || typed.initials) || wrong || search === 'busy'}>Add person</button>
         </div>
-        {wrong && <p className="bad">Not a valid ORCID iD.</p>}
-        {search && search !== 'busy' && 'error' in search && <p className="bad" role="status">{search.error}</p>}
+        {search && search !== 'busy' && 'error' in search && <div className="row"><Note icon="warning" className="hint orange">{search.error}</Note></div>}
         {found && !own && <Records found={found} affiliation={typed.affiliation} picked={picked} pick={setPicked} />}
-        <menu>
-          <button type="button" disabled={!typed.lastName || search === 'busy'} onClick={() => void find()}>{search === 'busy' ? 'Searching…' : 'Find ORCID'}</button>
-          <span className="spring" />
-          <button disabled={!typed.lastName || !(typed.firstName || typed.initials) || wrong || search === 'busy'}>Add Person</button>
-        </menu>
-      </fieldset>
+      </Section>
     </form>
   )
 }
 
 function Records({ found: { records, total }, affiliation, picked, pick }: { found: OrcidSearch; affiliation: string; picked?: string; pick: (orcid?: string) => void }) {
-  if (!records.length) return <p role="status">No ORCID record. Will follow by name.</p>
+  if (!records.length) return <div className="row"><span className="value hint" role="status">No ORCID record. Will follow by name.</span></div>
   const matched = records.some((r) => r.matchesAffiliation)
+  const [text, warn] = picked && records.length === 1 ? ['One ORCID record found and selected.'] : picked && matched ? [`Matched “${affiliation}”. Check it’s right.`]
+    : affiliation && !matched ? [`No match for “${affiliation}”. All records:`, true] : total > records.length ? [`${total} records. ✓ = affiliation match.`, true] : []
   return (
-    <div role="radiogroup" aria-label="ORCID records">
-      <p role="status">{picked && records.length === 1 ? 'One ORCID record found and selected.'
-        : matched ? `✓ marks people who work at “${affiliation}”. Check it’s the right one.`
-        : affiliation ? `No match for “${affiliation}”. All records:`
-        : total > records.length ? `${total} people have this name. An affiliation word narrows them down.` : 'Choose the right one:'}</p>
-      <label className="check"><input type="radio" name="orcid" checked={!picked} onChange={() => pick(undefined)} /> No ORCID iD: match by name only</label>
-      {records.map((r) => (
-        <label className="check" key={r.orcid}>
-          <input type="radio" name="orcid" checked={picked === r.orcid} onChange={() => pick(r.orcid)} /> {r.matchesAffiliation && '✓ '}{r.name} · {r.employers.slice(0, 2).join(', ') || 'no employer listed'} · {r.orcid}
-        </label>
-      ))}
-    </div>
+    <>
+      {text && <div className="row"><span className={warn ? 'caption orange' : 'caption'} role="status">{text}</span></div>}
+      <div className="row stack" role="radiogroup" aria-label="ORCID iD">
+        <span>ORCID iD</span>
+        <label className="choice"><input type="radio" name="orcid" checked={!picked} onChange={() => pick(undefined)} />No ORCID — match by name only</label>
+        {records.map((r) => (
+          <label className="choice" key={r.orcid}><input type="radio" name="orcid" checked={picked === r.orcid} onChange={() => pick(r.orcid)} />{r.matchesAffiliation && '✓ '}{r.name} · {r.employers.slice(0, 2).join(', ') || 'no employer listed'} · {r.orcid}</label>
+        ))}
+      </div>
+    </>
   )
 }

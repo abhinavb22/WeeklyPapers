@@ -368,6 +368,19 @@ Intended to be shared for free, non-commercially.
   papers dimmed or hidden; topic groups (comma-separated keywords, trailing * wildcard).
 - **Widget:** which papers (multi-select), rotation interval, summary source.
 
+In the Electron app, Settings is a window of its own that looks like the Swift app's: the same ten tabs in the same order, with the same
+sections, wording, sizes and colours (`desktop/src/renderer/settings.css`, measured from the Swift app). Don't change how those look. A setting
+only this app has goes into a tab of its own after Guide: **Browser** (links and the extension) and **Backup** (going back to an earlier one).
+
+## Updates (Electron app)
+
+- Looks at the project's latest GitHub release when it starts and every 4 hours, and downloads a newer version in the background. Nothing about
+  the user is sent. Without a connection, or when the release has nothing for this system, it says nothing.
+- When the update is ready, a blue "Restart to update" button is above Settings in the sidebar. Otherwise it's installed on quitting (for a Linux
+  `.deb`, only with the button, as it asks for the password).
+- Check for Updates… (app menu; File on Windows and Linux) always answers: up to date, being downloaded, ready, or couldn't check.
+- Only released apps update themselves, not `npm run dev` or `npm run package:local`.
+
 ## Status
 - Built in `WeeklyPapers/` (hand-written Xcode project, app + widget, macOS 26+).
 - Refreshes only while the app is open; no login item yet.

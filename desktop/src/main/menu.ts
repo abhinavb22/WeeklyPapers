@@ -3,23 +3,24 @@ import { Menu, type MenuItemConstructorOptions } from 'electron'
 
 export type Command = 'open' | 'saveCopy' | 'highlight' | 'underline' | 'comment' | 'erase' | 'undo' | 'redo' | 'zoomIn' | 'zoomOut' | 'fit' | 'columns' | 'marks'
   | 'notes' | 'saveFile' | 'findNext' | 'findPrevious'
-  | 'folder' | 'readingList' | 'weekly' | 'refresh' | 'find' | 'settings'
+  | 'folder' | 'readingList' | 'weekly' | 'refresh' | 'find' | 'settings' | 'updates'
 
 const mac = process.platform === 'darwin'
 
 /** In the Citations menu, by format. */
 export const styleItem = (format: CitationFormat) => `citation-${format}`
 
-export function createMenu(run: (command: Command) => void, setStyle: (format: CitationFormat) => void): Menu {
+export function createMenu(run: (command: Command) => void, setStyle: (format: CitationFormat) => void, canUpdate: boolean): Menu {
   // On Windows and Linux the page handles the keys itself (so a comment box can keep its own) and the menu
   // only shows them, except for the app-wide ones. On a Mac the menu always handles them.
   const item = (label: string, accelerator: string, command: Command, registerAccelerator = false): MenuItemConstructorOptions =>
     ({ label, accelerator: accelerator || undefined, registerAccelerator, click: () => run(command) })
   const style = (format: CitationFormat): MenuItemConstructorOptions => ({ id: styleItem(format), label: FORMATS[format].title, type: 'radio', click: () => setStyle(format) })
+  const updates = canUpdate ? [item('Check for &Updates…', '', 'updates')] : []
   const markup = mac ? 'Ctrl+Cmd' : 'Ctrl+Alt'   // as in the Swift app; ⌥⌘H is Hide Others
   return Menu.buildFromTemplate([
     ...(mac ? [{ role: 'appMenu' as const, submenu: [
-      { role: 'about' as const }, { type: 'separator' as const },
+      { role: 'about' as const }, ...updates, { type: 'separator' as const },
       item('Settings…', 'Cmd+,', 'settings'), { type: 'separator' as const },
       { role: 'services' as const }, { type: 'separator' as const },
       { role: 'hide' as const }, { role: 'hideOthers' as const }, { role: 'unhide' as const }, { type: 'separator' as const },
@@ -32,7 +33,7 @@ export function createMenu(run: (command: Command) => void, setStyle: (format: C
       item('Save a &Copy…', 'CmdOrCtrl+Shift+S', 'saveCopy'),
       { type: 'separator' },
       item('&Refresh Papers', 'CmdOrCtrl+R', 'refresh', true),
-      ...(mac ? [] : [item('&Settings…', 'Ctrl+,', 'settings', true)]),
+      ...(mac ? [] : [item('&Settings…', 'Ctrl+,', 'settings', true), ...updates]),
       { type: 'separator' },
       { role: mac ? 'close' : 'quit' },
     ] },

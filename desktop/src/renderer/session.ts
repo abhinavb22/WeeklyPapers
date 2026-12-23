@@ -20,7 +20,7 @@ export type Pane = 'comments' | 'marks'
 const SAVE_DELAY = 1500
 const SEARCH_DELAY = 200
 
-const ELSEWHERE = ['readingList', 'open', 'folder', 'weekly', 'refresh', 'settings'] as const
+const ELSEWHERE = ['readingList', 'open', 'folder', 'weekly', 'refresh', 'settings', 'updates'] as const
 type ReaderCommand = Exclude<Command, (typeof ELSEWHERE)[number]>
 const isReaderCommand = (command: Command): command is ReaderCommand => !(ELSEWHERE as readonly Command[]).includes(command)
 

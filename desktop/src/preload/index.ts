@@ -16,7 +16,7 @@ import type { DropView } from '../main/drops'
 import type { CitationFormat } from '../core/citations'
 import type { Person } from '../core/people'
 import type { OrcidSearch } from '../core/peopleSearch'
-import type { Settings } from '../core/settings'
+import type { Settings, SettingsTab } from '../core/settings'
 
 /** Returns how to stop listening. */
 function listen<A extends unknown[]>(channel: string, listener: (...args: A) => void): () => void {
@@ -115,6 +115,18 @@ const api = {
     addManual: (draft: ManualDraft, pdf?: string): Promise<boolean> => ipcRenderer.invoke('imports:add-manual', draft, pdf),
     menu: (id: string): Promise<void> => ipcRenderer.invoke('imports:menu', id),
   },
+
+  /** Its own window. */
+  settings: {
+    open: (tab?: SettingsTab): Promise<void> => ipcRenderer.invoke('settings:open', tab),
+    firstTab: (): Promise<SettingsTab | undefined> => ipcRenderer.invoke('settings:first-tab'),
+    onTab: (show: (tab: SettingsTab) => void) => listen('settings:tab', show),
+  },
+  showFolder: (which: 'Papers' | 'Collections' | 'fetched'): Promise<void> => ipcRenderer.invoke('folder:show', which),
+  copyBookmark: (): Promise<void> => ipcRenderer.invoke('browser:copy-bookmark'),
+
+  /** Restarts the app as the version that's ready. */
+  installUpdate: (): Promise<void> => ipcRenderer.invoke('update:install'),
 
   /** Papers sent from a browser. */
   browser: {

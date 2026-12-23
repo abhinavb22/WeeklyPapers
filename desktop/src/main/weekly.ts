@@ -58,6 +58,8 @@ export interface View {
   backup?: BackupsView
   /** Only where there are widgets. */
   widgets?: WidgetsView
+  /** The version that's installed when the app restarts. */
+  update?: string
 }
 
 interface Files { settings: JsonFile<Settings>; data: JsonFile<WeeklyData>; triage: JsonFile<Triage>; people: JsonFile<PeopleData> }

@@ -9,9 +9,9 @@ export interface WeeklyList { id: JournalID | 'weeklyPeople'; name: string; capt
 
 const SOURCE_ICONS: Partial<Record<WeeklyList['id'], IconName>> = { weeklyPeople: 'people', pubmed: 'books', biorxiv: 'page', medrxiv: 'medical', arxiv: 'plainPage' }
 
-export function Sidebar({ current, select, lists, counts, people, openSettings }: {
+export function Sidebar({ current, select, lists, counts, people, update, openSettings }: {
   current: Selection; select: (id: Selection) => void; lists: WeeklyList[]
-  counts: Record<'weekly' | 'collections' | 'readingList' | 'notes' | 'people', number>; people?: string; openSettings: () => void
+  counts: Record<'weekly' | 'collections' | 'readingList' | 'notes' | 'people', number>; people?: string; update?: string; openSettings: () => void
 }) {
   const [open, setOpen] = useRemembered<'1' | '0'>('sidebarWeeklyOpen', '1')
   const main = (id: keyof typeof counts | 'imports', name: string, icon: IconName, color: string, caption?: string) => (
@@ -42,6 +42,7 @@ export function Sidebar({ current, select, lists, counts, people, openSettings }
         {people && main('people', 'People', 'people', 'purple', people)}
         {main('imports', 'Imports', 'imports', 'indigo')}
       </div>
+      {update && <button className="settings update" title={`Weekly Papers ${update} is ready. It’s also installed the next time you quit.`} onClick={() => void window.api.installUpdate()}><Icon name="refresh" />Restart to update</button>}
       <button className="settings" title="Settings" onClick={openSettings}><Icon name="gear" />Settings</button>
     </nav>
   )
